@@ -51,16 +51,43 @@ easiest and safest way to reach the BMS (see §4.3).
 
 ### Boards (nRF52840)
 
-- **Development:** nRF52840-DK (on-board J-Link, works with `probe-rs`), or any board
-  below plus a CMSIS-DAP probe such as the Raspberry Pi Debug Probe.
-- **Target hardware (pick one):**
-  - Seeed XIAO nRF52840: tiny, USB-C, UF2 bootloader.
-  - nice!nano v2 or "ProMicro nRF52840" clones: cheap, USB-C, UF2 bootloader.
-  - Nordic nRF52840 Dongle (PCA10059) or the makerdiary nRF52840 MDK USB dongle:
-    plugs straight into a USB-A port, which fits "dongle that makes the PC see a battery".
-- Flash and memory layout depend on the bootloader. A UF2 bootloader with a
-  SoftDevice reservation puts the app at an offset (for example `0x27000`). Keep
-  `memory.x` per board, with SWD flashing at `0x0` as the default.
+Phil's hardware: a small generic AliExpress nRF52840 board, most likely a
+"ProMicro nRF52840" / nice!nano clone or a SuperMini. No SWD probe for now.
+
+- **Primary target:** that board, flashed through its **UF2 bootloader** (see below).
+- Other boards that work the same way: Seeed XIAO nRF52840 and nice!nano v2.
+- **Optional later:** a CMSIS-DAP probe such as the Raspberry Pi Debug Probe (about
+  $12), for `probe-rs`, RTT logs and breakpoints. Nothing in the plan depends on it.
+
+### Flashing and debugging without a probe
+
+These boards ship the Adafruit nRF52 UF2 bootloader. Double-tap reset (or short
+RST to GND twice), and the board mounts as a USB drive (`NICENANO`, `NRF52BOOT`, or
+similar). Copy a `.uf2` file onto it.
+
+- **Check the board first:** `INFO_UF2.TXT` on the drive names the bootloader and
+  the SoftDevice it reserves room for. That sets the app start address:
+  - `0x26000` for S140 v6.x
+  - `0x27000` for S140 v7.x
+- We don't use the SoftDevice (`nrf-sdc` links the controller into the app), but
+  the bootloader still jumps to that address. `memory.x` therefore starts FLASH there.
+- FLASH ends below the bootloader at `0xF4000`.
+- RAM starts at `0x20000008` if the bootloader keeps its magic word at the bottom
+  of RAM. **[verify]** against the board's bootloader version.
+- **Build:** `cargo build --release`, then `elf2uf2-rs` (or `uf2conv.py`) with family
+  ID `0xADA52840`. A `cargo xtask uf2` / `just flash` wrapper copies the file to the
+  mounted drive.
+- **Logs:**
+  - Dev builds add a **USB CDC-ACM serial port** next to the HID interface
+    (`embassy-usb-logger`, or defmt frames over CDC decoded on the host).
+  - Release builds are HID-only, so OS detection isn't affected.
+  - M1 tests both, to confirm that a composite device doesn't confuse Windows
+    `hidbatt` or macOS.
+- **Re-flash without touching the board:** a vendor feature report (and a CDC
+  command in dev builds) writes `0x57` to `GPREGRET` and resets. The Adafruit
+  bootloader treats that as "stay in UF2 mode".
+- **Brick risk is low:** the bootloader region is never written by our image. If an
+  app hangs, double-tap reset still works.
 
 ---
 
@@ -137,8 +164,79 @@ The parser must accept any length ≥ the fixed part and ignore unknown trailing
   garbage.
 - Some newer modules ask for a password or auth handshake (seen as "123456" or
   "000000" in the wild). Plan a hook, implement it only if Phil's module needs it.
-- Targeting: connect to a configured MAC address first. Later, scan by advertised
-  name prefix and pick by RSSI.
+- **Finding the BMS automatically:**
+  1. Scan for devices advertising service `0xFF00`, or names matching `xiaoxiang*`
+     or `JBD-*`.
+  2. Connect to each candidate, strongest RSSI first. Accept the first one that
+     answers a valid `0x03` frame.
+  3. Save its address to flash, so later boots connect directly.
+  4. A "forget BMS" command (vendor feature report or CDC) clears it.
+  - If several JBD packs are in range, the user will need a way to pick. That's M7
+    config; the first version just takes the strongest one.
+
+### 4.2a Reading the BMS's own settings (auto-configuration)
+
+Requirement from Phil: everything we report should come from the BMS settings,
+with no manual config. JBD keeps its parameters in EEPROM registers that are read
+with the same frame format, wrapped in "factory mode":
+
+1. Enter factory mode: write reg `0x00` with data `56 78`.
+2. Read the registers we need (all `u16` big-endian unless noted):
+
+   | Reg | Meaning | Used for |
+   |---|---|---|
+   | `0x10` | Design capacity (10 mAh) | DesignCapacity |
+   | `0x11` | Cycle (full-charge) capacity (10 mAh) | FullChargeCapacity |
+   | `0x12` / `0x13` | Cell voltage at 100 % / 0 % (mV) | Chemistry detection, ConfigVoltage |
+   | `0x15` | Manufacture date | ManufactureDate |
+   | `0x16` | Serial number | iSerial suffix |
+   | `0x17` | Cycle count | CycleCount (cross-check with `0x03`) |
+   | `0x20`–`0x23` | Cell OV / OV-release / UV / UV-release (mV) | Chemistry detection, FullyCharged / FullyDischarged / ShutdownImminent thresholds |
+   | `0x24`–`0x27` | Pack OV/UV and release (10 mV) | sanity checks |
+   | `0x2F` | Cell count | ConfigVoltage = cells × nominal cell V |
+   | `0x32`–`0x35`, `0x42`–`0x45` | SoC-to-voltage table (cell mV at 80/60/40/20 % and 90/70/50/30 %) | optional voltage-based SoC fallback |
+   | `0xA0` / `0xA1` / `0xA2` | Manufacturer / device name / barcode (ASCII, length-prefixed) | iManufacturer / iProduct / iOEMInformation |
+
+3. **Leave factory mode without saving:** write reg `0x01` with `00 00`. Never send
+   `28 28`, which commits to EEPROM.
+
+**Chemistry from the cell OV threshold:**
+
+| Cell OV threshold | Chemistry | Nominal cell V |
+|---|---|---|
+| ≤ 3.0 V | LTO | 2.4 V |
+| 3.4–3.75 V | LiFePO4 | 3.2 V |
+| ≥ 4.0 V | Li-ion (NMC/LCO) | 3.65 V |
+
+That gives iDeviceChemistry and ConfigVoltage (cells × nominal), and the
+mAh → mWh conversion for CapacityMode 1.
+
+**Thresholds:** RemainingCapacityLimit and WarningCapacityLimit default to the
+SoC % that the BMS's own voltage table puts at (cell UV + a margin), clamped to
+5–15 % and 15–30 %. The OS keeps its own user-set critical level as well.
+
+**Risks [verify] on Phil's unit:**
+- Some JBD firmware briefly disables the FETs, or refuses commands, while in
+  factory mode. **The pack powers the PC**, so a FET drop would cut the computer.
+- Plan: test reading these registers *once* on the bench, with the PC *not*
+  powered from the pack, using `tools/host-sim` or the phone app, before the
+  firmware does it automatically.
+- If factory mode is unsafe on this firmware, fall back to what's available
+  without it:
+  - `0x03`: nominal capacity, cell count, cycles, date
+  - `0x05`: model string
+  - chemistry from the max cell voltage seen over time
+- Read the settings once per connect and cache them in flash. Re-read only when
+  the BMS address or `0x05` string changes.
+
+**USB enumeration order:** the HID strings and the descriptor (CapacityMode) are
+fixed when the device enumerates. On boot:
+1. Read the cached settings from flash.
+2. If there are none, hold the USB pull-up off (the nRF52840 controls it in
+   software) for up to about 15 s while trying to read the BMS. Then enumerate,
+   with defaults if that timed out.
+3. If later settings change anything visible to the OS, soft-disconnect and
+   re-enumerate once.
 
 ### 4.3 UART transport and electrical safety
 
@@ -151,6 +249,9 @@ The parser must accept any length ≥ the fixed part and ignore unknown trailing
   power on the BMS side, or the MCU must run only from the BMS side and talk to
   the host through an isolated USB path.
 - That's why **BLE is the default transport**: it's galvanically isolated for free.
+- **Phil's setup is exactly this case: the pack powers the PC.** So the wired UART
+  build is **isolated-only**. The firmware never ships a non-isolated UART option
+  for this board.
 
 ### 4.4 JK BMS (later)
 
@@ -251,7 +352,7 @@ exponent **−1**. Time in s uses `0x00001001` with exponent 0. Encode these in
 |---|---|
 | Remaining / FullCharge | JBD remaining and nominal (or extended full-charge) capacity. % = remaining/full, which is finer than JBD's integer RSOC. Clamp to RSOC ±1 % to avoid disagreeing with the BMS. |
 | Charging / Discharging | Sign of current with a deadband (±100 mA by default) **and** FET state |
-| ACPresent | Not discharging (current ≥ −deadband). Configurable, see Q1 |
+| ACPresent | The pack powers the PC, so "on AC" means a charger is feeding the pack: current > +deadband, or net current ≈ 0 with charge FET on and SoC ≥ 99 % (charger holding the pack full). Otherwise the PC is "on battery" |
 | FullyCharged | % ≥ 99 and \|I\| < deadband, or a cell-OV protection flag |
 | FullyDischarged | % ≤ 1, or a UV protection flag |
 | RunTimeToEmpty | `remaining_mAh / EMA(discharge mA)`, clamped. Shown as 0xFFFF/max when not discharging |
@@ -278,7 +379,8 @@ crates/
   transport/               # (planned) byte-link traits for UART/BLE, if a shared abstraction pays off
 firmware/
   nrf52840/                # separate Cargo workspace: embassy-nrf, embassy-usb, trouble-host + nrf-sdc,
-                           # .cargo/config.toml (thumbv7em-none-eabihf, probe-rs runner), memory.x per board
+                           # .cargo/config.toml (thumbv7em-none-eabihf), memory.x for the UF2 bootloader offset,
+                           # UF2 conversion + copy-to-drive helper (probe-rs runner optional)
 tools/
   host-sim/                # (planned) std CLI: replay captured JBD frames, or talk to a BMS via USB-UART,
                            # print decoded state and the HID reports we would send
@@ -316,7 +418,8 @@ Rules:
   - Parse our descriptor in tests with a Rust HID descriptor parser and assert
     usages, units and report sizes.
   - Also check it once with `hid-decode` (hid-tools) and the usb.org HID Descriptor Tool.
-- **On-device:** `defmt` logs over RTT with `probe-rs`.
+- **On-device:** logs over USB CDC-ACM in dev builds (no probe available). RTT
+  with `probe-rs` only if a probe is added later.
 - **OS matrix (manual, per milestone):** Windows 11 laptop, Windows desktop,
   macOS laptop, macOS desktop, Linux GNOME and KDE. For each, check:
   - Enumerates without a driver.
@@ -341,13 +444,13 @@ first with fake data, before any BMS work.
 | # | Milestone | Done when |
 |---|---|---|
 | M0 | Monorepo skeleton + CI (monorepo thread) | `cargo test` at root and firmware build pass in CI |
-| **M1** | **USB HID UPS with synthetic data** on nRF52840 | Board enumerates, and Windows/macOS/Linux show a battery/UPS whose % ramps through a fake charge/discharge cycle |
+| **M1** | **USB HID UPS with synthetic data** on nRF52840 | UF2 build/flash pipeline works on Phil's board (correct app offset, re-enter bootloader from firmware). The board enumerates, and Windows/macOS/Linux show a battery/UPS whose % ramps through a fake charge/discharge cycle. Dev build adds CDC logging without breaking detection |
 | M2 | Descriptor finalised + OS matrix | Units, CapacityMode default and update policy settled. Matrix results written to `docs/os-support.md` |
 | M3 | `bms-jbd` codec (host-only) | Parser and reassembler pass tests on real captures from Phil's BMS (taken with the phone app's BT log or a USB-UART dongle + `host-sim`) |
-| M4 | BLE link to JBD | Firmware connects to the JBD BT module and streams live `BatteryState` over defmt |
-| M5 | End-to-end | Live pack data shows in all three OSes. Estimator smoothing tuned |
+| M4 | BLE link to JBD + auto-detect | Firmware finds the JBD by scan, saves its address, and streams live `BatteryState` over CDC logs. The factory-mode settings read was bench-tested first with the PC not on the pack, then enabled (or the fallback is used) |
+| M5 | End-to-end | Live pack data with auto-derived chemistry, capacities, thresholds and strings shows in all three OSes. Estimator smoothing tuned |
 | M6 | Robustness | Reconnect, comms-lost, watchdog, protection → status flags, LED. 24 h soak without a stall |
-| M7 | Runtime config | BMS MAC/name, chemistry, CapacityMode, thresholds and deadband, set over a vendor-defined HID feature report (no extra USB class) with a small `tools/` CLI. Stored in flash (`sequential-storage`) |
+| M7 | Overrides (optional) | Settings are auto-detected. This adds overrides only (pick among several BMSes, CapacityMode, deadband), over a vendor-defined HID feature report with a small `tools/` CLI. Stored in flash (`sequential-storage`) |
 | M8 | Isolated UART transport (optional) | Same data over wired UART through a digital isolator |
 | M9 | JK BMS (BLE) | `bms-jk` + source selection at runtime |
 | M10 | Release | pid.codes PID, UF2 builds for the chosen board, user docs (flashing, udev rule) |
@@ -373,14 +476,21 @@ M1 and M3 can run in parallel: M3 needs only a capture of BMS traffic.
 - **JBD firmware variance:** extended `0x03` fields, BLE auth on newer modules.
   Captures from the real unit settle this.
 
-**Questions for Phil**
+**Answered by Phil (2026-12-17)**
 
-1. **What does the pack power?** Is it the same computer the dongle plugs into
-   (a laptop or mini-PC running from the pack), or a separate load? This sets
-   ACPresent and Discharging semantics and how much the UART isolation issue matters.
-2. Which JBD model, and is the stock BT module fitted? What is the cell
-   chemistry and series count?
-3. Which nRF52840 board, and do you have an SWD probe?
+- The pack powers the PC. This sets the ACPresent semantics, and wired UART is
+  isolated-only.
+- The BMS is a generic AliExpress JBD in a DIY pack. All parameters are
+  auto-detected from the BMS settings (§4.2a).
+- The MCU is a small AliExpress nRF52840 board with no SWD probe. UF2 bootloader
+  flashing, logs over USB CDC in dev builds.
+
+**Still open**
+
+1. Does the pack have the JBD BT module fitted (needed for the BLE path)?
+2. What's in the board's `INFO_UF2.TXT` (sets the app start address)?
+3. Can you take one capture of the BMS traffic (phone app BT log, or a USB-UART
+   dongle with the PC *not* powered from the pack) for the M3 test fixtures?
 
 ---
 
