@@ -1,0 +1,18 @@
+[package]
+name = "bms-config"
+description = "no_std settings block embedded in the firmware image (BMS PINs, which BMS to pair with) and a UF2 patcher for it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "heapless/defmt"]
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+
+[lints]
+workspace = true

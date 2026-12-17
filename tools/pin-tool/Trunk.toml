@@ -1,0 +1,5 @@
+[build]
+target = "index.html"
+dist = "dist"
+# GitHub Pages serves the site from /<repo>/; relative URLs work anywhere.
+public_url = "./"

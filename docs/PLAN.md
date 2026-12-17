@@ -161,8 +161,14 @@ The parser must accept any length ≥ the fixed part and ignore unknown trailing
 - Responses arrive split across 20-byte notifications. Reassemble on `0xDD`,
   using the length byte and the `0x77` terminator, with a timeout, and resync on
   garbage.
-- Some newer modules ask for a password or auth handshake (seen as "123456" or
-  "000000" in the wild). Plan a hook, implement it only if Phil's module needs it.
+- Newer modules (2023+) ignore reads until unlocked: app key `0x15`, random
+  byte `0x17`, user PIN `0x18` and root password `0x1D`, each encrypted with
+  the BMS's MAC and the random byte (`crates/bms-jbd/src/auth.rs`, after
+  syssi/esphome-jbd-bms). **Implemented**: after two unanswered reads the
+  firmware tries the saved PIN, the up to 3 PINs in the image's settings
+  block (`crates/bms-config`, set with `cargo xtask uf2 --pin` or the web
+  tool in `tools/pin-tool`), then `123456`, `123123`, `000000`, and saves the
+  one that works with the pairing (record v2). **[verify]** on hardware.
 - **Finding the BMS automatically** (implemented in `crates/bms-ble` and
   `firmware/nrf52840/src/ble.rs`, for JBD and JK alike):
   1. Scan for 8 s. A device advertising service `0xFF00` is a JBD; one with
@@ -476,7 +482,7 @@ first with fake data, before any BMS work.
 | M7 | Overrides (optional) | Settings are auto-detected. This adds overrides only (pick among several BMSes, CapacityMode, deadband), over a vendor-defined HID feature report with a small `tools/` CLI. Stored in flash (`sequential-storage`) |
 | M8 | Isolated UART transport (optional) | Same data over wired UART through a digital isolator |
 | M9 | JK BMS (BLE) | `bms-jk` + source selection at runtime. **Code done (kind chosen from the advertisement and GATT service); needs a hardware test** |
-| M10 | Release | pid.codes PID, UF2 builds for the chosen board, user docs (flashing, udev rule) |
+| M10 | Release | pid.codes PID, UF2 builds for the chosen board, user docs (flashing, udev rule). **Release workflow (per-target UF2s on tag) and the GitHub Pages web tool for PINs are done** |
 
 M1 and M3 can run in parallel: M3 needs only a capture of BMS traffic.
 

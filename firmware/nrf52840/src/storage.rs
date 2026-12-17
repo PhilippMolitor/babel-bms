@@ -2,7 +2,7 @@
 //!
 //! The Adafruit UF2 bootloader starts at `0xF4000` and only rewrites the pages
 //! contained in a `.uf2` file, so the pairing survives firmware updates.
-//! `memory.x` ends the application region at [`PAIRING_PAGE`].
+//! `memory.template.x` ends the application region at [`PAIRING_PAGE`].
 
 use bms_ble::Pairing;
 use defmt::{info, warn};

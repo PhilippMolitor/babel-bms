@@ -29,10 +29,10 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Build without defmt
-        run: cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p hid-power
+        run: cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p bms-config -p hid-power
       - name: Build with defmt
         run: >
-          cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p hid-power
+          cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p bms-config -p hid-power
           --features bms-core/defmt,bms-jbd/defmt,bms-jk/defmt,bms-ble/defmt,hid-power/defmt
 
   firmware-nrf52840:
@@ -78,3 +78,29 @@ jobs:
           path: |
             firmware/nrf52840/target/thumbv7em-none-eabihf/release/bms-hid-nrf52840
             firmware/nrf52840/target/thumbv7em-none-eabihf/release/bms-hid-nrf52840.uf2
+      - name: Build with settings (S140 v7 layout, PINs) and patch a finished file
+        run: |
+          cargo xtask uf2 --target nrf52840-s140v7 --pin 123456 --kind jbd --out /tmp/v7.uf2
+          cargo xtask settings /tmp/v7.uf2 --pin 654321 --name test
+          cargo xtask settings /tmp/v7.uf2
+
+  pin-tool:
+    name: Web tool (fmt, clippy, Trunk build)
+    runs-on: ubuntu-latest
+    env:
+      TRUNK_VERSION: v0.21.14
+    defaults:
+      run:
+        working-directory: tools/pin-tool
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/pin-tool -> target
+      - run: cargo fmt --check
+      - run: cargo clippy --release -- -D warnings
+      - name: Install Trunk
+        run: curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar xz -C /usr/local/bin trunk
+      - run: trunk build --release

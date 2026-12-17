@@ -1,0 +1,4 @@
+dist/
+target/
+# Filled by scripts/mirror_releases.py in the Pages build.
+public/firmware/*/

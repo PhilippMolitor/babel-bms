@@ -1,0 +1,66 @@
+name: Web tool (GitHub Pages)
+
+# Builds tools/pin-tool with Trunk and publishes it, together with the
+# firmware files of every GitHub Release, to GitHub Pages.
+# One-time setup: Settings > Pages > Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/pin-tool/**"
+      - "crates/bms-config/**"
+      - "crates/bms-jbd/**"
+      - "crates/bms-core/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TRUNK_VERSION: v0.21.14
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/pin-tool -> target
+      - name: Install Trunk
+        run: |
+          curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar xz -C /usr/local/bin trunk
+          trunk --version
+      - name: Mirror firmware from GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/pin-tool/scripts/mirror_releases.py tools/pin-tool/public/firmware
+      - name: Build
+        working-directory: tools/pin-tool
+        run: trunk build --release
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: tools/pin-tool/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

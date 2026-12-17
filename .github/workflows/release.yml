@@ -1,0 +1,58 @@
+name: Release
+
+# Push a tag like v0.2.0 (or v0.2.0-rc1 for a pre-release) to build every
+# board target, publish them on a GitHub Release and refresh the web tool.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  firmware:
+    name: Build and publish firmware
+    runs-on: ubuntu-latest
+    env:
+      # See ci.yml: bindgen for the nRF SoftDevice Controller.
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      CLANG_PATH: /usr/lib/llvm-18/bin/clang
+      BINDGEN_EXTRA_CLANG_ARGS: -ffreestanding
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            firmware/nrf52840 -> target
+      - name: Install libclang
+        run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-18-dev
+      - name: Build every target
+        run: cargo xtask dist --out dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=""
+          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --generate-notes $prerelease
+          fi
+
+  # A release made with the workflow token doesn't trigger other workflows,
+  # so call the Pages build directly.
+  pages:
+    needs: firmware
+    uses: ./.github/workflows/pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

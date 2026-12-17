@@ -12,6 +12,8 @@
 //! register (request) or status (response) byte, the length and the data.
 #![no_std]
 
+pub mod auth;
+
 use bms_core::{BatteryState, DeciCelsius, Faults, MAX_CELLS, MAX_TEMPS};
 use heapless::Vec;
 

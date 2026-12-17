@@ -111,7 +111,7 @@ pub struct AdvSummary {
     pub has_jbd_service: bool,
     pub has_jk_service: bool,
     pub has_jk_manufacturer: bool,
-    pub name: String<24>,
+    pub name: String<32>,
 }
 
 impl AdvSummary {
@@ -192,6 +192,15 @@ pub struct Addr {
     pub random: bool,
 }
 
+impl Addr {
+    /// The address as people write it (`A4:C1:..`): on-air bytes reversed.
+    pub fn display(&self) -> [u8; 6] {
+        let mut b = self.bytes;
+        b.reverse();
+        b
+    }
+}
+
 /// One device seen during discovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -255,10 +264,21 @@ impl<const N: usize> Candidates<N> {
     /// Recognised BMSes, strongest signal first (the BMS in the same pack is
     /// usually the closest one).
     pub fn ranked(&self) -> Vec<(Addr, BmsKind, i8), N> {
+        self.ranked_by(|_, _| true)
+    }
+
+    /// Like [`ranked`](Self::ranked), keeping only devices `keep` accepts.
+    pub fn ranked_by(
+        &self,
+        mut keep: impl FnMut(&Candidate, BmsKind) -> bool,
+    ) -> Vec<(Addr, BmsKind, i8), N> {
         let mut out: Vec<(Addr, BmsKind, i8), N> = self
             .seen
             .iter()
-            .filter_map(|c| Some((c.addr, c.summary.classify()?, c.rssi)))
+            .filter_map(|c| {
+                let kind = c.summary.classify()?;
+                keep(c, kind).then_some((c.addr, kind, c.rssi))
+            })
             .collect();
         out.sort_unstable_by_key(|c| core::cmp::Reverse(c.2));
         out
@@ -269,19 +289,27 @@ impl<const N: usize> Candidates<N> {
     }
 }
 
+/// Longest PIN stored with a pairing.
+pub const MAX_PIN_LEN: usize = 16;
+pub type Pin = String<MAX_PIN_LEN>;
+
 /// The BMS this device is paired with, as stored in flash.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Pairing {
     pub kind: BmsKind,
     pub addr: Addr,
+    /// The PIN that unlocked the BMS, if it needed one.
+    pub pin: Option<Pin>,
 }
 
 impl Pairing {
     /// Size of the stored record (a multiple of the flash write size).
-    pub const LEN: usize = 16;
+    pub const LEN: usize = 32;
     const MAGIC: [u8; 4] = *b"BMSP";
-    const VERSION: u8 = 1;
+    const VERSION: u8 = 2;
+    /// Version 1 records (16 bytes, no PIN) are still read.
+    const V1_LEN: usize = 16;
 
     pub fn to_bytes(&self) -> [u8; Self::LEN] {
         let mut b = [0u8; Self::LEN];
@@ -290,18 +318,34 @@ impl Pairing {
         b[5] = self.kind as u8;
         b[6] = self.addr.random as u8;
         b[7..13].copy_from_slice(&self.addr.bytes);
-        let crc = crc16(&b[..14]);
-        b[14..].copy_from_slice(&crc.to_le_bytes());
+        if let Some(pin) = &self.pin {
+            b[13] = pin.len() as u8;
+            b[14..14 + pin.len()].copy_from_slice(pin.as_bytes());
+        }
+        let crc = crc16(&b[..30]);
+        b[30..].copy_from_slice(&crc.to_le_bytes());
         b
     }
 
     /// Decodes a stored record. Erased flash (all `0xFF`), an unknown
     /// version or a bad checksum all read as "not paired".
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        if b.len() < Self::LEN || b[..4] != Self::MAGIC || b[4] != Self::VERSION {
+        if b.len() < Self::V1_LEN || b[..4] != Self::MAGIC {
             return None;
         }
-        if crc16(&b[..14]).to_le_bytes() != b[14..16] {
+        let (crc_at, pin) = match b[4] {
+            1 => (14, None),
+            2 if b.len() >= Self::LEN => {
+                let n = b[13] as usize;
+                if n > MAX_PIN_LEN {
+                    return None;
+                }
+                let pin = core::str::from_utf8(&b[14..14 + n]).ok()?;
+                (30, (n > 0).then(|| Pin::try_from(pin).ok()).flatten())
+            }
+            _ => return None,
+        };
+        if crc16(&b[..crc_at]).to_le_bytes() != b[crc_at..crc_at + 2] {
             return None;
         }
         let mut bytes = [0u8; 6];
@@ -312,6 +356,7 @@ impl Pairing {
                 bytes,
                 random: b[6] != 0,
             },
+            pin,
         })
     }
 }
@@ -469,13 +514,35 @@ mod tests {
         let p = Pairing {
             kind: BmsKind::Jk,
             addr: ADDR_B,
+            pin: None,
         };
         let b = p.to_bytes();
-        assert_eq!(Pairing::from_bytes(&b), Some(p));
-        assert_eq!(Pairing::from_bytes(&[0xFF; 16]), None);
+        assert_eq!(Pairing::from_bytes(&b), Some(p.clone()));
+        assert_eq!(Pairing::from_bytes(&[0xFF; 32]), None);
         let mut bad = b;
         bad[8] ^= 1;
         assert_eq!(Pairing::from_bytes(&bad), None);
         assert_eq!(Pairing::from_bytes(&b[..10]), None);
+
+        let with_pin = Pairing {
+            pin: Some(Pin::try_from("123123").unwrap()),
+            ..p
+        };
+        assert_eq!(Pairing::from_bytes(&with_pin.to_bytes()), Some(with_pin));
+    }
+
+    #[test]
+    fn pairing_v1_still_reads() {
+        // A record written by the first firmware release.
+        let mut b = [0u8; 16];
+        b[..4].copy_from_slice(b"BMSP");
+        b[4] = 1;
+        b[5] = 1;
+        b[7..13].copy_from_slice(&ADDR_A.bytes);
+        let crc = crc16(&b[..14]);
+        b[14..].copy_from_slice(&crc.to_le_bytes());
+        let p = Pairing::from_bytes(&b).unwrap();
+        assert_eq!((p.kind, p.addr, p.pin), (BmsKind::Jbd, ADDR_A, None));
+        assert_eq!(ADDR_A.display(), [6, 5, 4, 3, 2, 1]);
     }
 }
