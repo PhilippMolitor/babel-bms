@@ -1,25 +1,45 @@
-//! nRF52840 firmware: polls a JBD BMS over UART and presents it to the host
-//! as a USB HID Power Device (battery).
+//! nRF52840 firmware: reads a JBD or JK BMS over Bluetooth and presents it to
+//! the host as a USB HID Power Device (battery).
 //!
-//! Wiring (change in `main` for your board):
-//! - P0.06 -> BMS RX (our TX), P0.08 <- BMS TX (our RX), GND to BMS GND.
-//!   Check that the BMS UART is 3.3 V before connecting.
+//! Plug and play: on first start the board scans for BMSes, picks the
+//! closest JBD or JK, checks that it answers, and remembers it in flash. Later
+//! boots connect straight to that BMS. To pair with a different BMS, hold
+//! [`FORGET_PIN`] to GND while plugging the board in.
+//!
+//! Built with `--no-default-features --features uart` it talks to a JBD over
+//! its wired UART instead (see `uart.rs`).
 #![no_std]
 #![no_main]
+
+#[cfg(all(feature = "ble", feature = "uart"))]
+compile_error!(
+    "features `ble` and `uart` are mutually exclusive; use `--no-default-features --features uart`"
+);
+#[cfg(not(any(feature = "ble", feature = "uart")))]
+compile_error!("enable feature `ble` (default) or `uart`");
+
+#[cfg(feature = "ble")]
+mod ble;
+#[cfg(feature = "ble")]
+mod led;
+#[cfg(feature = "ble")]
+mod storage;
+#[cfg(feature = "uart")]
+mod uart;
 
 use core::cell::RefCell;
 
 use bms_core::BatteryState;
-use bms_jbd::Register;
 use defmt::{info, unwrap, warn};
 use embassy_executor::Spawner;
+use embassy_nrf::interrupt::{self, InterruptExt, Priority};
 use embassy_nrf::usb::Driver;
 use embassy_nrf::usb::vbus_detect::HardwareVbusDetect;
-use embassy_nrf::{bind_interrupts, peripherals, uarte, usb};
+use embassy_nrf::{bind_interrupts, peripherals, usb};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Ticker, Timer, with_timeout};
+use embassy_time::{Duration, Instant, with_timeout};
 use embassy_usb::class::hid::{
     Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, ReportId, RequestHandler, State,
 };
@@ -28,11 +48,29 @@ use hid_power::{ElectricalReport, Limits, StatusReport};
 use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
 
+#[cfg(feature = "ble")]
+bind_interrupts!(struct Irqs {
+    USBD => usb::InterruptHandler<peripherals::USBD>;
+    // MPSL owns the clock; the USB VBUS detection shares the interrupt.
+    CLOCK_POWER => nrf_sdc::mpsl::ClockInterruptHandler, usb::vbus_detect::InterruptHandler;
+    RNG => embassy_nrf::rng::InterruptHandler<peripherals::RNG>;
+    EGU0_SWI0 => nrf_sdc::mpsl::LowPrioInterruptHandler;
+    RADIO => nrf_sdc::mpsl::HighPrioInterruptHandler;
+    TIMER0 => nrf_sdc::mpsl::HighPrioInterruptHandler;
+    RTC0 => nrf_sdc::mpsl::HighPrioInterruptHandler;
+});
+
+#[cfg(feature = "uart")]
 bind_interrupts!(struct Irqs {
     USBD => usb::InterruptHandler<peripherals::USBD>;
     CLOCK_POWER => usb::vbus_detect::InterruptHandler;
-    UARTE0 => uarte::InterruptHandler<peripherals::UARTE0>;
+    UARTE0 => embassy_nrf::uarte::InterruptHandler<peripherals::UARTE0>;
 });
+
+// The UART build doesn't run MPSL, but still uses its critical-section
+// implementation (it works without MPSL running).
+#[cfg(feature = "uart")]
+use nrf_mpsl as _;
 
 type UsbDriver = Driver<'static, HardwareVbusDetect>;
 
@@ -40,13 +78,11 @@ type UsbDriver = Driver<'static, HardwareVbusDetect>;
 const USB_VID: u16 = 0x1209;
 const USB_PID: u16 = 0x0001;
 
-const POLL_INTERVAL: Duration = Duration::from_secs(1);
-const RESPONSE_TIMEOUT: Duration = Duration::from_millis(500);
-/// Consecutive failed polls before the battery is reported as absent.
-const MAX_MISSES: u8 = 5;
+/// Without fresh BMS data for this long, the battery is reported as absent.
+const STALE_AFTER: Duration = Duration::from_secs(30);
 
-/// Latest pack state, or `None` while the BMS is not answering.
-static BATTERY: Mutex<CriticalSectionRawMutex, RefCell<Option<BatteryState>>> =
+/// Latest pack state and when it was read, or `None` while there is none.
+static BATTERY: Mutex<CriticalSectionRawMutex, RefCell<Option<(BatteryState, Instant)>>> =
     Mutex::new(RefCell::new(None));
 /// Raised whenever `BATTERY` changes, to push fresh Input reports.
 static UPDATED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
@@ -56,19 +92,81 @@ const LIMITS: Limits = Limits {
     low_percent: 5,
 };
 
+/// Publishes a fresh reading from the BMS.
+pub fn publish(state: &BatteryState) {
+    BATTERY.lock(|b| *b.borrow_mut() = Some((state.clone(), Instant::now())));
+    UPDATED.signal(());
+}
+
+/// Current state, or `None` if there is none or it is older than [`STALE_AFTER`].
+fn current() -> Option<BatteryState> {
+    BATTERY.lock(|b| {
+        let b = b.borrow();
+        let (state, at) = b.as_ref()?;
+        (at.elapsed() < STALE_AFTER).then(|| state.clone())
+    })
+}
+
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    let p = embassy_nrf::init(Default::default());
+    let mut config = embassy_nrf::config::Config::default();
+    // Priorities 0 and 1 belong to the BLE controller (MPSL).
+    config.gpiote_interrupt_priority = Priority::P2;
+    config.time_interrupt_priority = Priority::P2;
+    let p = embassy_nrf::init(config);
     info!("bms-hid starting");
+    interrupt::USBD.set_priority(Priority::P2);
 
-    // --- BMS UART ---
-    let mut cfg = uarte::Config::default();
-    cfg.baudrate = uarte::Baudrate::Baud9600;
-    let uart = uarte::Uarte::new(p.UARTE0, p.P0_08, p.P0_06, Irqs, cfg);
-    let (tx, rx) = uart.split_with_idle(p.TIMER1, p.PPI_CH0, p.PPI_CH1);
+    // --- BMS link ---
+    #[cfg(feature = "ble")]
+    let driver = {
+        let ble = ble::Peripherals {
+            rtc0: p.RTC0,
+            timer0: p.TIMER0,
+            temp: p.TEMP,
+            rng: p.RNG,
+            nvmc: p.NVMC,
+            ppi_ch17: p.PPI_CH17,
+            ppi_ch18: p.PPI_CH18,
+            ppi_ch19: p.PPI_CH19,
+            ppi_ch20: p.PPI_CH20,
+            ppi_ch21: p.PPI_CH21,
+            ppi_ch22: p.PPI_CH22,
+            ppi_ch23: p.PPI_CH23,
+            ppi_ch24: p.PPI_CH24,
+            ppi_ch25: p.PPI_CH25,
+            ppi_ch26: p.PPI_CH26,
+            ppi_ch27: p.PPI_CH27,
+            ppi_ch28: p.PPI_CH28,
+            ppi_ch29: p.PPI_CH29,
+            ppi_ch30: p.PPI_CH30,
+            ppi_ch31: p.PPI_CH31,
+        };
+        interrupt::RNG.set_priority(Priority::P2);
+        // MPSL must be up before USB: it takes over the clock interrupt.
+        let (sdc, mpsl, flash) = ble::init(ble, Irqs);
+        spawner.spawn(unwrap!(ble::mpsl_task(mpsl)));
+        spawner.spawn(unwrap!(led::led_task(p.P0_15)));
+        let forget = led::forget_requested(p.P1_15).await;
+        spawner.spawn(unwrap!(ble::ble_task(sdc, flash, forget)));
+        Driver::new(p.USBD, Irqs, HardwareVbusDetect::new(Irqs))
+    };
+
+    #[cfg(feature = "uart")]
+    let driver = {
+        interrupt::UARTE0.set_priority(Priority::P2);
+        spawner.spawn(unwrap!(uart::bms_task(uart::Peripherals {
+            uarte: p.UARTE0,
+            rx: p.P0_08,
+            tx: p.P0_06,
+            timer: p.TIMER1,
+            ppi_a: p.PPI_CH0,
+            ppi_b: p.PPI_CH1,
+        })));
+        Driver::new(p.USBD, Irqs, HardwareVbusDetect::new(Irqs))
+    };
 
     // --- USB ---
-    let driver = Driver::new(p.USBD, Irqs, HardwareVbusDetect::new(Irqs));
     let mut config = embassy_usb::Config::new(USB_VID, USB_PID);
     config.manufacturer = Some("bms-hid");
     config.product = Some("BMS Battery");
@@ -105,7 +203,6 @@ async fn main(spawner: Spawner) {
 
     spawner.spawn(unwrap!(usb_task(usb)));
     spawner.spawn(unwrap!(hid_task(writer)));
-    spawner.spawn(unwrap!(bms_task(tx, rx)));
 }
 
 #[embassy_executor::task]
@@ -116,103 +213,39 @@ async fn usb_task(mut usb: embassy_usb::UsbDevice<'static, UsbDriver>) -> ! {
 /// Pushes Input reports on change, and at least every few seconds.
 #[embassy_executor::task]
 async fn hid_task(mut writer: HidWriter<'static, UsbDriver, 16>) -> ! {
+    let mut was_present = false;
     loop {
         writer.ready().await;
         let _ = with_timeout(Duration::from_secs(5), UPDATED.wait()).await;
-        let Some(state) = BATTERY.lock(|b| b.borrow().clone()) else {
-            continue;
+        let state = current();
+        if state.is_none() && was_present {
+            warn!(
+                "no BMS data for {} s, reporting battery absent",
+                STALE_AFTER.as_secs()
+            );
+        }
+        was_present = state.is_some();
+        let (status, electrical) = match &state {
+            Some(s) => (
+                StatusReport::from_state(s, &LIMITS).to_bytes(),
+                ElectricalReport::from_state(s).to_bytes(),
+            ),
+            None => {
+                let mut status =
+                    StatusReport::from_state(&BatteryState::default(), &LIMITS).to_bytes();
+                status[1] = 0; // clear all status bits, including BatteryPresent
+                (
+                    status,
+                    ElectricalReport::from_state(&BatteryState::default()).to_bytes(),
+                )
+            }
         };
-        let status = StatusReport::from_state(&state, &LIMITS).to_bytes();
-        let electrical = ElectricalReport::from_state(&state).to_bytes();
         for report in [&status[..], &electrical[..]] {
             if let Err(e) = writer.write(report).await {
                 warn!("HID write failed: {}", e);
             }
         }
     }
-}
-
-/// Polls the JBD BMS and publishes the result into `BATTERY`.
-#[embassy_executor::task]
-async fn bms_task(mut tx: uarte::UarteTx<'static>, mut rx: uarte::UarteRxWithIdle<'static>) -> ! {
-    let mut ticker = Ticker::every(POLL_INTERVAL);
-    let mut state = BatteryState::default();
-    let mut misses: u8 = 0;
-    let mut buf = [0u8; 128];
-
-    loop {
-        ticker.next().await;
-        match poll(&mut tx, &mut rx, &mut buf, &mut state).await {
-            Ok(()) => {
-                misses = 0;
-                info!(
-                    "BMS: {} mV, {} mA, {}%",
-                    state.voltage_mv, state.current_ma, state.soc_percent
-                );
-                BATTERY.lock(|b| *b.borrow_mut() = Some(state.clone()));
-                UPDATED.signal(());
-            }
-            Err(e) => {
-                warn!("BMS poll failed: {}", e);
-                misses = misses.saturating_add(1);
-                if misses == MAX_MISSES {
-                    BATTERY.lock(|b| *b.borrow_mut() = None);
-                    UPDATED.signal(());
-                }
-            }
-        }
-    }
-}
-
-#[derive(Debug, defmt::Format)]
-enum PollError {
-    Uart(uarte::Error),
-    Timeout,
-    Protocol(bms_jbd::Error),
-}
-
-async fn request<'b>(
-    tx: &mut uarte::UarteTx<'static>,
-    rx: &mut uarte::UarteRxWithIdle<'static>,
-    buf: &'b mut [u8],
-    reg: Register,
-) -> Result<bms_jbd::Frame<'b>, PollError> {
-    tx.write(&bms_jbd::read_request(reg))
-        .await
-        .map_err(PollError::Uart)?;
-    let mut len = 0;
-    loop {
-        let n = with_timeout(RESPONSE_TIMEOUT, rx.read_until_idle(&mut buf[len..]))
-            .await
-            .map_err(|_| PollError::Timeout)?
-            .map_err(PollError::Uart)?;
-        len += n;
-        match bms_jbd::find_frame(&buf[..len]) {
-            Err(bms_jbd::Error::Incomplete) if len < buf.len() => continue,
-            Err(e) => return Err(PollError::Protocol(e)),
-            Ok(_) => break,
-        }
-    }
-    // Re-parse so the returned frame borrows `buf` for `'b`.
-    let (frame, _) = bms_jbd::find_frame(&buf[..len]).map_err(PollError::Protocol)?;
-    Ok(frame)
-}
-
-async fn poll(
-    tx: &mut uarte::UarteTx<'static>,
-    rx: &mut uarte::UarteRxWithIdle<'static>,
-    buf: &mut [u8],
-    state: &mut BatteryState,
-) -> Result<(), PollError> {
-    let frame = request(tx, rx, buf, Register::BasicInfo).await?;
-    bms_jbd::BasicInfo::parse(frame.data)
-        .map_err(PollError::Protocol)?
-        .apply(state);
-
-    Timer::after_millis(50).await;
-    let frame = request(tx, rx, buf, Register::CellVoltages).await?;
-    state.cell_mv = bms_jbd::parse_cell_voltages(frame.data).map_err(PollError::Protocol)?;
-    Ok(())
 }
 
 /// Answers `GET_REPORT` (Feature and Input) from the latest state.
@@ -224,18 +257,19 @@ impl RequestHandler for FeatureHandler {
             ReportId::In(id) | ReportId::Feature(id) => id,
             ReportId::Out(_) => return None,
         };
-        BATTERY.lock(|b| {
-            let state = b.borrow();
-            // Without BMS data, still answer so the host sees an absent battery
-            // rather than a stalled request.
-            let fallback = BatteryState::default();
-            let state = state.as_ref().unwrap_or(&fallback);
-            let n = hid_power::encode_report(id, state, &LIMITS, buf)?;
-            if id == hid_power::REPORT_ID_STATUS && b.borrow().is_none() {
-                buf[1] = 0; // clear all status bits, including BatteryPresent
-            }
-            Some(n)
-        })
+        // Without BMS data, still answer so the host sees an absent battery
+        // rather than a stalled request.
+        let state = current();
+        let n = hid_power::encode_report(
+            id,
+            state.as_ref().unwrap_or(&BatteryState::default()),
+            &LIMITS,
+            buf,
+        )?;
+        if id == hid_power::REPORT_ID_STATUS && state.is_none() {
+            buf[1] = 0; // clear all status bits, including BatteryPresent
+        }
+        Some(n)
     }
 
     fn set_report(&mut self, _id: ReportId, _data: &[u8]) -> OutResponse {

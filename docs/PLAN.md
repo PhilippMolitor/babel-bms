@@ -163,15 +163,19 @@ The parser must accept any length ≥ the fixed part and ignore unknown trailing
   garbage.
 - Some newer modules ask for a password or auth handshake (seen as "123456" or
   "000000" in the wild). Plan a hook, implement it only if Phil's module needs it.
-- **Finding the BMS automatically:**
-  1. Scan for devices advertising service `0xFF00`, or names matching `xiaoxiang*`
-     or `JBD-*`.
-  2. Connect to each candidate, strongest RSSI first. Accept the first one that
-     answers a valid `0x03` frame.
-  3. Save its address to flash, so later boots connect directly.
-  4. A "forget BMS" command (vendor feature report or CDC) clears it.
-  - If several JBD packs are in range, the user will need a way to pick. That's M7
-    config; the first version just takes the strongest one.
+- **Finding the BMS automatically** (implemented in `crates/bms-ble` and
+  `firmware/nrf52840/src/ble.rs`, for JBD and JK alike):
+  1. Scan for 8 s. A device advertising service `0xFF00` is a JBD; one with
+     `0xFFE0` plus JK's manufacturer ID (`0x0B65` / `0x4B4A`) or a `JK…` name
+     is a JK. `0xFFE0` alone is ignored (HM-10 style modules use it too).
+  2. Connect to each candidate, strongest RSSI first, skipping anything below
+     -85 dBm. Accept the first one that has the GATT service and answers with
+     valid data (`0x03` + `0x04` for JBD, a plausible cell-info frame for JK).
+  3. Save kind + address to the flash page at `0xF3000`, so later boots connect
+     directly. The record survives UF2 updates.
+  4. Holding P1.15 to GND at power-up forgets it. (A vendor feature report can
+     be added with M7.)
+  - If several packs are in range, the first version takes the strongest one.
 
 ### 4.2a Reading the BMS's own settings (auto-configuration)
 
@@ -252,13 +256,22 @@ fixed when the device enumerates. On boot:
   build is **isolated-only**. The firmware never ships a non-isolated UART option
   for this board.
 
-### 4.4 JK BMS (later)
+### 4.4 JK BMS (implemented, `crates/bms-jk`)
 
-- BLE service `0xFFE0`, characteristic `0xFFE1`. Frames start with
-  `55 AA EB 90`, and the cell-info frame is about 300 bytes.
-- Several layouts exist by hardware generation (JK02 24S, JK02 32S, JK04). The
-  RS485/UART protocol is different.
-- Same `BatterySource` trait, new crate `bms-jk`.
+- BLE service `0xFFE0`, characteristic `0xFFE1` (newer modules have two
+  `0xFFE1` characteristics: one write, one notify; the firmware picks them by
+  their properties). Requests are 20-byte `AA 55 90 EB` frames with a sum8
+  checksum; responses are 300-byte `55 AA EB 90` frames: `0x01` settings,
+  `0x02` cell info (streamed about once a second after one `0x96` request),
+  `0x03` device info (`0x97`).
+- Layouts: JK02_24S (firmware ≤ 10.x) and JK02_32S (≥ 11.x, most fields 32
+  bytes later). The firmware version is only a hint; the layout is confirmed
+  by checking that the pack voltage matches the sum of the enabled cells.
+- JK04 (old JK-B2A16S / JK-B5A24S active balancers) is not supported: no
+  current or SoC.
+- Test fixtures are real captures from aiobmsble's test suite (24S fw 10.08,
+  32S fw 11.48, 15.38, 19.05, 19.27). The RS485/UART protocol is different and
+  not covered.
 
 ---
 
@@ -457,12 +470,12 @@ first with fake data, before any BMS work.
 | **M1** | **USB HID UPS with synthetic data** on nRF52840 | UF2 build/flash pipeline works on Phil's board (correct app offset, re-enter bootloader from firmware). The board enumerates, and Windows/macOS/Linux show a battery/UPS whose % ramps through a fake charge/discharge cycle. Dev build adds CDC logging without breaking detection |
 | M2 | Descriptor finalised + OS matrix | Units, CapacityMode default and update policy settled. Matrix results written to `docs/os-support.md` |
 | M3 | `bms-jbd` codec (host-only) | Parser and reassembler pass tests on real captures from Phil's BMS (taken with the phone app's BT log or a USB-UART dongle + `host-sim`) |
-| M4 | BLE link to JBD + auto-detect | Firmware finds the JBD by scan, saves its address, and streams live `BatteryState` over CDC logs. The factory-mode settings read was bench-tested first with the PC not on the pack, then enabled (or the fallback is used) |
+| M4 | BLE link to JBD + auto-detect | Firmware finds the JBD by scan, saves its address, and streams live `BatteryState` over CDC logs. The factory-mode settings read was bench-tested first with the PC not on the pack, then enabled (or the fallback is used). **Code done (scan, pairing, polling; settings from `0x03` only, no factory mode); needs a hardware test** |
 | M5 | End-to-end | Live pack data with auto-derived chemistry, capacities, thresholds and strings shows in all three OSes. Estimator smoothing tuned |
 | M6 | Robustness | Reconnect, comms-lost, watchdog, protection → status flags, LED. 24 h soak without a stall |
 | M7 | Overrides (optional) | Settings are auto-detected. This adds overrides only (pick among several BMSes, CapacityMode, deadband), over a vendor-defined HID feature report with a small `tools/` CLI. Stored in flash (`sequential-storage`) |
 | M8 | Isolated UART transport (optional) | Same data over wired UART through a digital isolator |
-| M9 | JK BMS (BLE) | `bms-jk` + source selection at runtime |
+| M9 | JK BMS (BLE) | `bms-jk` + source selection at runtime. **Code done (kind chosen from the advertisement and GATT service); needs a hardware test** |
 | M10 | Release | pid.codes PID, UF2 builds for the chosen board, user docs (flashing, udev rule) |
 
 M1 and M3 can run in parallel: M3 needs only a capture of BMS traffic.

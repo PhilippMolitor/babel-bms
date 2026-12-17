@@ -29,15 +29,22 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Build without defmt
-        run: cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p hid-power
+        run: cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p hid-power
       - name: Build with defmt
         run: >
-          cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p hid-power
-          --features bms-core/defmt,bms-jbd/defmt,hid-power/defmt
+          cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p hid-power
+          --features bms-core/defmt,bms-jbd/defmt,bms-jk/defmt,bms-ble/defmt,hid-power/defmt
 
   firmware-nrf52840:
     name: Firmware (nRF52840)
     runs-on: ubuntu-latest
+    env:
+      # Keep libclang and the clang that bindgen asks for include paths on the
+      # same version, or the builtin headers don't match.
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      CLANG_PATH: /usr/lib/llvm-18/bin/clang
+      # Bare-metal target: use clang's own stdint.h, never the host libc's.
+      BINDGEN_EXTRA_CLANG_ARGS: -ffreestanding
     steps:
       - uses: actions/checkout@v5
       - run: rustup show active-toolchain || rustup toolchain install
@@ -46,12 +53,23 @@ jobs:
           workspaces: |
             . -> target
             firmware/nrf52840 -> target
+      # nrf-sdc-sys / nrf-mpsl-sys run bindgen, which needs libclang with
+      # its builtin headers (stdint.h for the bare-metal target).
+      - name: Install libclang
+        run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-18-dev
+      - name: Show clang setup
+        run: |
+          ls /usr/lib/llvm-18/lib/clang/*/include/stdint.h
+          echo '#include <stdint.h>' | /usr/lib/llvm-18/bin/clang -x c -E -v --target=thumbv7em-none-eabihf - 2>&1 | grep -A4 'search starts'
       - name: fmt
         working-directory: firmware/nrf52840
         run: cargo fmt --check
       - name: clippy
         working-directory: firmware/nrf52840
         run: cargo clippy --release -- -D warnings
+      - name: clippy (wired UART build)
+        working-directory: firmware/nrf52840
+        run: cargo clippy --release --no-default-features --features uart -- -D warnings
       - name: Build and package UF2
         run: cargo xtask uf2
       - uses: actions/upload-artifact@v4
