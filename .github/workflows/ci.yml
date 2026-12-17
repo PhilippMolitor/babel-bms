@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Not RUSTFLAGS: it would override the firmware's linker flags.
+
+jobs:
+  host:
+    name: Host crates (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  no-std:
+    name: Core crates build for Cortex-M
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build without defmt
+        run: cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p hid-power
+      - name: Build with defmt
+        run: >
+          cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p hid-power
+          --features bms-core/defmt,bms-jbd/defmt,hid-power/defmt
+
+  firmware-nrf52840:
+    name: Firmware (nRF52840)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            firmware/nrf52840 -> target
+      - name: fmt
+        working-directory: firmware/nrf52840
+        run: cargo fmt --check
+      - name: clippy
+        working-directory: firmware/nrf52840
+        run: cargo clippy --release -- -D warnings
+      - name: Build and package UF2
+        run: cargo xtask uf2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bms-hid-nrf52840
+          path: |
+            firmware/nrf52840/target/thumbv7em-none-eabihf/release/bms-hid-nrf52840
+            firmware/nrf52840/target/thumbv7em-none-eabihf/release/bms-hid-nrf52840.uf2

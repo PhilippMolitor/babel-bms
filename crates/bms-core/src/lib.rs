@@ -1,0 +1,211 @@
+//! Hardware-independent battery state model.
+//!
+//! BMS protocol crates (`bms-jbd`, later `bms-jk`) fill a [`BatteryState`];
+//! the HID layer (`hid-power`) turns it into reports. Nothing here touches
+//! hardware, so it builds and tests on the host.
+#![no_std]
+
+use heapless::Vec;
+
+/// Maximum number of series cells tracked.
+pub const MAX_CELLS: usize = 32;
+/// Maximum number of temperature probes tracked.
+pub const MAX_TEMPS: usize = 8;
+
+/// Temperature in tenths of a degree Celsius.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct DeciCelsius(pub i16);
+
+impl DeciCelsius {
+    /// Converts to tenths of a Kelvin (the unit HID Power Devices use).
+    pub const fn to_deci_kelvin(self) -> u16 {
+        let dk = self.0 as i32 + 2731;
+        if dk < 0 { 0 } else { dk as u16 }
+    }
+
+    /// Builds from tenths of a Kelvin (the unit JBD reports).
+    pub const fn from_deci_kelvin(dk: u16) -> Self {
+        Self((dk as i32 - 2731) as i16)
+    }
+}
+
+/// Protection / fault state reported by the BMS, normalised across vendors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Faults {
+    pub cell_overvoltage: bool,
+    pub cell_undervoltage: bool,
+    pub pack_overvoltage: bool,
+    pub pack_undervoltage: bool,
+    pub charge_overtemp: bool,
+    pub charge_undertemp: bool,
+    pub discharge_overtemp: bool,
+    pub discharge_undertemp: bool,
+    pub charge_overcurrent: bool,
+    pub discharge_overcurrent: bool,
+    pub short_circuit: bool,
+    pub frontend_error: bool,
+    pub fet_locked: bool,
+}
+
+impl Faults {
+    /// True if any protection is active.
+    pub const fn any(&self) -> bool {
+        self.cell_overvoltage
+            || self.cell_undervoltage
+            || self.pack_overvoltage
+            || self.pack_undervoltage
+            || self.charge_overtemp
+            || self.charge_undertemp
+            || self.discharge_overtemp
+            || self.discharge_undertemp
+            || self.charge_overcurrent
+            || self.discharge_overcurrent
+            || self.short_circuit
+            || self.frontend_error
+            || self.fet_locked
+    }
+}
+
+/// Snapshot of everything we know about the pack.
+///
+/// Sign convention: `current_ma > 0` means the pack is charging.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct BatteryState {
+    /// Pack voltage in millivolts.
+    pub voltage_mv: u32,
+    /// Pack current in milliamps, positive while charging.
+    pub current_ma: i32,
+    /// Remaining capacity in milliamp-hours.
+    pub remaining_mah: u32,
+    /// Full charge capacity in milliamp-hours.
+    pub full_charge_mah: u32,
+    /// Design (nominal) capacity in milliamp-hours.
+    pub design_mah: u32,
+    /// State of charge as reported by the BMS, 0..=100.
+    pub soc_percent: u8,
+    pub cycle_count: u16,
+    pub charge_fet_on: bool,
+    pub discharge_fet_on: bool,
+    pub faults: Faults,
+    /// Per-cell voltages in millivolts, if the BMS reported them.
+    pub cell_mv: Vec<u16, MAX_CELLS>,
+    pub temperatures: Vec<DeciCelsius, MAX_TEMPS>,
+}
+
+/// Currents smaller than this (in mA) count as idle, to ignore sensor noise.
+pub const IDLE_CURRENT_MA: i32 = 50;
+
+impl BatteryState {
+    pub const fn is_charging(&self) -> bool {
+        self.current_ma > IDLE_CURRENT_MA
+    }
+
+    pub const fn is_discharging(&self) -> bool {
+        self.current_ma < -IDLE_CURRENT_MA
+    }
+
+    /// Pack power in milliwatts, positive while charging.
+    pub const fn power_mw(&self) -> i64 {
+        self.voltage_mv as i64 * self.current_ma as i64 / 1000
+    }
+
+    /// Estimated seconds until empty at the present discharge current.
+    pub fn time_to_empty_s(&self) -> Option<u32> {
+        if !self.is_discharging() {
+            return None;
+        }
+        let ma = self.current_ma.unsigned_abs() as u64;
+        Some(sat_u32(self.remaining_mah as u64 * 3600 / ma))
+    }
+
+    /// Estimated seconds until full at the present charge current.
+    pub fn time_to_full_s(&self) -> Option<u32> {
+        if !self.is_charging() {
+            return None;
+        }
+        let missing = self.full_charge_mah.saturating_sub(self.remaining_mah) as u64;
+        Some(sat_u32(missing * 3600 / self.current_ma as u64))
+    }
+
+    /// Lowest temperature probe reading.
+    pub fn min_temperature(&self) -> Option<DeciCelsius> {
+        self.temperatures.iter().copied().min()
+    }
+
+    /// Highest temperature probe reading.
+    pub fn max_temperature(&self) -> Option<DeciCelsius> {
+        self.temperatures.iter().copied().max()
+    }
+
+    /// Spread between the highest and lowest cell, in millivolts.
+    pub fn cell_delta_mv(&self) -> Option<u16> {
+        let min = self.cell_mv.iter().min()?;
+        let max = self.cell_mv.iter().max()?;
+        Some(max - min)
+    }
+}
+
+fn sat_u32(v: u64) -> u32 {
+    u32::try_from(v).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pack() -> BatteryState {
+        BatteryState {
+            voltage_mv: 52_000,
+            remaining_mah: 50_000,
+            full_charge_mah: 100_000,
+            design_mah: 100_000,
+            soc_percent: 50,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn idle_has_no_time_estimates() {
+        let s = pack();
+        assert!(!s.is_charging() && !s.is_discharging());
+        assert_eq!(s.time_to_empty_s(), None);
+        assert_eq!(s.time_to_full_s(), None);
+    }
+
+    #[test]
+    fn discharge_time() {
+        let s = BatteryState {
+            current_ma: -10_000,
+            ..pack()
+        };
+        assert_eq!(s.time_to_empty_s(), Some(5 * 3600));
+        assert_eq!(s.power_mw(), -520_000);
+    }
+
+    #[test]
+    fn charge_time() {
+        let s = BatteryState {
+            current_ma: 25_000,
+            ..pack()
+        };
+        assert_eq!(s.time_to_full_s(), Some(2 * 3600));
+    }
+
+    #[test]
+    fn kelvin_roundtrip() {
+        let t = DeciCelsius::from_deci_kelvin(2934);
+        assert_eq!(t, DeciCelsius(203));
+        assert_eq!(t.to_deci_kelvin(), 2934);
+        assert_eq!(DeciCelsius(-3000).to_deci_kelvin(), 0);
+    }
+
+    #[test]
+    fn cell_stats() {
+        let mut s = pack();
+        s.cell_mv.extend_from_slice(&[3300, 3312, 3295]).unwrap();
+        assert_eq!(s.cell_delta_mv(), Some(17));
+    }
+}

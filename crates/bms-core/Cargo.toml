@@ -1,0 +1,18 @@
+[package]
+name = "bms-core"
+description = "Hardware-independent battery state model shared by BMS parsers and HID reporting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "heapless/defmt"]
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+
+[lints]
+workspace = true

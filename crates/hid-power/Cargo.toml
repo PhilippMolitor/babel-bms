@@ -1,0 +1,18 @@
+[package]
+name = "hid-power"
+description = "USB HID Power Device (battery) report descriptor and report encoding"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "bms-core/defmt"]
+
+[dependencies]
+bms-core.workspace = true
+defmt = { workspace = true, optional = true }
+
+[lints]
+workspace = true
