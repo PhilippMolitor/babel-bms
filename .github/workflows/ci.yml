@@ -39,7 +39,12 @@ jobs:
     name: Firmware (nRF52840)
     runs-on: ubuntu-latest
     env:
+      # Keep libclang and the clang that bindgen asks for include paths on the
+      # same version, or the builtin headers don't match.
       LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      CLANG_PATH: /usr/lib/llvm-18/bin/clang
+      # Bare-metal target: use clang's own stdint.h, never the host libc's.
+      BINDGEN_EXTRA_CLANG_ARGS: -ffreestanding
     steps:
       - uses: actions/checkout@v5
       - run: rustup show active-toolchain || rustup toolchain install
@@ -51,7 +56,11 @@ jobs:
       # nrf-sdc-sys / nrf-mpsl-sys run bindgen, which needs libclang with
       # its builtin headers (stdint.h for the bare-metal target).
       - name: Install libclang
-        run: sudo apt-get update && sudo apt-get install -y libclang-18-dev
+        run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-18-dev
+      - name: Show clang setup
+        run: |
+          ls /usr/lib/llvm-18/lib/clang/*/include/stdint.h
+          echo '#include <stdint.h>' | /usr/lib/llvm-18/bin/clang -x c -E -v --target=thumbv7em-none-eabihf - 2>&1 | grep -A4 'search starts'
       - name: fmt
         working-directory: firmware/nrf52840
         run: cargo fmt --check
