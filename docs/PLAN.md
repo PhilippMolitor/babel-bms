@@ -74,9 +74,8 @@ similar). Copy a `.uf2` file onto it.
 - FLASH ends below the bootloader at `0xF4000`.
 - RAM starts at `0x20000008` if the bootloader keeps its magic word at the bottom
   of RAM. **[verify]** against the board's bootloader version.
-- **Build:** `cargo build --release`, then `elf2uf2-rs` (or `uf2conv.py`) with family
-  ID `0xADA52840`. A `cargo xtask uf2` / `just flash` wrapper copies the file to the
-  mounted drive.
+- **Build:** `cargo xtask uf2 [--copy <drive>]` builds the firmware and converts it
+  to UF2 with family ID `0xADA52840`.
 - **Logs:**
   - Dev builds add a **USB CDC-ACM serial port** next to the HID interface
     (`embassy-usb-logger`, or defmt frames over CDC decoded on the host).
@@ -287,6 +286,17 @@ present as **both an Input and a Feature item** under the same report ID.
 
 We write our own descriptor in `hid-power`. We don't copy those LGPL/MIT sources.
 
+> **Current scaffold vs this table:** the skeleton in `crates/hid-power` starts
+> with a compact 3-report layout:
+> - report 1: status bits, %, times
+> - report 2: voltage, current, temperature
+> - report 3: feature report with capacity mode, limits and cycles
+>
+> It also includes `AbsoluteStateOfCharge` (`85:65`). M1 tests that layout on all
+> three OSes first. If Windows `hidbatt` or macOS mis-reads values, switch to the
+> one-value-per-report layout below. Drop `85:65` if Linux shows a duplicate
+> peripheral battery (§5.1).
+
 | Report ID | Usage (page:id) | Type | Size | Units / source |
 |---|---|---|---|---|
 | 1 | `84:FE` iProduct | F const | 8 | USB string index |
@@ -496,7 +506,7 @@ M1 and M3 can run in parallel: M3 needs only a capture of BMS traffic.
    Decide when the hardware is back. Until then, M1 (synthetic HID), M2 and M3
    (codec against published frame examples) need no BMS.
 2. What's in the board's `INFO_UF2.TXT` (sets the app start address)? Check when
-   the board is on hand. Until then, the firmware defaults to `0x27000`.
+   the board is on hand. Until then, `memory.x` defaults to `0x26000` (S140 v6.1.1).
 3. Can you take one capture of the BMS traffic (phone app BT log, or a USB-UART
    dongle with the PC *not* powered from the pack) for the M3 test fixtures?
 
