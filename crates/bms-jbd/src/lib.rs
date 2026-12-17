@@ -235,9 +235,11 @@ pub fn parse_cell_voltages(d: &[u8]) -> Result<Vec<u16, MAX_CELLS>, Error> {
     if !d.len().is_multiple_of(2) {
         return Err(Error::TooShort);
     }
-    Ok(d.chunks_exact(2)
+    let (cells, _) = d.as_chunks::<2>();
+    Ok(cells
+        .iter()
         .take(MAX_CELLS)
-        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+        .map(|&c| u16::from_be_bytes(c))
         .collect())
 }
 
