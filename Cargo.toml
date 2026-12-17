@@ -14,7 +14,9 @@ publish = false
 
 [workspace.dependencies]
 bms-core = { path = "crates/bms-core" }
+bms-ble = { path = "crates/bms-ble" }
 bms-jbd = { path = "crates/bms-jbd" }
+bms-jk = { path = "crates/bms-jk" }
 hid-power = { path = "crates/hid-power" }
 
 defmt = "1.0"

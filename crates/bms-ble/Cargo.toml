@@ -1,0 +1,20 @@
+[package]
+name = "bms-ble"
+description = "no_std BLE discovery and pairing logic: finds JBD and JK BMSes in advertisements"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "heapless/defmt"]
+
+[dependencies]
+bms-jbd.workspace = true
+bms-jk.workspace = true
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+
+[lints]
+workspace = true

@@ -1,7 +1,9 @@
 //! Codec for the JBD (Jiabaida / "Xiaoxiang") BMS protocol.
 //!
 //! The same frames are used over UART (9600 8N1) and over the BLE
-//! UART service (`0xFF00`, notify `0xFF01`, write `0xFF02`).
+//! UART service (`0xFF00`, notify `0xFF01`, write `0xFF02`). Over BLE a
+//! response arrives split across notifications (usually 20 bytes each);
+//! [`Reassembler`] puts it back together.
 //!
 //! Request:  `DD A5 <reg> <len> <data..> <chk_hi> <chk_lo> 77`
 //! Response: `DD <reg> <status> <len> <data..> <chk_hi> <chk_lo> 77`
@@ -12,6 +14,13 @@
 
 use bms_core::{BatteryState, DeciCelsius, Faults, MAX_CELLS, MAX_TEMPS};
 use heapless::Vec;
+
+/// GATT service of the JBD Bluetooth module.
+pub const SERVICE_UUID: u16 = 0xFF00;
+/// Notify characteristic (BMS to host).
+pub const NOTIFY_UUID: u16 = 0xFF01;
+/// Write characteristic (host to BMS).
+pub const WRITE_UUID: u16 = 0xFF02;
 
 pub const START: u8 = 0xDD;
 pub const END: u8 = 0x77;
@@ -175,11 +184,18 @@ impl BasicInfo {
         for i in 0..ntc.min(MAX_TEMPS) {
             let _ = temperatures.push(DeciCelsius::from_deci_kelvin(be16(23 + 2 * i)));
         }
+        // Newer firmware appends a flags byte after the temperatures. Bit 7
+        // set means current and capacities are in units of 100 mA / 100 mAh
+        // (large packs) instead of 10 mA / 10 mAh.
+        let scale = match d.get(23 + 2 * ntc) {
+            Some(flags) if flags & 0x80 != 0 => 100,
+            _ => 10,
+        };
         Ok(Self {
             voltage_mv: be16(0) as u32 * 10,
-            current_ma: be16(2) as i16 as i32 * 10,
-            remaining_mah: be16(4) as u32 * 10,
-            nominal_mah: be16(6) as u32 * 10,
+            current_ma: be16(2) as i16 as i32 * scale,
+            remaining_mah: be16(4) as u32 * scale as u32,
+            nominal_mah: be16(6) as u32 * scale as u32,
             cycles: be16(8),
             production_date: be16(10),
             balancing: be16(12) as u32 | (be16(14) as u32) << 16,
@@ -241,6 +257,100 @@ pub fn parse_cell_voltages(d: &[u8]) -> Result<Vec<u16, MAX_CELLS>, Error> {
         .take(MAX_CELLS)
         .map(|&c| u16::from_be_bytes(c))
         .collect())
+}
+
+/// Parses register `0x05` (hardware version / model string).
+pub fn parse_hardware_version<const N: usize>(d: &[u8]) -> heapless::String<N> {
+    let mut s = heapless::String::new();
+    for &b in d {
+        let c = if b.is_ascii_graphic() || b == b' ' {
+            b as char
+        } else {
+            '?'
+        };
+        if s.push(c).is_err() {
+            break;
+        }
+    }
+    s
+}
+
+/// Puts response frames back together from BLE notifications.
+///
+/// `N` must hold the longest expected frame (basic info with many NTCs is
+/// about 40 bytes, 32 cells are 71 bytes).
+#[derive(Debug)]
+pub struct Reassembler<const N: usize> {
+    buf: Vec<u8, N>,
+}
+
+impl<const N: usize> Default for Reassembler<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> Reassembler<N> {
+    pub const fn new() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    /// Drops buffered bytes, e.g. after a timeout.
+    pub fn reset(&mut self) {
+        self.buf.clear();
+    }
+
+    /// Feeds one notification and calls `on_frame` for every complete,
+    /// checksum-valid frame. Corrupt frames and noise are skipped.
+    pub fn push(&mut self, data: &[u8], mut on_frame: impl FnMut(Frame<'_>)) {
+        for &b in data {
+            if self.buf.is_empty() && b != START {
+                continue;
+            }
+            if self.buf.push(b).is_err() {
+                // Overflow: a stray start byte made us wait for a frame that
+                // will never end. Resync on the next start byte.
+                self.resync();
+                if self.buf.is_empty() && b != START {
+                    continue;
+                }
+                let _ = self.buf.push(b);
+            }
+            loop {
+                match parse_frame(&self.buf) {
+                    Ok((frame, n)) => {
+                        on_frame(frame);
+                        self.consume(n);
+                    }
+                    Err(Error::Incomplete) => break,
+                    Err(Error::Status(_)) => {
+                        // Valid frame with an error status: drop it whole.
+                        let n = self.buf.get(3).map_or(1, |&l| l as usize + OVERHEAD);
+                        self.consume(n.min(self.buf.len()));
+                    }
+                    Err(_) => self.resync(),
+                }
+                if self.buf.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn consume(&mut self, n: usize) {
+        let rest = self.buf.len() - n;
+        self.buf.copy_within(n.., 0);
+        self.buf.truncate(rest);
+    }
+
+    /// Drops the first byte and everything up to the next start byte.
+    fn resync(&mut self) {
+        let next = self.buf[1..]
+            .iter()
+            .position(|&b| b == START)
+            .map_or(self.buf.len(), |i| i + 1);
+        self.consume(next);
+    }
 }
 
 #[cfg(test)]
@@ -338,6 +448,89 @@ mod tests {
         let chk = checksum(&status[2..4]).to_be_bytes();
         status[n - 3..n - 1].copy_from_slice(&chk);
         assert_eq!(parse_frame(&status), Err(Error::Status(0x80)));
+    }
+
+    /// Captured over BLE (aiobmsble test suite): 4S pack, 3 NTCs.
+    const BASIC_BLE: [u8; 36] = [
+        0xDD, 0x03, 0x00, 0x1D, 0x06, 0x18, 0xFE, 0xE1, 0x01, 0xF2, 0x01, 0xF4, 0x00, 0x2A, 0x2C,
+        0x7C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x64, 0x03, 0x04, 0x03, 0x0B, 0x8B, 0x0B,
+        0x8A, 0x0B, 0x84, 0xF8, 0x84, 0x77,
+    ];
+    const CELLS_BLE: [u8; 15] = [
+        0xDD, 0x04, 0x00, 0x08, 0x0D, 0x66, 0x0D, 0x61, 0x0D, 0x68, 0x0D, 0x59, 0xFE, 0x3C, 0x77,
+    ];
+    const HW_BLE: [u8; 17] = [
+        0xDD, 0x05, 0x00, 0x0A, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0xFD,
+        0xE9, 0x77,
+    ];
+
+    fn reassemble(chunks: &[&[u8]]) -> Vec<(u8, std::vec::Vec<u8>)> {
+        let mut r = Reassembler::<128>::new();
+        let mut out = Vec::new();
+        for c in chunks {
+            r.push(c, |f| out.push((f.register, f.data.to_vec())));
+        }
+        out
+    }
+
+    #[test]
+    fn parses_ble_capture() {
+        let frames = reassemble(&BASIC_BLE.chunks(20).collect::<Vec<_>>());
+        assert_eq!(frames.len(), 1);
+        let b = BasicInfo::parse(&frames[0].1).unwrap();
+        assert_eq!(b.voltage_mv, 15_600);
+        assert_eq!(b.current_ma, -2_870);
+        assert_eq!(b.remaining_mah, 4_980);
+        assert_eq!(b.nominal_mah, 5_000);
+        assert_eq!(b.cycles, 42);
+        assert_eq!(b.soc_percent, 100);
+        assert_eq!(b.cell_count, 4);
+        assert_eq!(b.temperatures.len(), 3);
+
+        let frames = reassemble(&[&CELLS_BLE[..7], &CELLS_BLE[7..], &HW_BLE]);
+        assert_eq!(
+            &parse_cell_voltages(&frames[0].1).unwrap()[..],
+            &[3430, 3425, 3432, 3417]
+        );
+        assert_eq!(parse_hardware_version::<16>(&frames[1].1), "0123456789");
+    }
+
+    #[test]
+    fn scale_flag_switches_to_100ma_units() {
+        let mut data = BASIC_BLE[4..33].to_vec();
+        data.push(0x80); // flags byte after the 3 temperatures
+        let b = BasicInfo::parse(&data).unwrap();
+        assert_eq!(b.current_ma, -28_700);
+        assert_eq!(b.remaining_mah, 49_800);
+        assert_eq!(b.nominal_mah, 50_000);
+        data.pop();
+        data.push(0x00);
+        assert_eq!(BasicInfo::parse(&data).unwrap().current_ma, -2_870);
+    }
+
+    #[test]
+    fn reassembler_skips_noise_and_bad_frames() {
+        let mut corrupt = CELLS_BLE;
+        corrupt[5] ^= 1;
+        let mut stream = std::vec![0x00, 0xDD, 0x77];
+        stream.extend_from_slice(&corrupt);
+        stream.extend_from_slice(&BASIC_BLE);
+        stream.extend_from_slice(&CELLS_BLE);
+        let frames = reassemble(&stream.chunks(20).collect::<Vec<_>>());
+        let regs: Vec<u8> = frames.iter().map(|f| f.0).collect();
+        assert_eq!(regs, [0x03, 0x04]);
+    }
+
+    #[test]
+    fn reassembler_recovers_from_overflow() {
+        // A stray start byte announcing a 255-byte frame must not block the
+        // real frame that follows forever.
+        let mut stream = std::vec![0xDD, 0x03, 0x00, 0xFF];
+        stream.extend_from_slice(&[0u8; 130]);
+        stream.extend_from_slice(&CELLS_BLE);
+        let frames = reassemble(&[&stream]);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].0, 0x04);
     }
 
     #[test]

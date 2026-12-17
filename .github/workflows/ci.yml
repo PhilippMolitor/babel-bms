@@ -29,11 +29,11 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Build without defmt
-        run: cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p hid-power
+        run: cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p hid-power
       - name: Build with defmt
         run: >
-          cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p hid-power
-          --features bms-core/defmt,bms-jbd/defmt,hid-power/defmt
+          cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p hid-power
+          --features bms-core/defmt,bms-jbd/defmt,bms-jk/defmt,bms-ble/defmt,hid-power/defmt
 
   firmware-nrf52840:
     name: Firmware (nRF52840)
@@ -52,6 +52,9 @@ jobs:
       - name: clippy
         working-directory: firmware/nrf52840
         run: cargo clippy --release -- -D warnings
+      - name: clippy (wired UART build)
+        working-directory: firmware/nrf52840
+        run: cargo clippy --release --no-default-features --features uart -- -D warnings
       - name: Build and package UF2
         run: cargo xtask uf2
       - uses: actions/upload-artifact@v4

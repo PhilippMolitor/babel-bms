@@ -1,0 +1,19 @@
+[package]
+name = "bms-jk"
+description = "no_std codec for the JK (Jikong) BMS BLE protocol (JK02, 24S and 32S frame layouts)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "bms-core/defmt", "heapless/defmt"]
+
+[dependencies]
+bms-core.workspace = true
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+
+[lints]
+workspace = true

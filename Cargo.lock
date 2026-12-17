@@ -9,6 +9,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
 
 [[package]]
+name = "bms-ble"
+version = "0.1.0"
+dependencies = [
+ "bms-jbd",
+ "bms-jk",
+ "defmt",
+ "heapless",
+]
+
+[[package]]
 name = "bms-core"
 version = "0.1.0"
 dependencies = [
@@ -18,6 +28,15 @@ dependencies = [
 
 [[package]]
 name = "bms-jbd"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "defmt",
+ "heapless",
+]
+
+[[package]]
+name = "bms-jk"
 version = "0.1.0"
 dependencies = [
  "bms-core",
