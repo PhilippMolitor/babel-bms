@@ -487,8 +487,16 @@ M1 and M3 can run in parallel: M3 needs only a capture of BMS traffic.
 
 **Still open**
 
-1. Does the pack have the JBD BT module fitted (needed for the BLE path)?
-2. What's in the board's `INFO_UF2.TXT` (sets the app start address)?
+1. **No JBD BT module is fitted** (Phil, 2026-12-17), and the hardware isn't on hand
+   right now. There are two paths:
+   - **(a) Recommended:** buy the matching JBD Bluetooth module (a few dollars;
+     check the UART connector type) and keep the isolated BLE design.
+   - **(b)** Use the isolated-UART build (M8 moves before M4).
+
+   Decide when the hardware is back. Until then, M1 (synthetic HID), M2 and M3
+   (codec against published frame examples) need no BMS.
+2. What's in the board's `INFO_UF2.TXT` (sets the app start address)? Check when
+   the board is on hand. Until then, the firmware defaults to `0x27000`.
 3. Can you take one capture of the BMS traffic (phone app BT log, or a USB-UART
    dongle with the PC *not* powered from the pack) for the M3 test fixtures?
 
