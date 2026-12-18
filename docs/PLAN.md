@@ -178,13 +178,18 @@ The parser must accept any length ≥ the fixed part and ignore unknown trailing
   app), then `123456`, `123123`, `000000`, and saves the one that works with
   the pairing (record v2). **[verify]** on hardware.
 - **Finding the BMS automatically** (implemented in `crates/bms-ble` and
-  `firmware/nrf52840/src/ble.rs`, for JBD and JK alike):
-  1. Scan for 8 s. A device advertising service `0xFF00` is a JBD; one with
-     `0xFFE0` plus JK's manufacturer ID (`0x0B65` / `0x4B4A`) or a `JK…` name
-     is a JK. `0xFFE0` alone is ignored (HM-10 style modules use it too).
+  `firmware/esp32s3/src/ble.rs`, for every supported BMS alike):
+  1. Scan for 8 s. A device with `0xFFE0` plus JK's manufacturer ID
+     (`0x0B65` / `0x4B4A`) or a `JK…` name is a JK; `0xFFE0` plus an
+     `ANT-BLE…` / `ANT@BLE…` name is an ANT; a `DL-…` name, or a Daly
+     manufacturer ID with `DL` / `JHB` in its data, is a Daly. A device
+     advertising `0xFF00` is a JBD, unless its name is Seplos V2 (`BP00`–`BP29`)
+     or TianPower (`TP_`), which reuse that service. `0xFFE0` alone is ignored
+     (HM-10 style modules use it too).
   2. Connect to each candidate, strongest RSSI first, skipping anything below
      -85 dBm. Accept the first one that has the GATT service and answers with
-     valid data (`0x03` + `0x04` for JBD, a plausible cell-info frame for JK).
+     valid data (`0x03` + `0x04` for JBD, a plausible cell-info frame for JK,
+     a status read for Daly and ANT).
   3. Save kind + address to the flash page at `0xF3000`, so later boots connect
      directly. The record survives UF2 updates.
   4. Holding P1.15 to GND at power-up forgets it. (A vendor feature report can
@@ -286,6 +291,35 @@ fixed when the device enumerates. On boot:
 - Test fixtures are real captures from aiobmsble's test suite (24S fw 10.08,
   32S fw 11.48, 15.38, 19.05, 19.27). The RS485/UART protocol is different and
   not covered.
+
+### 4.5 Daly smart BMS (implemented, `crates/bms-daly`)
+
+- BLE service `0xFFF0`, notify `0xFFF1`, write `0xFFF2`. Modbus style reads
+  (function `0x03`, CRC-16/MODBUS), register map from syssi/esphome-daly-bms.
+- Two variants: `D2` (requests and answers start with `D2`, 62 status
+  registers, up to 32 cells) and `0x81` (answers start with `51`, 64 + 62
+  registers, up to 48 cells). The firmware tries `D2`, then `0x81`.
+- Capacity: the rated capacity register (`0x80` on D2, `0x0109` on 0x81) is
+  read once per connection. Without it, full capacity is remaining capacity
+  divided by SoC, both from the BMS.
+- Faults come from the "critical" alarm bits only. Packs over 32 cells are
+  refused rather than reported in part (BMS-3). Reading needs no password.
+- The older Daly `A5` UART protocol is not covered (BMS-4). Fixtures are
+  aiobmsble captures of both variants.
+
+### 4.6 ANT BMS (implemented, `crates/bms-ant`)
+
+- BLE service `0xFFE0`, characteristic `0xFFE1` for both directions. Frames
+  `7E A1 <fn> <addr LE> <len> <data> <CRC-16/MODBUS LE> AA 55`; answers set
+  bit 4 of the function. Status: `0x01` (address 0, length `0xBE`), device
+  info: `0x02` (address `0x026C`, length `0x20`). Some firmware adds a second,
+  separately checked "extra section" to device info answers.
+- Field positions after the cell voltages move with the cell and NTC counts.
+  Capacities are in µAh; the cycle count is lifetime charge divided by design
+  capacity, as the BMS has no cycle counter of its own.
+- Reading needs no password (the `0x23` login only guards writes). The legacy
+  ANT protocol (`AA 55 AA FF` answers) is not covered (BMS-2). Fixtures are
+  aiobmsble captures (22S, 4 NTCs).
 
 ---
 
@@ -410,7 +444,9 @@ Cargo.toml                 # host workspace: crates/*, `cargo test` on x86
 crates/
   bms-core/                # no_std: BatteryState, units, BatterySource trait, estimator, flags
   bms-jbd/                 # no_std: JBD frame builder/parser, reassembler, register decoding
-  bms-jk/                  # (planned) JK BLE frames
+  bms-jk/                  # no_std: JK BLE frames
+  bms-daly/                # no_std: Daly BLE (Modbus style) frames, D2 and 0x81 variants
+  bms-ant/                 # no_std: ANT BLE frames (2021+ protocol)
   hid-power/               # no_std: descriptor builder (per CapacityMode), report structs,
                            #         BatteryState → reports, units constants
   transport/               # (planned) byte-link traits for UART/BLE, if a shared abstraction pays off

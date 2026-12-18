@@ -11,6 +11,8 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-core` | The generic battery state everything shares | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly and register parsing | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
+| `crates/bms-daly` | Daly BLE (Modbus style) frames, D2 and 0x81 variants | `no_std`, host-tested on real captures |
+| `crates/bms-ant` | ANT BLE frames (2021+ protocol) | `no_std`, host-tested on real captures |
 | `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing | `no_std`, host-tested |
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
 | `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
@@ -43,7 +45,7 @@ Logs (`defmt`) go to UART0 on GPIO43 at 115200 baud: `espflash monitor --log-for
 
 ## How pairing works
 
-With no saved BMS, the board scans for about 8 seconds, then tries the JBD and JK BMSes it found, closest first, ignoring anything weaker than -85 dBm. The first one that answers with valid data is saved. Password-protected JBD modules are tried with the PIN saved from the setup app, else the factory PINs `123456`, `123123` and `000000`.
+With no saved BMS, the board scans for about 8 seconds, then tries the BMSes it recognised (JBD, JK, Daly, ANT), closest first, ignoring anything weaker than -85 dBm. The first one that answers with valid data is saved. Password-protected JBD modules are tried with the PIN saved from the setup app, else the factory PINs `123456`, `123123` and `000000`. JK, Daly and ANT need no PIN to read.
 
 JK support covers the JK02 protocol: firmware 10.x (24S layout) and 11.x or newer (32S layout). The old JK04 active balancers are not supported.
 

@@ -13,8 +13,10 @@ repository = "https://github.com/PhilippMolitor/babel-bms"
 publish = false
 
 [workspace.dependencies]
+bms-ant = { path = "crates/bms-ant" }
 bms-ble = { path = "crates/bms-ble" }
 bms-core = { path = "crates/bms-core" }
+bms-daly = { path = "crates/bms-daly" }
 bms-jbd = { path = "crates/bms-jbd" }
 bms-jk = { path = "crates/bms-jk" }
 onboard-web = { path = "crates/onboard-web" }

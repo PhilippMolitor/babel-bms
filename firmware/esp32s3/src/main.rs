@@ -1,12 +1,12 @@
 //! BabelBMS firmware for the ESP32-S3 SuperMini.
 //!
-//! Reads a JBD or JK BMS over Bluetooth and
+//! Reads a JBD, JK, Daly or ANT BMS over Bluetooth and
 //! - presents it to the computer as a USB HID Power Device (battery), and
 //! - emulates a VESC BMS on the CAN bus for VESC motor controllers
 //!   (TWAI + SN65HVD230 transceiver, `can.rs`).
 //!
 //! Plug and play: on first start the board scans for BMSes, picks the
-//! closest JBD or JK, checks that it answers, and remembers it in flash. Later
+//! closest one it recognises, checks that it answers, and remembers it in flash. Later
 //! boots connect straight to that BMS. Holding BOOT for 3 s forgets it.
 //!
 //! A USB serial port next to the battery takes setup commands from the web

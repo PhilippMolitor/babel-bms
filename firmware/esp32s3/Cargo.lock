@@ -54,9 +54,11 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 name = "babel-bms"
 version = "0.1.0"
 dependencies = [
+ "bms-ant",
  "bms-ble",
  "bms-console",
  "bms-core",
+ "bms-daly",
  "bms-jbd",
  "bms-jk",
  "bt-hci",
@@ -146,9 +148,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-ant"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
+]
+
+[[package]]
 name = "bms-ble"
 version = "0.1.0"
 dependencies = [
+ "bms-ant",
+ "bms-daly",
  "bms-jbd",
  "bms-jk",
  "defmt 1.2.0",
@@ -171,6 +184,15 @@ dependencies = [
 name = "bms-core"
 version = "0.1.0"
 dependencies = [
+ "defmt 1.2.0",
+ "heapless 0.9.4",
+]
+
+[[package]]
+name = "bms-daly"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]

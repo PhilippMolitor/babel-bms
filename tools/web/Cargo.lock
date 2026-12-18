@@ -126,9 +126,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-ant"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "heapless",
+]
+
+[[package]]
 name = "bms-ble"
 version = "0.1.0"
 dependencies = [
+ "bms-ant",
+ "bms-daly",
  "bms-jbd",
  "bms-jk",
  "heapless",
@@ -149,6 +159,14 @@ dependencies = [
 name = "bms-core"
 version = "0.1.0"
 dependencies = [
+ "heapless",
+]
+
+[[package]]
+name = "bms-daly"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
  "heapless",
 ]
 

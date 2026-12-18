@@ -4,7 +4,7 @@
 //! and gets decisions out, so the logic is tested on the host.
 //!
 //! - [`Candidates`] collects advertisements (and scan responses) during a
-//!   discovery scan and ranks the devices that look like a JBD or JK BMS.
+//!   discovery scan and ranks the devices that look like a supported BMS.
 //! - [`Pairing`] is the record the firmware stores in flash once a BMS has
 //!   answered, so later boots go straight to that device.
 //!
@@ -13,10 +13,14 @@
 //!
 //! | BMS | Advertisement |
 //! |---|---|
-//! | JBD / Xiaoxiang | 16-bit service UUID `0xFF00` |
 //! | JK | service UUID `0xFFE0` and manufacturer ID `0x0B65` or `0x4B4A`, or a name starting with `JK` |
+//! | ANT | service UUID `0xFFE0` and a name like `ANT-BLE…` or `ANT@BLE…` |
+//! | Daly | a name starting with `DL-`, or one of Daly's manufacturer IDs with `DL` or `JHB` in its data |
+//! | JBD / Xiaoxiang | 16-bit service UUID `0xFF00`, unless the name belongs to another BMS that uses it (Seplos V2 `BP00…`–`BP29…`, TianPower `TP_…`) |
 //!
-//! `0xFFE0` alone is not enough: cheap HM-10 style UART modules use it too.
+//! Service UUIDs alone are not enough: cheap HM-10 style UART modules use
+//! `0xFFE0` too, and other BMS brands reuse `0xFF00` and `0xFFF0`, so names
+//! and manufacturer data decide.
 //! The firmware still confirms the guess by finding the GATT service and
 //! getting a valid protocol answer before it saves a pairing.
 #![no_std]
@@ -30,6 +34,8 @@ use heapless::{String, Vec};
 pub enum BmsKind {
     Jbd = 1,
     Jk = 2,
+    Daly = 3,
+    Ant = 4,
 }
 
 impl BmsKind {
@@ -37,6 +43,8 @@ impl BmsKind {
         match v {
             1 => Some(Self::Jbd),
             2 => Some(Self::Jk),
+            3 => Some(Self::Daly),
+            4 => Some(Self::Ant),
             _ => None,
         }
     }
@@ -46,6 +54,8 @@ impl BmsKind {
         match self {
             Self::Jbd => bms_jbd::SERVICE_UUID,
             Self::Jk => bms_jk::SERVICE_UUID,
+            Self::Daly => bms_daly::SERVICE_UUID,
+            Self::Ant => bms_ant::SERVICE_UUID,
         }
     }
 
@@ -54,6 +64,8 @@ impl BmsKind {
         match self {
             Self::Jbd => bms_jbd::NOTIFY_UUID,
             Self::Jk => bms_jk::CHARACTERISTIC_UUID,
+            Self::Daly => bms_daly::NOTIFY_UUID,
+            Self::Ant => bms_ant::CHARACTERISTIC_UUID,
         }
     }
 
@@ -62,7 +74,15 @@ impl BmsKind {
         match self {
             Self::Jbd => bms_jbd::WRITE_UUID,
             Self::Jk => bms_jk::CHARACTERISTIC_UUID,
+            Self::Daly => bms_daly::WRITE_UUID,
+            Self::Ant => bms_ant::CHARACTERISTIC_UUID,
         }
+    }
+
+    /// Whether the BMS can be password protected against reading. Only JBD
+    /// is; JK, Daly and ANT ask for a password only to change settings.
+    pub const fn uses_pin(self) -> bool {
+        matches!(self, Self::Jbd)
     }
 }
 
@@ -111,6 +131,8 @@ pub struct AdvSummary {
     pub has_jbd_service: bool,
     pub has_jk_service: bool,
     pub has_jk_manufacturer: bool,
+    /// One of Daly's manufacturer IDs, with Daly's marker in its data.
+    pub has_daly_manufacturer: bool,
     pub name: String<32>,
 }
 
@@ -156,6 +178,14 @@ impl AdvSummary {
                     if bms_jk::MANUFACTURER_IDS.contains(&id) {
                         self.has_jk_manufacturer = true;
                     }
+                    let data = &payload[2..];
+                    if bms_daly::MANUFACTURER_IDS.contains(&id)
+                        && bms_daly::MANUFACTURER_MARKERS
+                            .iter()
+                            .any(|m| data.windows(m.len()).any(|w| w == *m))
+                    {
+                        self.has_daly_manufacturer = true;
+                    }
                 }
                 _ => {}
             }
@@ -172,15 +202,35 @@ impl AdvSummary {
 
     /// Which BMS this device most likely is, if any.
     pub fn classify(&self) -> Option<BmsKind> {
-        if self.has_jbd_service {
-            return Some(BmsKind::Jbd);
-        }
-        let jk_name = self.name.len() >= 2 && self.name.as_bytes()[..2].eq_ignore_ascii_case(b"JK");
+        let name = self.name.as_bytes();
+        let jk_name = name.get(..2).is_some_and(|p| p.eq_ignore_ascii_case(b"JK"));
         if self.has_jk_service && (self.has_jk_manufacturer || jk_name) {
             return Some(BmsKind::Jk);
         }
+        if self.has_jk_service && is_ant_name(name) {
+            return Some(BmsKind::Ant);
+        }
+        if name.starts_with(bms_daly::NAME_PREFIX) || self.has_daly_manufacturer {
+            return Some(BmsKind::Daly);
+        }
+        if self.has_jbd_service && !is_other_ff00_name(name) {
+            return Some(BmsKind::Jbd);
+        }
         None
     }
+}
+
+/// `ANT-BLE…`, `ANT@BLE…` and similar: aiobmsble matches `ANT?BLE`.
+fn is_ant_name(name: &[u8]) -> bool {
+    name.len() >= 7 && name.starts_with(b"ANT") && &name[4..7] == b"BLE"
+}
+
+/// Names of BMSes that advertise the JBD service `0xFF00` but speak another
+/// protocol: Seplos V2 (`BP` and two digits, the first 0 to 2) and TianPower
+/// (`TP_`).
+fn is_other_ff00_name(name: &[u8]) -> bool {
+    let seplos = matches!(name, [b'B', b'P', b'0'..=b'2', b'0'..=b'9', ..]);
+    seplos || name.starts_with(b"TP_")
 }
 
 /// A BLE device address as it appears on air (little-endian byte order).
@@ -450,6 +500,99 @@ mod tests {
             None,
             "manufacturer ID alone is not enough"
         );
+    }
+
+    #[test]
+    fn ff00_with_another_brands_name_is_not_jbd() {
+        // Seplos V2 and TianPower advertise the JBD service but speak their
+        // own protocol.
+        for name in [&b"BP02"[..], b"BP21-0815", b"TP_12V100"] {
+            let mut s = AdvSummary::default();
+            s.merge(&ad(&[
+                (AD_UUID16_COMPLETE, &[0x00, 0xFF]),
+                (AD_NAME_COMPLETE, name),
+            ]));
+            assert_eq!(s.classify(), None, "{name:?}");
+        }
+        // Names that merely look similar stay JBD.
+        for name in [&b"BP3"[..], b"BPX01", b"TP-1", b"SP04S034L4S200A"] {
+            let mut s = AdvSummary::default();
+            s.merge(&ad(&[
+                (AD_UUID16_COMPLETE, &[0x00, 0xFF]),
+                (AD_NAME_COMPLETE, name),
+            ]));
+            assert_eq!(s.classify(), Some(BmsKind::Jbd), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn ant_by_name_and_ffe0() {
+        // Advertisements from aiobmsble's test data.
+        for name in [&b"ANT-BLE24C-001"[..], b"ANT@BLE24CBUB-1231\r"] {
+            let mut s = AdvSummary::default();
+            s.merge(&ad(&[
+                (AD_UUID16_COMPLETE, &[0xE0, 0xFF]),
+                (AD_NAME_COMPLETE, name),
+                (AD_MANUFACTURER, &[0x13, 0x23, 0x88, 0xA0]),
+            ]));
+            assert_eq!(s.classify(), Some(BmsKind::Ant), "{name:?}");
+        }
+        let mut s = AdvSummary::default();
+        s.merge(&ad(&[(AD_NAME_COMPLETE, b"ANT-BLE24C-001")]));
+        assert_eq!(s.classify(), None, "the name alone is not enough");
+    }
+
+    #[test]
+    fn daly_by_name_or_manufacturer_data() {
+        // Advertisements from aiobmsble's test data.
+        let mut s = AdvSummary::default();
+        s.merge(&ad(&[(AD_NAME_COMPLETE, b"DL-40160901534C")]));
+        assert_eq!(s.classify(), Some(BmsKind::Daly));
+
+        let cases: [(&[u8], &[u8]); 3] = [
+            (
+                b"BT270-2",
+                &[
+                    0x02, 0x03, 0x16, 0x40, 0x17, 0x12, 0x01, 0x11, 0x97, 0x44, 0x4C,
+                ],
+            ),
+            (
+                b"Randomname",
+                &[
+                    0x04, 0x01, 0x01, 0x50, 0x18, 0x12, 0x01, 0xA4, 0x94, 0x4A, 0x48, 0x42,
+                ],
+            ),
+            (
+                b"MyName",
+                &[
+                    0x03, 0x03, 0x00, 0xB4, 0xC2, 0xE0, 0x00, 0x00, 0x00, 0x44, 0x4C, 0x00,
+                ],
+            ),
+        ];
+        for (name, mfr) in cases {
+            let mut s = AdvSummary::default();
+            s.merge(&ad(&[(AD_NAME_COMPLETE, name), (AD_MANUFACTURER, mfr)]));
+            assert_eq!(s.classify(), Some(BmsKind::Daly), "{name:?}");
+        }
+
+        // The same company ID without Daly's marker is someone else.
+        let mut s = AdvSummary::default();
+        s.merge(&ad(&[(AD_MANUFACTURER, &[0x02, 0x03, 0x01, 0x02, 0x03])]));
+        assert_eq!(s.classify(), None);
+    }
+
+    #[test]
+    fn pairing_keeps_new_kinds() {
+        for kind in [BmsKind::Daly, BmsKind::Ant] {
+            let p = Pairing {
+                kind,
+                addr: ADDR_A,
+                pin: None,
+            };
+            assert_eq!(Pairing::from_bytes(&p.to_bytes()), Some(p));
+            assert!(!kind.uses_pin());
+        }
+        assert_eq!(BmsKind::from_u8(5), None);
     }
 
     #[test]
