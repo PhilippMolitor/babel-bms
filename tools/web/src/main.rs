@@ -1,19 +1,23 @@
 //! BabelBMS setup, in the browser (Chrome or Edge).
 //!
-//! - Talks to the board over a line protocol (`crates/bms-console`), today
-//!   over its USB serial port (Web Serial): the board scans for BMSes over
-//!   Bluetooth, pairs with the chosen one and its PIN, streams live data and
-//!   takes the VESC CAN settings.
-//! - Installs firmware from the latest GitHub Release, served next to this page:
-//!   the board restarts into the ESP32-S3 ROM download mode and esptool-js
-//!   writes the image (`src/platform.js`).
+//! - Talks to the board over a line protocol (`crates/bms-console`): the
+//!   board scans for BMSes over Bluetooth, pairs with the chosen one and its
+//!   PIN, streams live data and takes the VESC CAN settings.
+//! - Two ways in, same page:
+//!   - from GitHub Pages, over the board's USB serial port (Web Serial).
+//!     Installs firmware from the latest GitHub Release, served next to this
+//!     page: the board restarts into the ESP32-S3 ROM download mode and
+//!     esptool-js writes the image (`src/platform.js`).
+//!   - served by the board on its WiFi hotspot (on-board mode), over a
+//!     WebSocket. Installs firmware by uploading the same image to the board
+//!     (`src/onboard.rs`).
 
 use std::cell::RefCell;
 
 use bms_ble::BmsKind;
 use bms_console::{
     CanBus, CanSettings, CanStatus, CanUpdate, Command, DisplayAddr, LinkState, PairError, Reply,
-    Status,
+    Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -26,23 +30,35 @@ use wasm_bindgen_futures::JsFuture;
 /// Written by `cargo xtask dist` for each release; the Pages build serves the
 /// latest release's copy (`.github/workflows/pages.yml`).
 const INDEX_URL: &str = "firmware/index.json";
+/// Where the Pages site lives: the release list in on-board mode, when the
+/// phone or laptop also has internet.
+const PAGES_URL: &str = "https://philippmolitor.github.io/babel-bms/";
+
+mod onboard;
 
 #[wasm_bindgen(module = "/src/platform.js")]
 extern "C" {
     #[wasm_bindgen(js_name = serialAvailable)]
     fn serial_available() -> bool;
 
-    /// The board's USB serial port, one text line per message.
-    #[wasm_bindgen(js_name = SerialLink)]
+    /// The link to the board (USB serial or WebSocket), one text line per message.
     type Board;
-    #[wasm_bindgen(constructor, js_class = "SerialLink")]
-    fn new(on_line: &Closure<dyn FnMut(String)>, on_close: &Closure<dyn FnMut()>) -> Board;
-    #[wasm_bindgen(method, catch, js_class = "SerialLink")]
+    #[wasm_bindgen(js_name = makeLink)]
+    fn make_link(
+        onboard: bool,
+        on_line: &Closure<dyn FnMut(String)>,
+        on_close: &Closure<dyn FnMut()>,
+    ) -> Board;
+    #[wasm_bindgen(method, catch)]
     async fn open(this: &Board, reuse: bool) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, catch, js_class = "SerialLink")]
+    #[wasm_bindgen(method, catch)]
     async fn send(this: &Board, line: &str) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, js_class = "SerialLink")]
+    #[wasm_bindgen(method)]
     async fn close(this: &Board);
+
+    /// The board's `/api/info` (JSON) when it serves this page, else null.
+    #[wasm_bindgen(js_name = onboardInfo)]
+    async fn onboard_info() -> JsValue;
 
     #[wasm_bindgen(js_name = pickRomPort, catch)]
     async fn pick_rom_port() -> Result<JsValue, JsValue>;
@@ -128,8 +144,11 @@ struct Ui {
     pair: RwSignal<PairUi>,
     data: RwSignal<Option<BatteryState>>,
     can: RwSignal<Option<CanStatus>>,
+    wifi: RwSignal<Option<WifiStatus>>,
     error: RwSignal<String>,
     log: RwSignal<Vec<String>>,
+    /// The board serves this page over its WiFi hotspot.
+    onboard: RwSignal<bool>,
 }
 
 fn main() {
@@ -217,6 +236,7 @@ impl Ui {
             Reply::PairFailed(e) => self.pair.set(PairUi::Failed(pair_error(e).into())),
             Reply::Data(s) => self.data.set(Some(s)),
             Reply::Can(c) => self.can.set(Some(c)),
+            Reply::Wifi(w) => self.wifi.set(Some(w)),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
@@ -236,9 +256,10 @@ impl Ui {
             ui.status.set(None);
             ui.data.set(None);
             ui.can.set(None);
+            ui.wifi.set(None);
             ui.scanning.set(false);
         });
-        let board = Board::new(&on_line, &on_close);
+        let board = make_link(self.onboard.get_untracked(), &on_line, &on_close);
         // The board lives as long as the page; so do its callbacks.
         on_line.forget();
         on_close.forget();
@@ -259,6 +280,7 @@ impl Ui {
         send(Command::Status);
         send(Command::Watch(true));
         send(Command::Can(CanUpdate::default()));
+        send(Command::Wifi(WifiUpdate::default()));
         TimeoutFuture::new(1500).await;
         if self.conn.get_untracked() == Conn::Connecting {
             self.conn.set(Conn::Silent);
@@ -472,22 +494,27 @@ fn App() -> impl IntoView {
         pair: RwSignal::new(PairUi::None),
         data: RwSignal::new(None),
         can: RwSignal::new(None),
+        wifi: RwSignal::new(None),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),
+        onboard: RwSignal::new(false),
     };
     let index = RwSignal::new(None::<Result<Index, String>>);
     spawn_local(async move {
-        let r = fetch_bytes(INDEX_URL)
+        let onboard = onboard_info().await.is_string();
+        ui.onboard.set(onboard);
+        if onboard {
+            // The board that served the page is the one to talk to.
+            let _ = ui.connect(true).await;
+        } else if serial_available() {
+            // Reconnect silently to a board this page was allowed to use before.
+            let _ = ui.connect(true).await;
+        }
+        let r = fetch_bytes(&index_url(onboard))
             .await
             .and_then(|b| serde_json::from_slice::<Index>(&b).map_err(|e| e.to_string()));
         index.set(Some(r));
     });
-    // Reconnect silently to a board this page was allowed to use before.
-    if serial_available() {
-        spawn_local(async move {
-            let _ = ui.connect(true).await;
-        });
-    }
 
     let connect = move |_| {
         spawn_local(async move {
@@ -506,6 +533,15 @@ fn App() -> impl IntoView {
             }
         });
     };
+
+    let reconnect = move |_| {
+        spawn_local(async move {
+            if let Err(e) = ui.connect(true).await {
+                ui.error.set(e);
+            }
+        });
+    };
+    let onboard = move || ui.onboard.get();
 
     let connected = move || matches!(ui.conn.get(), Conn::Connected { .. });
     let ble = move || matches!(ui.conn.get(), Conn::Connected { link, .. } if link == "ble");
@@ -534,9 +570,14 @@ fn App() -> impl IntoView {
                             <span class="conn">
                                 <i class="dot good"></i>
                                 <span>"Board " {version}</span>
-                                <span class="conn-sub">{if link == "ble" { "Bluetooth" } else { "wired UART" }}</span>
+                                <span class="conn-sub">
+                                    {if link == "ble" { "Bluetooth" } else { "wired UART" }}
+                                    {move || onboard().then_some(", over WiFi")}
+                                </span>
                             </span>
-                            <button class="btn quiet" on:click=disconnect>"Disconnect"</button>
+                            {move || (!onboard()).then(|| view! {
+                                <button class="btn quiet" on:click=disconnect>"Disconnect"</button>
+                            })}
                         }.into_any(),
                     }}
                 </div>
@@ -544,7 +585,7 @@ fn App() -> impl IntoView {
         </header>
 
         <main class="page">
-            {(!serial_available()).then(|| view! {
+            {move || (!serial_available() && !onboard()).then(|| view! {
                 <div class="alert bad">
                     {icon("alert")}
                     <p><b>"This browser can't reach USB devices."</b>
@@ -561,6 +602,19 @@ fn App() -> impl IntoView {
 
             {move || match ui.conn.get() {
                 Conn::Connected { .. } => ().into_any(),
+                c if onboard() => {
+                    let busy = c == Conn::Connecting;
+                    view! {
+                        <div class="intro">
+                            <h1>"Connecting to the board"</h1>
+                            <p>"This page comes from the board itself, over its WiFi. If it doesn't connect, check that this device is still on the board's network “BabelBMS-…”."</p>
+                            <button class="btn primary" on:click=reconnect disabled=busy>
+                                {icon("plug")}
+                                {if busy { "Connecting…" } else { "Reconnect" }}
+                            </button>
+                        </div>
+                    }.into_any()
+                }
                 Conn::Silent => view! {
                     <div class="intro">
                         <h1>"The board doesn't answer"</h1>
@@ -584,6 +638,10 @@ fn App() -> impl IntoView {
                                 {if busy { "Connecting…" } else { "Connect board" }}
                             </button>
                             <p class="hint">"The browser lists USB devices: pick “BabelBMS Battery”."</p>
+                            <p class="hint">
+                                "No computer at hand? Press the board's RESET button three times in a row, "
+                                "then join its WiFi “BabelBMS-…” with a phone: the board serves this page itself."
+                            </p>
                         </div>
                     }.into_any()
                 }
@@ -595,8 +653,13 @@ fn App() -> impl IntoView {
                     <Pairing ui=ui />
                 </Show>
                 <CanPanel ui=ui />
+                <onboard::Hotspot ui=ui />
             </Show>
-            <Firmware ui=ui index=index />
+            {move || if onboard() {
+                view! { <onboard::Firmware ui=ui index=index /> }.into_any()
+            } else {
+                view! { <Firmware ui=ui index=index /> }.into_any()
+            }}
 
             <details class="log">
                 <summary>"Board messages" <span class="count">{move || ui.log.get().len()}</span></summary>
@@ -1116,6 +1179,15 @@ enum FwUi {
     Busy(String),
     Done(String),
     Failed(String),
+}
+
+/// The release list: next to the page on Pages, from Pages on the board.
+fn index_url(onboard: bool) -> String {
+    if onboard {
+        format!("{PAGES_URL}{INDEX_URL}")
+    } else {
+        INDEX_URL.into()
+    }
 }
 
 /// The release the page offers first: the newest that isn't a pre-release.

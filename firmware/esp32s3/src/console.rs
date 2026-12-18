@@ -1,17 +1,21 @@
-//! Setup console on a USB serial port (CDC ACM), next to the HID battery.
+//! Setup console: the `bms-console` line protocol, on two links.
 //!
-//! The setup web app (Web Serial) talks to it; the protocol is in
-//! `crates/bms-console`. Commands that need the radio are handed to the BLE
-//! task over [`COMMANDS`], CAN settings go to the CAN task; everything sent
-//! back goes through [`OUT`].
+//! - USB: a serial port (CDC ACM) next to the HID battery, for the setup web
+//!   app over Web Serial ([`console_task`]).
+//! - WiFi: a WebSocket on the hotspot's web server, for the same app served
+//!   by the board (`web.rs`, through a [`Session`]).
+//!
+//! Commands that need the radio are handed to the BLE task over [`COMMANDS`],
+//! CAN settings go to the CAN task. Replies and status changes go to every
+//! open link; `DATA` lines only to the links that asked with `WATCH`.
 
-use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bms_console::{Command, Line, LineReader, LinkState, Name, Reply, Status};
+use core::cell::RefCell;
 use defmt::{debug, info};
 use embassy_futures::join::join3;
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -25,11 +29,26 @@ use crate::UsbDriver;
 const MAX_PACKET: u16 = 64;
 
 /// Firmware version (the release tag in release builds).
-const VERSION: &str = env!("BABEL_BMS_VERSION");
+pub const VERSION: &str = env!("BABEL_BMS_VERSION");
 const LINK: &str = "ble";
 
-/// Lines for the app. Dropped when full or when no app is listening.
-static OUT: Channel<CriticalSectionRawMutex, Line, 8> = Channel::new();
+/// Which link a line came from or goes to.
+#[derive(Clone, Copy, PartialEq, Eq, defmt::Format)]
+pub enum Sink {
+    Usb = 0,
+    Wifi = 1,
+}
+
+const SINKS: [Sink; 2] = [Sink::Usb, Sink::Wifi];
+
+/// Lines for each link. Dropped when full or when nobody listens.
+static OUT: [Channel<CriticalSectionRawMutex, Line, 8>; 2] = [Channel::new(), Channel::new()];
+/// Whether a link has someone listening.
+static OPEN: [AtomicBool; 2] = [AtomicBool::new(true), AtomicBool::new(false)];
+/// Whether a link asked for `DATA` lines.
+static WATCH: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// Bumped by every new WiFi session; older ones end (newest browser wins).
+static WIFI_SESSION: AtomicU32 = AtomicU32::new(0);
 
 /// Radio commands for the BLE task (`SCAN`, `PAIR`, `FORGET`).
 pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 2> = Channel::new();
@@ -39,13 +58,19 @@ static STATUS: Mutex<CriticalSectionRawMutex, RefCell<Status>> = Mutex::new(RefC
     paired: None,
     pin: false,
 }));
-static STATUS_CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
-static WATCH: AtomicBool = AtomicBool::new(false);
 static BOOTLOADER: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-/// Sends a reply to the app (if one is connected).
+fn send_line(line: &Line) {
+    for s in SINKS {
+        if OPEN[s as usize].load(Ordering::Relaxed) {
+            let _ = OUT[s as usize].try_send(line.clone());
+        }
+    }
+}
+
+/// Sends a reply to the app on every open link.
 pub fn reply(r: Reply) {
-    let _ = OUT.try_send(r.to_line());
+    send_line(&r.to_line());
 }
 
 /// Updates the status; the app gets a `STATUS` line when it changed.
@@ -54,10 +79,10 @@ pub fn update_status(f: impl FnOnce(&mut Status)) {
         let mut s = s.borrow_mut();
         let before = s.clone();
         f(&mut s);
-        *s != before
+        (*s != before).then(|| s.clone())
     });
-    if changed {
-        STATUS_CHANGED.signal(());
+    if let Some(s) = changed {
+        reply(Reply::Status(s));
     }
 }
 
@@ -73,31 +98,124 @@ fn name(s: &str) -> Name {
     Name::try_from(s).unwrap_or_default()
 }
 
-fn handle(line: &str) {
-    debug!("console: {}", line);
+/// Answers to one link only (the one that asked).
+fn reply_to(sink: Sink, r: Reply) {
+    let _ = OUT[sink as usize].try_send(r.to_line());
+}
+
+fn handle(line: &str, sink: Sink) {
+    debug!("console ({}): {}", sink, line);
     let cmd = match Command::parse(line) {
         Ok(c) => c,
-        Err(e) => return reply(Reply::error(e.as_str())),
+        Err(e) => return reply_to(sink, Reply::error(e.as_str())),
     };
     match cmd {
-        Command::Hello => reply(Reply::Hello {
-            version: name(VERSION),
-            link: name(LINK),
-        }),
-        Command::Status => reply(Reply::Status(status())),
+        Command::Hello => reply_to(
+            sink,
+            Reply::Hello {
+                version: name(VERSION),
+                link: name(LINK),
+            },
+        ),
+        Command::Status => reply_to(sink, Reply::Status(status())),
         Command::Watch(on) => {
-            WATCH.store(on, Ordering::Relaxed);
-            reply(Reply::Ok);
+            WATCH[sink as usize].store(on, Ordering::Relaxed);
+            reply_to(sink, Reply::Ok);
+        }
+        // Download mode is the ROM's USB port: useless from the hotspot.
+        Command::Bootloader if sink == Sink::Wifi => {
+            reply_to(sink, Reply::error("download mode needs USB"));
         }
         Command::Bootloader => {
-            reply(Reply::Ok);
+            reply_to(sink, Reply::Ok);
             BOOTLOADER.signal(());
         }
         Command::Can(update) => crate::can::command(update),
+        Command::Wifi(update) => {
+            if crate::wifi::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
         cmd @ (Command::Scan { .. } | Command::Pair { .. } | Command::Forget) => {
             if COMMANDS.try_send(cmd).is_err() {
-                reply(Reply::error("busy"));
+                reply_to(sink, Reply::error("busy"));
             }
+        }
+    }
+}
+
+/// One client on a link: its incoming commands and outgoing lines.
+pub struct Session {
+    sink: Sink,
+    ticker: Ticker,
+    /// For WiFi: this session's number in [`WIFI_SESSION`].
+    id: u32,
+}
+
+impl Session {
+    /// Opens the link for a new client. A new WiFi client ends the last one.
+    pub fn open(sink: Sink) -> Self {
+        let id = match sink {
+            Sink::Wifi => WIFI_SESSION.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
+            Sink::Usb => 0,
+        };
+        OUT[sink as usize].clear();
+        WATCH[sink as usize].store(false, Ordering::Relaxed);
+        OPEN[sink as usize].store(true, Ordering::Relaxed);
+        Self {
+            sink,
+            ticker: Ticker::every(Duration::from_secs(1)),
+            id,
+        }
+    }
+
+    /// Whether a newer client took this link over.
+    pub fn superseded(&self) -> bool {
+        self.sink == Sink::Wifi && WIFI_SESSION.load(Ordering::Relaxed) != self.id
+    }
+
+    /// Handles one command line from the client.
+    pub fn handle(&self, line: &str) {
+        handle(line, self.sink);
+    }
+
+    /// Answers a line that couldn't be read (too long, not text).
+    pub fn reject(&self, msg: &'static str) {
+        reply_to(self.sink, Reply::error(msg));
+    }
+
+    /// The next line for the client, or `None` once a newer client took
+    /// over. Cancel-safe: no line is lost when the future is dropped.
+    pub async fn next_line(&mut self) -> Option<Line> {
+        loop {
+            if self.superseded() {
+                return None;
+            }
+            match select(OUT[self.sink as usize].receive(), self.ticker.next()).await {
+                Either::First(l) => return Some(l),
+                Either::Second(()) => {
+                    if !WATCH[self.sink as usize].load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    if let Some(s) = crate::current() {
+                        return Some(Reply::Data(s).to_line());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The client stopped listening (USB: the port was closed).
+    pub fn pause(&self) {
+        WATCH[self.sink as usize].store(false, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if !self.superseded() {
+            OPEN[self.sink as usize].store(false, Ordering::Relaxed);
+            WATCH[self.sink as usize].store(false, Ordering::Relaxed);
         }
     }
 }
@@ -118,6 +236,7 @@ async fn write_line(tx: &mut Sender<'static, UsbDriver>, line: &[u8]) {
 #[embassy_executor::task]
 pub async fn console_task(class: CdcAcmClass<'static, UsbDriver>) -> ! {
     let (mut tx, mut rx) = class.split();
+    let mut session = Session::open(Sink::Usb);
 
     let read = async {
         let mut buf = [0u8; MAX_PACKET as usize];
@@ -127,34 +246,23 @@ pub async fn console_task(class: CdcAcmClass<'static, UsbDriver>) -> ! {
             info!("console: USB serial up");
             while let Ok(n) = rx.read_packet(&mut buf).await {
                 lines.push(&buf[..n], |l| match l {
-                    Ok(l) => handle(l),
-                    Err(e) => reply(Reply::error(e.as_str())),
+                    Ok(l) => handle(l, Sink::Usb),
+                    Err(e) => reply_to(Sink::Usb, Reply::error(e.as_str())),
                 });
             }
         }
     };
 
     let write = async {
-        let mut ticker = Ticker::every(Duration::from_secs(1));
         loop {
-            let line = match select3(OUT.receive(), STATUS_CHANGED.wait(), ticker.next()).await {
-                Either3::First(l) => l,
-                Either3::Second(()) => Reply::Status(status()).to_line(),
-                Either3::Third(()) => {
-                    if !WATCH.load(Ordering::Relaxed) {
-                        continue;
-                    }
-                    match crate::current() {
-                        Some(s) => Reply::Data(s).to_line(),
-                        None => continue,
-                    }
-                }
+            let Some(line) = session.next_line().await else {
+                continue;
             };
             // Nobody has the port open: drop the line rather than block.
             if tx.dtr() {
                 write_line(&mut tx, line.as_bytes()).await;
             } else {
-                WATCH.store(false, Ordering::Relaxed);
+                session.pause();
             }
         }
     };

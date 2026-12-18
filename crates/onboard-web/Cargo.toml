@@ -1,0 +1,20 @@
+[package]
+name = "onboard-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std pieces of the BabelBMS on-board web UI: asset bundle, WiFi update stream, captive DNS, quick-reset counter"
+repository.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "heapless/defmt"]
+# Building bundles (xtask); the board only reads them.
+std = []
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+
+[lints]
+workspace = true

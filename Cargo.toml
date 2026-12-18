@@ -17,6 +17,7 @@ bms-ble = { path = "crates/bms-ble" }
 bms-core = { path = "crates/bms-core" }
 bms-jbd = { path = "crates/bms-jbd" }
 bms-jk = { path = "crates/bms-jk" }
+onboard-web = { path = "crates/onboard-web" }
 vesc-can = { path = "crates/vesc-can" }
 
 defmt = "1.0"

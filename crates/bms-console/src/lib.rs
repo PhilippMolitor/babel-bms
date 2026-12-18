@@ -21,6 +21,11 @@
 //! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
 //! | `CAN` | → `CAN ..`: VESC BMS emulation settings and bus state |
 //! | `CAN on=1 id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..` |
+//! | `WIFI` | → `WIFI name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
+//! | `WIFI name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `WIFI ..` |
+//!
+//! The same lines travel over the board's WiFi hotspot, one per WebSocket
+//! text message.
 //!
 //! Errors come back as `ERR msg=..`.
 #![no_std]
@@ -30,6 +35,7 @@ use core::fmt::{self, Write};
 use bms_ble::{Addr, BmsKind, Pin};
 use bms_core::{BatteryState, DeciCelsius};
 use heapless::{String, Vec};
+pub use onboard_web::wifi::{Name as WifiName, Pass as WifiPass};
 pub use vesc_can::Settings as CanSettings;
 
 /// Longest line either side sends (a `DATA` line with 32 cells fits).
@@ -184,6 +190,38 @@ pub enum Command {
     Bootloader,
     /// `CAN` alone reads the CAN settings; with arguments it changes them.
     Can(CanUpdate),
+    /// `WIFI` alone reads the hotspot settings; with arguments it changes them.
+    Wifi(WifiUpdate),
+}
+
+/// Changes to the hotspot settings; `None` keeps a setting as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct WifiUpdate {
+    /// Empty: back to the default name.
+    pub name: Option<WifiName>,
+    /// Empty: an open network.
+    pub pass: Option<WifiPass>,
+}
+
+impl WifiUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The hotspot's settings and state, as in a `WIFI` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct WifiStatus {
+    /// The name it uses (the default one unless `custom`).
+    pub name: WifiName,
+    /// It has a password (WPA2); else it is open.
+    pub secured: bool,
+    /// The name was set in the app.
+    pub custom: bool,
+    /// The hotspot is on right now.
+    pub on: bool,
 }
 
 /// Changes to the CAN settings; `None` keeps a setting as it is.
@@ -274,6 +312,25 @@ impl Command {
                 }
                 Self::Can(u)
             }
+            "WIFI" => {
+                let name = match arg(l, "name") {
+                    None => None,
+                    Some(v) => Some(
+                        decode::<{ onboard_web::wifi::MAX_NAME }>(v)
+                            .filter(|n| onboard_web::wifi::valid_name(n))
+                            .ok_or(Error::BadArgument)?,
+                    ),
+                };
+                let pass = match arg(l, "pass") {
+                    None => None,
+                    Some(v) => Some(
+                        decode::<{ onboard_web::wifi::MAX_PASS }>(v)
+                            .filter(|p| onboard_web::wifi::valid_pass(p))
+                            .ok_or(Error::BadArgument)?,
+                    ),
+                };
+                Self::Wifi(WifiUpdate { name, pass })
+            }
             _ => return Err(Error::UnknownCommand),
         })
     }
@@ -313,6 +370,18 @@ impl Command {
                 }
                 if let Some(v) = u.rate_hz {
                     write!(w, " hz={v}")?;
+                }
+                Ok(())
+            }
+            Self::Wifi(u) => {
+                w.write_str("WIFI")?;
+                if let Some(n) = &u.name {
+                    w.write_str(" name=")?;
+                    encode_into(w, n)?;
+                }
+                if let Some(p) = &u.pass {
+                    w.write_str(" pass=")?;
+                    encode_into(w, p)?;
                 }
                 Ok(())
             }
@@ -502,6 +571,7 @@ pub enum Reply {
     PairFailed(PairError),
     Data(BatteryState),
     Can(CanStatus),
+    Wifi(WifiStatus),
     Ok,
     Err(Name),
 }
@@ -577,6 +647,15 @@ impl Reply {
                 c.id_conflict as u8,
                 c.vescs
             ),
+            Self::Wifi(s) => {
+                w.write_str("WIFI name=")?;
+                encode_into(w, &s.name)?;
+                write!(
+                    w,
+                    " secured={} custom={} on={}",
+                    s.secured as u8, s.custom as u8, s.on as u8
+                )
+            }
             Self::Ok => w.write_str("OK"),
             Self::Err(m) => {
                 w.write_str("ERR msg=")?;
@@ -634,6 +713,12 @@ impl Reply {
                 bus: CanBus::parse(arg(l, "bus")?)?,
                 id_conflict: parse_bool(arg(l, "conflict")?)?,
                 vescs: arg(l, "vescs")?.parse().ok()?,
+            }),
+            "WIFI" => Self::Wifi(WifiStatus {
+                name: decode(arg(l, "name")?)?,
+                secured: parse_bool(arg(l, "secured")?)?,
+                custom: parse_bool(arg(l, "custom")?)?,
+                on: parse_bool(arg(l, "on")?)?,
             }),
             "OK" => Self::Ok,
             "ERR" => Self::Err(decode(arg(l, "msg").unwrap_or(""))?),
@@ -827,6 +912,35 @@ mod tests {
         assert_eq!(Command::parse("PAIR kind=jbd"), Err(Error::BadArgument));
         assert_eq!(Command::parse("FLY"), Err(Error::UnknownCommand));
         assert_eq!(Command::parse("  STATUS\r"), Ok(Command::Status));
+    }
+
+    #[test]
+    fn wifi() {
+        roundtrip_cmd(Command::Wifi(WifiUpdate::default()));
+        roundtrip_cmd(Command::Wifi(WifiUpdate {
+            name: Some("Garage pack=1%".try_into().unwrap()),
+            pass: Some("my secret pass".try_into().unwrap()),
+        }));
+        // Empty values: default name, open network.
+        assert_eq!(
+            Command::parse("WIFI name= pass="),
+            Ok(Command::Wifi(WifiUpdate {
+                name: Some(WifiName::new()),
+                pass: Some(WifiPass::new()),
+            }))
+        );
+        assert_eq!(Command::parse("WIFI pass=short"), Err(Error::BadArgument));
+        assert_eq!(
+            Command::parse(&std::format!("WIFI name={}", "n".repeat(33))),
+            Err(Error::BadArgument)
+        );
+        assert_eq!(Command::parse("WIFI name=a%0Ab"), Err(Error::BadArgument));
+        roundtrip_reply(Reply::Wifi(WifiStatus {
+            name: "BabelBMS 1A2B".try_into().unwrap(),
+            secured: true,
+            custom: false,
+            on: true,
+        }));
     }
 
     #[test]

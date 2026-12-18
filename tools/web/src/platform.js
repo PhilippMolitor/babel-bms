@@ -1,11 +1,13 @@
-// Browser APIs the Rust side can't easily reach: Web Serial, and esptool-js
-// for installing firmware. Both need Chrome, Edge or Opera on a computer.
+// Browser APIs the Rust side can't easily reach: Web Serial, WebSockets,
+// uploads with progress, and esptool-js for installing firmware.
 //
-// The page talks to the board through a "link": an object with open(),
+// The page talks to the board through a "link": an object with open(reuse),
 // send(line), close() that calls onLine(text) per received line and
-// onClose() when the board goes away. `SerialLink` is the board's USB serial
-// port. The on-board web UI (WiFi hotspot) will add a WebSocket link with the
-// same shape, so the rest of the page doesn't care which one it has.
+// onClose() when the board goes away. Two links have that shape:
+// - `SerialLink`: the board's USB serial port (Web Serial: Chrome, Edge or
+//   Opera on a computer), when the page comes from GitHub Pages;
+// - `WsLink`: a WebSocket to the board, when the board serves the page
+//   itself on its WiFi hotspot (any browser, phones included).
 
 // The board's USB IDs while BabelBMS runs (pid.codes test IDs for now).
 const USB_VID = 0x1209;
@@ -97,6 +99,96 @@ export class SerialLink {
       if (port) await port.close();
     } catch (_) {}
   }
+}
+
+// The page's own origin as a WebSocket URL to the board's console.
+function wsUrl() {
+  const u = new URL("ws", document.baseURI);
+  u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+  return u.href;
+}
+
+export class WsLink {
+  constructor(onLine, onClose) {
+    this.onLine = onLine;
+    this.onClose = onClose;
+    this.ws = null;
+  }
+
+  // Connects to the board that served this page. `reuse` has no meaning here.
+  open(_reuse) {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(wsUrl());
+      let opened = false;
+      ws.onopen = () => {
+        opened = true;
+        this.ws = ws;
+        resolve(true);
+      };
+      ws.onmessage = (ev) => {
+        for (const line of String(ev.data).split("\n")) {
+          const l = line.replace(/\r$/, "");
+          if (l) this.onLine(l);
+        }
+      };
+      ws.onclose = () => {
+        this.ws = null;
+        if (opened) this.onClose();
+        else reject(new Error("The board doesn't answer. Is this device still on its WiFi?"));
+      };
+    });
+  }
+
+  async send(line) {
+    if (!this.ws) throw new Error("not connected");
+    this.ws.send(line);
+  }
+
+  async close() {
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) ws.close();
+  }
+}
+
+// The link for how this page was opened.
+export function makeLink(onboard, onLine, onClose) {
+  return onboard ? new WsLink(onLine, onClose) : new SerialLink(onLine, onClose);
+}
+
+// The board's `/api/info` when it serves this page itself, else null.
+export async function onboardInfo() {
+  try {
+    const r = await fetch(new URL("api/info", document.baseURI), { cache: "no-store" });
+    if (!r.ok) return null;
+    const info = await r.json();
+    return info && info.onboard ? JSON.stringify(info) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Sends a firmware image to the board over WiFi. onProgress(sent, total)
+// reports the upload; resolves when the board accepted it.
+export function uploadFirmware(bytes, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", new URL("api/update", document.baseURI));
+    x.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded, e.total);
+    };
+    x.onload = () => {
+      if (x.status === 200) resolve(x.responseText);
+      else reject(new Error(x.responseText.trim() || `HTTP ${x.status}`));
+    };
+    x.onerror = () => reject(new Error("The upload broke off. Is this device still on the board's WiFi?"));
+    x.send(bytes);
+  });
+}
+
+// The bytes of a file the user picked in an <input type=file>.
+export async function readFile(file) {
+  return new Uint8Array(await file.arrayBuffer());
 }
 
 // Asks for the board in ROM download mode. Must run straight from a click.

@@ -5,6 +5,8 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 ## Flash and updates
 
 - **A merged image overwrites everything below the end of the app.** `espflash save-image --merge` fills the gaps between bootloader, partition table and app with `0xFF`. With the default ESP-IDF layout the `nvs` partition sits at `0x9000`, inside that range, so every USB update erased the pairing and CAN settings. `partitions.csv` puts settings at the end of flash instead. The same erase is useful for `otadata`: a USB update always boots `ota_0`.
+- **The release image reaches up to the end of `web`.** `cargo xtask image` appends the web app bundle at the `web` partition's offset, so a USB install also rewrites the on-board web app. Over WiFi the board takes the same file but writes only the other app slot and `web`, and refuses an image whose partition table differs from its own.
+- **Trunk leaves `.trunk-lock` in its output.** The web bundle skips dotfiles; a stray file in it would be served too.
 - **Pass the partition table everywhere.** `espflash flash` and `save-image` fall back to the default table without `--partition-table`. The cargo runner and xtask both pass `partitions.csv`.
 - **The board's own USB is not the ROM's.** BabelBMS runs USB through the OTG peripheral (VID `0x1209`). Download mode is the ROM's USB-Serial-JTAG (VID `0x303A`, PID `0x1001`), a different device: the browser needs a second port pick, from a click.
 

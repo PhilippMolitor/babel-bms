@@ -1,11 +1,13 @@
 # BabelBMS flash layout for 4 MB boards (ESP32-S3 SuperMini).
 #
-# Two app slots so the firmware can update itself over WiFi later (OTA): the
+# Two app slots so the firmware can update itself over WiFi (OTA): the
 # bootloader starts the slot `otadata` names, ota_0 while it is erased.
 # Settings (nvs) sit at the END of flash on purpose: a USB update writes one
-# merged image from offset 0 up to the end of the app, and everything in that
+# merged image from offset 0 up to the end of `web`, and everything in that
 # range, the gaps included, is overwritten. That also erases otadata, so a
-# USB update always boots ota_0. `web` is reserved for the on-board web UI.
+# USB update always boots ota_0. `web` holds the on-board web UI's files
+# (crates/onboard-web bundle). nvs sector 2 counts quick resets,
+# sector 3 holds the hotspot's name and password.
 #
 # Name,    Type, SubType, Offset,   Size
 otadata,   data, ota,     0xd000,   0x2000

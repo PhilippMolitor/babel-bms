@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BabelBMS update</title>
+<style>
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 32rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+button { font: inherit; padding: .5rem 1rem; }
+progress { width: 100%; }
+.error { color: #b00020; }
+</style>
+</head>
+<body>
+<h1>BabelBMS</h1>
+<p>This board's setup page is missing or damaged. Install a firmware file to restore it.</p>
+<p>Download <b>babel-bms-esp32s3-supermini.bin</b> from the
+<a href="https://github.com/PhilippMolitor/babel-bms/releases">releases</a> first, then pick it here.</p>
+<p><input id="file" type="file" accept=".bin"></p>
+<p><button id="go">Install</button></p>
+<progress id="bar" max="1" value="0" hidden></progress>
+<p id="msg"></p>
+<script>
+const msg = document.getElementById("msg");
+const bar = document.getElementById("bar");
+document.getElementById("go").onclick = () => {
+  const f = document.getElementById("file").files[0];
+  if (!f) { msg.textContent = "Pick the firmware file first."; return; }
+  const x = new XMLHttpRequest();
+  x.open("POST", "/api/update");
+  bar.hidden = false;
+  x.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = e.loaded / e.total; };
+  x.onload = () => {
+    msg.className = x.status === 200 ? "" : "error";
+    msg.textContent = x.status === 200
+      ? "Installed. The board restarts; join its WiFi again if it asks."
+      : "The board refused the file: " + x.responseText;
+  };
+  x.onerror = () => { msg.className = "error"; msg.textContent = "The upload broke off. Try again."; };
+  msg.className = "";
+  msg.textContent = "Installing… keep this page open.";
+  x.send(f);
+};
+</script>
+</body>
+</html>

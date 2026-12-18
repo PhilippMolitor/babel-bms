@@ -10,10 +10,13 @@
 //! | short white flash every 3 s | idle (no BMS found yet, or forgotten) |
 //! | red | the BMS is password protected and no PIN worked |
 //!
+//! While the WiFi hotspot is on, each pattern starts with a short cyan
+//! flash; a firmware update over WiFi shows fast purple.
+//!
 //! Holding the BOOT button (GPIO0) for 3 s forgets the paired BMS and looks
 //! for a new one.
 
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use defmt::{info, warn};
 use embassy_time::{Duration, Instant, Timer};
@@ -33,6 +36,12 @@ pub enum Status {
 }
 
 static STATUS: AtomicU8 = AtomicU8::new(Status::Idle as u8);
+static UPDATING: AtomicBool = AtomicBool::new(false);
+
+/// A firmware update over WiFi is being written.
+pub fn set_updating(on: bool) {
+    UPDATING.store(on, Ordering::Relaxed);
+}
 
 pub fn set(status: Status) {
     STATUS.store(status as u8, Ordering::Relaxed);
@@ -73,6 +82,8 @@ const YELLOW: (u8, u8, u8) = (20, 12, 0);
 const GREEN: (u8, u8, u8) = (0, 18, 0);
 const WHITE: (u8, u8, u8) = (12, 12, 12);
 const RED: (u8, u8, u8) = (24, 0, 0);
+const CYAN: (u8, u8, u8) = (0, 14, 14);
+const PURPLE: (u8, u8, u8) = (16, 0, 20);
 
 #[embassy_executor::task]
 pub async fn led_task(rmt: RMT<'static>, ch: RMT_CH0<'static>, pin: GPIO48<'static>) {
@@ -89,6 +100,19 @@ pub async fn led_task(rmt: RMT<'static>, ch: RMT_CH0<'static>, pin: GPIO48<'stat
         let _ = led.transmit(&pixel(r, g, b));
     };
     loop {
+        if UPDATING.load(Ordering::Relaxed) {
+            show(PURPLE);
+            Timer::after_millis(100).await;
+            show(OFF);
+            Timer::after_millis(100).await;
+            continue;
+        }
+        if crate::wifi::on() {
+            show(CYAN);
+            Timer::after_millis(80).await;
+            show(OFF);
+            Timer::after_millis(120).await;
+        }
         let (color, on, off) = match get() {
             Status::Discovering => (BLUE, 125, 125),
             Status::Connecting => (YELLOW, 500, 500),

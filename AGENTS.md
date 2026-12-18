@@ -2,7 +2,7 @@
 
 Entry point for agents and contributors. Hard rules are here; load the rest as the task needs it.
 
-BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 board that reads a battery management system (JBD or JK, over Bluetooth) and translates it: to the computer as a USB HID Power Device (the OS shows a battery), and to a VESC motor controller as a VESC BMS on CAN. A web app (`tools/web`) sets the board up over USB.
+BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 board that reads a battery management system (JBD or JK, over Bluetooth) and translates it: to the computer as a USB HID Power Device (the OS shows a battery), and to a VESC motor controller as a VESC BMS on CAN. A web app (`tools/web`) sets the board up over USB, or from the board itself over a WiFi hotspot (three quick resets).
 
 ## Where to read next
 
@@ -13,7 +13,8 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 board that reads
 | Wiring the board: pins, CAN transceiver, LED | `docs/wiring.md` |
 | Mistakes already made once | `docs/pitfalls.md` |
 | Later work, with ids and complexity | `docs/backlog.md` |
-| The setup line protocol (USB serial) | `crates/bms-console/src/lib.rs` |
+| The setup line protocol (USB serial, WebSocket) | `crates/bms-console/src/lib.rs` |
+| On-board web UI: hotspot, web server, updates over WiFi | `firmware/esp32s3/src/wifi.rs`, `web.rs`, `crates/onboard-web` |
 | VESC CAN packets and how a BMS maps onto them | `crates/vesc-can/src/lib.rs` |
 | Firmware pins, tasks, flash layout | `firmware/esp32s3/src/main.rs`, `firmware/esp32s3/partitions.csv` |
 

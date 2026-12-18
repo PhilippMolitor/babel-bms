@@ -351,7 +351,8 @@ impl App {
             | Command::Status
             | Command::Watch(_)
             | Command::Bootloader
-            | Command::Can(_) => {}
+            | Command::Can(_)
+            | Command::Wifi(_) => {}
         }
     }
 

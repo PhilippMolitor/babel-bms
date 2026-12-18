@@ -115,11 +115,16 @@ pub fn build(repo: &Path) -> anyhow::Result<PathBuf> {
     Ok(elf(repo))
 }
 
-/// One image to write at offset 0: bootloader, partition table and app.
-/// The web app flashes this file. It covers everything up to the end of the
-/// first app slot, so it also erases `otadata` (the board boots that slot)
-/// and leaves the settings at the end of flash alone.
+/// One image to write at offset 0: bootloader, partition table, app and
+/// the web app bundle in the `web` partition (the on-board web UI).
+///
+/// The web app installs this file over USB, and the board itself takes the
+/// same file over WiFi (`onboard_web::update`). It covers everything up to
+/// the end of the `web` partition, so a USB install also erases `otadata`
+/// (the board boots the first app slot) and leaves the settings at the end
+/// of flash alone.
 pub fn image(repo: &Path, board: &Board, out: &Path) -> anyhow::Result<()> {
+    let bundle = crate::web::bundle(repo)?;
     let elf = build(repo)?;
     Cmd::new("espflash", repo)
         .args(["save-image", "--chip", CHIP, "--merge", "--skip-padding"])
@@ -129,7 +134,53 @@ pub fn image(repo: &Path, board: &Board, out: &Path) -> anyhow::Result<()> {
             repo.join(DIR).join(PARTITIONS).as_os_str(),
         ])
         .args([elf.as_os_str(), out.as_os_str()])
-        .run()
+        .run()?;
+
+    let (web_offset, web_len) = partition(repo, "web")?;
+    let mut merged = fs::read(out).with_context(|| format!("{}", out.display()))?;
+    if merged.len() > web_offset as usize {
+        bail!(
+            "the merged image ({} bytes) runs into the web partition at 0x{web_offset:X}",
+            merged.len()
+        );
+    }
+    if bundle.len() > web_len as usize {
+        bail!(
+            "the web app bundle ({} bytes) is larger than the web partition ({web_len} bytes)",
+            bundle.len()
+        );
+    }
+    merged.resize(web_offset as usize, 0xFF);
+    merged.extend_from_slice(&bundle);
+    fs::write(out, &merged).with_context(|| format!("{}", out.display()))?;
+    eprintln!(
+        "{}: {} bytes, web app {} bytes at 0x{web_offset:X}",
+        out.display(),
+        merged.len(),
+        bundle.len()
+    );
+    Ok(())
+}
+
+/// Offset and size of a partition in `partitions.csv`.
+pub fn partition(repo: &Path, name: &str) -> anyhow::Result<(u32, u32)> {
+    let file = repo.join(DIR).join(PARTITIONS);
+    let csv = fs::read_to_string(&file).with_context(|| format!("{}", file.display()))?;
+    let row = csv
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or_default())
+        .map(|l| l.split(',').map(str::trim).collect::<Vec<_>>())
+        .find(|cols| cols.first() == Some(&name))
+        .with_context(|| format!("no `{name}` partition in {}", file.display()))?;
+    let num = |i: usize| -> anyhow::Result<u32> {
+        let v = row.get(i).context("short partition row")?;
+        let hex = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X"));
+        Ok(match hex {
+            Some(h) => u32::from_str_radix(h, 16)?,
+            None => v.parse()?,
+        })
+    };
+    Ok((num(3)?, num(4)?))
 }
 
 pub fn find_board(name: Option<&str>) -> anyhow::Result<&'static Board> {

@@ -13,6 +13,10 @@
 //! app: scan for BMSes, pair with a PIN, show live data, CAN settings,
 //! firmware updates (see `console.rs`).
 //!
+//! Three quick resets in a row start a WiFi hotspot with the same setup app
+//! served by the board itself, firmware updates included (`wifi.rs`,
+//! `web.rs`).
+//!
 //! Pins (ESP32-S3 SuperMini):
 //!
 //! | Pin | Use |
@@ -25,6 +29,8 @@
 //! | GPIO43 | UART0 TX: debug log (defmt, 115200 baud) |
 #![no_std]
 #![no_main]
+// picoserve names its router type through `impl Trait` in an associated type.
+#![feature(impl_trait_in_assoc_type)]
 #![deny(
     clippy::mem_forget,
     reason = "mem::forget is not safe with esp-hal types that hold buffers for a transfer"
@@ -36,6 +42,8 @@ mod can;
 mod console;
 mod led;
 mod storage;
+mod web;
+mod wifi;
 
 use core::cell::RefCell;
 
@@ -111,10 +119,10 @@ pub fn current() -> Option<BatteryState> {
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
-    // The Bluetooth controller allocates from the heap: the RAM the ROM
-    // bootloader used (reclaimed after boot), plus some regular RAM.
+    // The radios allocate from the heap: the RAM the ROM bootloader used
+    // (reclaimed after boot), plus regular RAM for WiFi when the hotspot runs.
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
-    esp_alloc::heap_allocator!(size: 16 * 1024);
+    esp_alloc::heap_allocator!(size: HEAP_SIZE);
     let timg0 = TimerGroup::new(p.TIMG0);
     esp_rtos::start(timg0.timer0);
     info!("BabelBMS starting");
@@ -123,12 +131,23 @@ async fn main(spawner: Spawner) -> ! {
         Ok(flash) => *storage::STORAGE.lock().await = Some(storage::Storage::new(flash)),
         Err(e) => warn!("flash driver: {}, settings are not saved", e),
     }
+    let quick_boots = match storage::STORAGE.lock().await.as_mut() {
+        Some(s) => s.count_boot(),
+        None => 0,
+    };
+    let hotspot = onboard_web::boots::hotspot(quick_boots);
+    info!("quick boots before this one: {}", quick_boots);
 
     spawner.spawn(led::led_task(p.RMT, p.RMT_CH0, p.GPIO48).unwrap_or_else(spawn_failed));
     spawner.spawn(led::button_task(p.GPIO0).unwrap_or_else(spawn_failed));
     let controller = ble::init(p.BT);
     spawner.spawn(ble::ble_task(controller).unwrap_or_else(spawn_failed));
     spawner.spawn(can::can_task(p.TWAI0, p.GPIO4, p.GPIO5).unwrap_or_else(spawn_failed));
+    spawner.spawn(boot_counter_task(hotspot).unwrap_or_else(spawn_failed));
+    spawner.spawn(wifi::settings_task().unwrap_or_else(spawn_failed));
+    if hotspot {
+        wifi::start(&spawner, p.WIFI).await;
+    }
 
     // --- USB: HID battery + setup serial port ---
     static EP_OUT: StaticCell<[u8; 1024]> = StaticCell::new();
@@ -181,7 +200,22 @@ async fn main(spawner: Spawner) -> ! {
     usb.run().await
 }
 
-fn spawn_failed<T>(e: embassy_executor::SpawnError) -> T {
+/// Regular RAM for the heap, next to the reclaimed RAM (docs/pitfalls.md).
+const HEAP_SIZE: usize = 72 * 1024;
+
+/// Ends the quick-reset count once this boot has lasted long enough; a boot
+/// that started the hotspot ends it at once.
+#[embassy_executor::task]
+async fn boot_counter_task(hotspot: bool) {
+    if !hotspot {
+        embassy_time::Timer::after_secs(onboard_web::boots::QUICK_SECS).await;
+    }
+    if let Some(s) = storage::STORAGE.lock().await.as_mut() {
+        s.clear_boots();
+    }
+}
+
+pub fn spawn_failed<T>(e: embassy_executor::SpawnError) -> T {
     defmt::panic!("task spawn failed: {}", e)
 }
 
