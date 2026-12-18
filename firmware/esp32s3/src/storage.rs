@@ -1,9 +1,11 @@
 //! Settings in flash: the paired BMS and the CAN settings.
 //!
-//! They live in the `nvs` data partition of the default partition table
-//! (24 KiB at `0x9000`), one 4 KiB sector each. Firmware updates write only
-//! the app partition, so both survive updates. The records carry their own
-//! checksum; erased or foreign data reads as "nothing saved".
+//! They live in the `nvs` data partition (`partitions.csv`: 64 KiB at the end
+//! of flash), one 4 KiB sector each, in our own format rather than ESP-IDF's
+//! NVS. Updates over USB write from offset 0 up to the end of the app, and
+//! updates over WiFi will write only the other app slot, so both survive
+//! updates. The records carry their own checksum; erased or foreign data
+//! reads as "nothing saved".
 
 use bms_ble::Pairing;
 use defmt::{info, warn};
