@@ -123,7 +123,7 @@ fn App() -> impl IntoView {
                             <span class="conn"><i class="dot warn"></i>"Board not answering"</span>
                             <button class="btn quiet" on:click=disconnect>"Disconnect"</button>
                         }.into_any(),
-                        Conn::Connected { version, link } => view! {
+                        Conn::Connected { version, link, .. } => view! {
                             <span class="conn">
                                 <i class="dot good"></i>
                                 <span>"Board " {version}</span>

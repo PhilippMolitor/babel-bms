@@ -16,7 +16,7 @@ use wasm_bindgen::prelude::*;
 use bms_console::{Command, WifiUpdate};
 
 use crate::board::{fetch_bytes, js_err, send};
-use crate::firmware::{FwUi, Index, PAGES_URL, default_release};
+use crate::firmware::{FwUi, Index, PAGES_URL, board_or_legacy, connected_board, default_release};
 use crate::state::{Conn, Ui};
 use crate::view::icon;
 
@@ -30,9 +30,6 @@ extern "C" {
     #[wasm_bindgen(js_name = readFile, catch)]
     async fn read_file(file: &web_sys::File) -> Result<JsValue, JsValue>;
 }
-
-/// The board this page runs on; on-board mode has no board picker.
-const BOARD: &str = "esp32s3-supermini";
 
 /// Uploads `bytes` and follows the board through its restart.
 async fn install(
@@ -100,6 +97,9 @@ pub fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl 
         }
     });
     let busy = move || matches!(state.get(), FwUi::Busy(_));
+    // The board this page runs on; on-board mode has no board picker.
+    let here =
+        move || connected_board(&ui.conn.get()).unwrap_or_else(|| board_or_legacy("").to_string());
 
     let install_release = move |_| {
         let Some(release) = releases()
@@ -108,7 +108,8 @@ pub fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl 
         else {
             return state.set(FwUi::Failed("Pick a version first.".into()));
         };
-        let Some(entry) = release.targets.iter().find(|t| t.target == BOARD).cloned() else {
+        let board = here();
+        let Some(entry) = release.targets.iter().find(|t| t.target == board).cloned() else {
             return state.set(FwUi::Failed(format!(
                 "{} has no build for this board.",
                 release.tag
@@ -186,7 +187,7 @@ pub fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl 
                     Some(_) => view! {
                         <p class="hint">
                             "No internet here for the release list. Download "
-                            <code>{format!("babel-bms-{BOARD}.bin")}</code>
+                            <code>{move || format!("babel-bms-{}.bin", here())}</code>
                             " from the releases on another network first, then pick it below."
                         </p>
                     }.into_any(),

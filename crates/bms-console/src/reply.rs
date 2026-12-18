@@ -185,6 +185,9 @@ pub enum Reply {
     Hello {
         version: Name,
         link: Name,
+        /// The board the firmware was built for (`esp32s3-supermini`);
+        /// empty from firmware older than this field.
+        board: Name,
     },
     Status(Status),
     /// A BMS seen during `SCAN`.
@@ -224,11 +227,17 @@ impl Reply {
 
     pub fn to_line(&self) -> Line {
         line(|w| match self {
-            Self::Hello { version, link } => {
+            Self::Hello {
+                version,
+                link,
+                board,
+            } => {
                 w.write_str("HELLO version=")?;
                 encode_into(w, version)?;
                 w.write_str(" link=")?;
-                encode_into(w, link)
+                encode_into(w, link)?;
+                w.write_str(" board=")?;
+                encode_into(w, board)
             }
             Self::Status(s) => {
                 write!(w, "STATUS state={}", s.state.as_str())?;
@@ -310,6 +319,8 @@ impl Reply {
             "HELLO" => Self::Hello {
                 version: decode(arg(l, "version")?)?,
                 link: decode(arg(l, "link")?)?,
+                // Older firmware sends no board; it was SuperMini only.
+                board: arg(l, "board").and_then(decode).unwrap_or_default(),
             },
             "STATUS" => Self::Status(Status {
                 state: LinkState::parse(arg(l, "state")?)?,

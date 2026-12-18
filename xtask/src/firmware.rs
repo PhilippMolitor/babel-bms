@@ -27,14 +27,35 @@ const PARTITIONS: &str = "partitions.csv";
 pub struct Board {
     pub name: &'static str,
     pub description: &'static str,
+    /// Written into the bootloader header. The flash layout uses the first
+    /// 4 MB on every board (`partitions.csv`), so settings sit at the same
+    /// place whatever the chip's size.
     pub flash_size: &'static str,
+    /// The firmware's Cargo feature that picks this board's pins
+    /// (`firmware/esp32s3/src/board.rs`).
+    pub feature: &'static str,
 }
 
-pub const BOARDS: &[Board] = &[Board {
-    name: "esp32s3-supermini",
-    description: "ESP32-S3 SuperMini (4 MB flash), Bluetooth BMS, USB battery, VESC CAN",
-    flash_size: "4mb",
-}];
+/// The first board is the default for `build`, `flash` and `image`.
+pub const BOARDS: &[Board] = &[
+    Board {
+        name: "esp32s3-supermini",
+        description: "ESP32-S3 SuperMini (4 MB flash), Bluetooth BMS, USB battery, VESC CAN",
+        flash_size: "4mb",
+        feature: "board-supermini",
+    },
+    Board {
+        name: "esp32s3-devkitc",
+        description: "ESP32-S3-DevKitC-1 (8 MB flash or more), Bluetooth BMS, USB battery, VESC CAN",
+        flash_size: "8mb",
+        feature: "board-devkitc",
+    },
+];
+
+/// `--no-default-features --features <board>`: exactly one board's pins.
+pub fn board_args(board: &Board) -> [&'static str; 3] {
+    ["--no-default-features", "--features", board.feature]
+}
 
 fn home() -> Option<PathBuf> {
     env::var_os("HOME").map(PathBuf::from)
@@ -107,10 +128,13 @@ pub fn elf(repo: &Path) -> PathBuf {
         .join(BIN)
 }
 
-/// Release build; `BABEL_BMS_VERSION` (the release tag) passes through.
-pub fn build(repo: &Path) -> anyhow::Result<PathBuf> {
+/// Release build for one board; `BABEL_BMS_VERSION` (the release tag)
+/// passes through. Every board builds to the same ELF path, so use it
+/// before building the next.
+pub fn build(repo: &Path, board: &Board) -> anyhow::Result<PathBuf> {
     cargo(repo)?
         .args(["build", "--release", "--locked"])
+        .args(board_args(board))
         .run()?;
     Ok(elf(repo))
 }
@@ -125,7 +149,7 @@ pub fn build(repo: &Path) -> anyhow::Result<PathBuf> {
 /// of flash alone.
 pub fn image(repo: &Path, board: &Board, out: &Path) -> anyhow::Result<()> {
     let bundle = crate::web::bundle(repo)?;
-    let elf = build(repo)?;
+    let elf = build(repo, board)?;
     Cmd::new("espflash", repo)
         .args(["save-image", "--chip", CHIP, "--merge", "--skip-padding"])
         .args(["--flash-size", board.flash_size])
@@ -198,8 +222,8 @@ pub fn find_board(name: Option<&str>) -> anyhow::Result<&'static Board> {
 
 /// Builds and flashes over USB. A board running this firmware is switched
 /// to download mode from the web app, or by holding BOOT while plugging in.
-pub fn flash(repo: &Path) -> anyhow::Result<()> {
-    let elf = build(repo)?;
+pub fn flash(repo: &Path, board: &Board) -> anyhow::Result<()> {
+    let elf = build(repo, board)?;
     Cmd::new("espflash", repo)
         .args(["flash", "--chip", CHIP])
         .args([
@@ -309,7 +333,36 @@ mod tests {
         name: "esp32s3-supermini",
         description: "SuperMini",
         flash_size: "4mb",
+        feature: "board-supermini",
     };
+
+    #[test]
+    fn board_names_are_unique_and_match_the_firmware() {
+        let board_rs = include_str!("../../firmware/esp32s3/src/board.rs");
+        let cargo = include_str!("../../firmware/esp32s3/Cargo.toml");
+        for (i, b) in BOARDS.iter().enumerate() {
+            assert!(
+                BOARDS.iter().skip(i + 1).all(|o| o.name != b.name),
+                "{} twice",
+                b.name
+            );
+            assert!(
+                board_rs.contains(&format!("pub const NAME: &str = \"{}\";", b.name)),
+                "{}",
+                b.name
+            );
+            assert!(
+                board_rs.contains(&format!("feature = \"{}\"", b.feature)),
+                "{}",
+                b.feature
+            );
+            assert!(
+                cargo.contains(&format!("{} = []", b.feature)),
+                "{}",
+                b.feature
+            );
+        }
+    }
 
     #[test]
     fn index_lists_every_board_under_firmware() {
