@@ -363,7 +363,8 @@ impl App {
             | Command::Bootloader
             | Command::Can(_)
             | Command::Wifi(_)
-            | Command::Link(_) => {}
+            | Command::Link(_)
+            | Command::Hid(_) => {}
         }
     }
 

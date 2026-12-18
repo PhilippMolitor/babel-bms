@@ -50,6 +50,7 @@ dependencies = [
  "bms-uart",
  "defmt",
  "heapless",
+ "hid-power",
  "onboard-web",
  "vesc-can",
 ]

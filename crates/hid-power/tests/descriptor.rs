@@ -93,7 +93,7 @@ fn input_and_feature_layouts_agree() {
 }
 
 #[test]
-fn linux_needs_absolute_state_of_charge_input() {
+fn input_report_carries_absolute_state_of_charge() {
     let p = parse(&REPORT_DESCRIPTOR);
     let asoc = (usage::PAGE_BATTERY_SYSTEM as u32) << 16 | usage::ABSOLUTE_STATE_OF_CHARGE as u32;
     assert!(p.usages[&("input", REPORT_ID_STATUS)].contains(&asoc));
@@ -122,10 +122,20 @@ fn state() -> BatteryState {
     s
 }
 
+fn always() -> Settings {
+    Settings {
+        on_battery: OnBattery::Always,
+        ..Settings::default()
+    }
+}
+
+const AC_PRESENT: u8 = 1 << 2;
+const BATTERY_PRESENT: u8 = 1 << 3;
+
 #[test]
 fn encodes_discharging_pack() {
-    let l = Limits::default();
-    let st = StatusReport::from_state(&state(), &l).to_bytes();
+    let mut r = Reporter::new();
+    let st = r.status(Some(&state()), &always()).to_bytes();
     // discharging + battery present
     assert_eq!(st, [1, 0b0000_1010, 40, 40, 0x50, 0x46, 0xFF, 0xFF]);
     // 5 h to empty = 18000 s = 0x4650
@@ -134,7 +144,7 @@ fn encodes_discharging_pack() {
     let cur = (-800i16).to_le_bytes();
     assert_eq!(el, [2, 0x72, 0x14, cur[0], cur[1], 0xA5, 0x0B]); // 5234, -800, 2981
 
-    let cap = CapacityReport::from_state(&state(), &l).to_bytes();
+    let cap = CapacityReport::from_state(&state(), &Settings::default()).to_bytes();
     assert_eq!(cap, [3, 2, 100, 100, 20, 5, 1, 1, 1, 44, 1]);
 }
 
@@ -144,21 +154,98 @@ fn flags_shutdown_when_low() {
         soc_percent: 3,
         ..state()
     };
-    let st = StatusReport::from_state(&s, &Limits::default());
-    assert!(st.shutdown_imminent && st.discharging && !st.ac_present);
+    for settings in [always(), Settings::default()] {
+        let st = Reporter::new().status(Some(&s), &settings);
+        assert!(st.shutdown_imminent && st.discharging && !st.ac_present);
+    }
 }
 
 #[test]
-fn encode_report_dispatch() {
+fn absent_battery_keeps_external_power() {
+    // macOS ignores BatteryPresent: a clear ACPresent read as "on UPS
+    // power at 0 %" and asked to shut down right after plugging in.
     let mut buf = [0u8; 16];
-    let l = Limits::default();
+    let n = Reporter::new().encode(REPORT_ID_STATUS, None, &always(), &mut buf);
+    assert_eq!(n, Some(StatusReport::LEN));
+    assert_eq!(buf[1], AC_PRESENT);
+    assert_eq!(buf[1] & BATTERY_PRESENT, 0);
+}
+
+fn at(soc: u8, current_ma: i32) -> BatteryState {
+    BatteryState {
+        soc_percent: soc,
+        current_ma,
+        ..state()
+    }
+}
+
+#[test]
+fn when_low_reports_external_power_until_the_warning_level() {
+    let set = Settings::default(); // WhenLow, warning 20 %
+    let mut r = Reporter::new();
+    let ac = |r: &mut Reporter, soc, ma| r.status(Some(&at(soc, ma)), &set).ac_present;
+    assert!(ac(&mut r, 80, -8_000));
+    assert!(ac(&mut r, 21, -8_000));
+    assert!(!ac(&mut r, 20, -8_000));
+    // A wobble back above the level doesn't flip it back.
+    assert!(!ac(&mut r, 21, -8_000));
+    assert!(!ac(&mut r, 22, -8_000));
+    // Idle keeps external power, then discharging again resumes battery.
+    assert!(ac(&mut r, 20, 0));
+    assert!(!ac(&mut r, 20, -8_000));
+    // Well above the level (the BMS corrected its charge): external power.
+    assert!(ac(&mut r, 23, -8_000));
+    // Charging ends it at once.
+    assert!(!ac(&mut r, 10, -8_000));
+    assert!(ac(&mut r, 10, 2_000));
+    // Discharging below the level again: battery power.
+    assert!(!ac(&mut r, 11, -8_000));
+}
+
+#[test]
+fn never_claims_battery_power() {
+    let set = Settings {
+        on_battery: OnBattery::Never,
+        ..Settings::default()
+    };
+    let st = Reporter::new().status(Some(&at(1, -8_000)), &set);
+    assert!(st.ac_present && st.discharging && !st.shutdown_imminent);
+    assert_eq!(st.remaining_percent, 1);
+}
+
+#[test]
+fn always_follows_the_current() {
+    let mut r = Reporter::new();
+    assert!(!r.status(Some(&at(90, -8_000)), &always()).ac_present);
+    assert!(r.status(Some(&at(90, 0)), &always()).ac_present);
+    assert!(r.status(Some(&at(90, 3_000)), &always()).ac_present);
+}
+
+#[test]
+fn disabled_descriptor_is_no_power_device() {
+    let p = parse(&DISABLED_DESCRIPTOR);
+    assert_eq!(&DISABLED_DESCRIPTOR[..3], &[0x06, 0x00, 0xFF]);
+    assert!(
+        p.usages
+            .values()
+            .flatten()
+            .all(|u| u >> 16 == PAGE_VENDOR as u32)
+    );
+    assert_eq!(p.bits.len(), 1);
+}
+
+#[test]
+fn encode_dispatch() {
+    let mut buf = [0u8; 16];
+    let set = Settings::default();
+    let mut r = Reporter::new();
     assert_eq!(
-        encode_report(REPORT_ID_CAPACITY, &state(), &l, &mut buf),
+        r.encode(REPORT_ID_CAPACITY, Some(&state()), &set, &mut buf),
         Some(11)
     );
-    assert_eq!(encode_report(9, &state(), &l, &mut buf), None);
+    assert_eq!(r.encode(9, Some(&state()), &set, &mut buf), None);
     assert_eq!(
-        encode_report(REPORT_ID_STATUS, &state(), &l, &mut buf[..4]),
+        r.encode(REPORT_ID_STATUS, Some(&state()), &set, &mut buf[..4]),
         None
     );
 }

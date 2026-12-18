@@ -1,19 +1,28 @@
 //! USB HID Power Device class support for presenting a BMS as a battery.
 //!
 //! The descriptor follows the "UPS" shape from the *USB HID Usage Tables for
-//! Power Devices* (pages `0x84` Power Device and `0x85` Battery System), which
-//! is what Windows (`hidbatt`), macOS (IOKit UPS support) and Linux (UPower via
-//! `hid-input`, using `AbsoluteStateOfCharge`) recognise as a battery.
+//! Power Devices* (pages `0x84` Power Device and `0x85` Battery System):
+//! Windows (`hidbatt`) makes it a system battery, macOS (IOKit's UPS
+//! support) a UPS, and Linux a UPS through UPower and hiddev, once a hwdb
+//! entry marks our USB IDs (`contrib/linux/90-babel-bms.hwdb`). The kernel's
+//! own `hid-input` battery doesn't apply: it binds only devices with an input
+//! application collection, which a UPS isn't.
 //!
 //! Every report is available both as an Input report (pushed on the interrupt
 //! endpoint) and as a Feature report (polled with `GET_REPORT`), with the same
 //! layout. All encoded reports include the leading report ID byte.
+//!
+//! [`Settings`] say whether the computer sees a battery at all and when it is
+//! told it runs on the pack; [`Reporter`] applies them to each reading.
 //!
 //! OS-specific behaviour still needs validation on real hosts; see
 //! `docs/PLAN.md`.
 #![no_std]
 
 pub mod descriptor;
+mod settings;
+
+pub use settings::{OnBattery, Settings};
 
 use bms_core::BatteryState;
 use descriptor::{
@@ -202,22 +211,29 @@ const BUILT: Builder = build();
 /// The HID report descriptor to hand to the USB stack.
 pub static REPORT_DESCRIPTOR: [u8; BUILT.len()] = BUILT.finish();
 
-/// Thresholds the host uses for low-battery warnings and shutdown, in percent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct Limits {
-    pub warning_percent: u8,
-    pub low_percent: u8,
+/// Vendor-defined usage page (`0xFF00`): no OS reads it as a battery.
+pub const PAGE_VENDOR: u16 = 0xFF00;
+
+const fn build_disabled() -> Builder {
+    Builder::new()
+        .usage_page(PAGE_VENDOR)
+        .usage(0x01)
+        .collection(COLLECTION_APPLICATION)
+        .usage(0x01)
+        .logical(0, 0xFF)
+        .report_size(8)
+        .report_count(1)
+        .feature(DATA_VAR_ABS)
+        .end_collection()
 }
 
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            warning_percent: 20,
-            low_percent: 5,
-        }
-    }
-}
+const DISABLED: Builder = build_disabled();
+
+/// The descriptor while the battery is switched off ([`Settings::enabled`]):
+/// one vendor-defined collection, so the HID interface (and the setup serial
+/// port's interface numbers next to it) stays the same while no OS shows a
+/// battery or UPS. The board answers none of its reports.
+pub static DISABLED_DESCRIPTOR: [u8; DISABLED.len()] = DISABLED.finish();
 
 /// Report 1: present status, charge level and time estimates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -240,19 +256,31 @@ impl StatusReport {
     /// Encoded length including the report ID.
     pub const LEN: usize = 8;
 
-    pub fn from_state(s: &BatteryState, limits: &Limits) -> Self {
+    /// No BMS data: no battery, and external power. macOS ignores
+    /// `BatteryPresent` and reads a clear `ACPresent` as "on UPS power" at
+    /// 0 %, so claiming nothing must keep `ACPresent` set.
+    pub fn absent() -> Self {
+        Self {
+            ac_present: true,
+            run_time_to_empty_s: 0xFFFF,
+            time_to_full_s: 0xFFFF,
+            ..Self::default()
+        }
+    }
+
+    /// The report for `s`, telling the computer it runs on the pack when
+    /// `on_battery` (see [`Reporter`]).
+    pub fn from_state(s: &BatteryState, on_battery: bool, settings: &Settings) -> Self {
         let pct = s.soc_percent.min(100);
         Self {
             charging: s.is_charging(),
             discharging: s.is_discharging(),
-            // Treat "not discharging" as being on external power: with a BMS we
-            // cannot see the charger, only the current flowing into the pack.
-            ac_present: !s.is_discharging(),
+            ac_present: !on_battery,
             battery_present: true,
             fully_charged: pct >= 100 && !s.is_discharging(),
             fully_discharged: pct == 0,
             need_replacement: s.faults.any(),
-            shutdown_imminent: s.is_discharging() && pct <= limits.low_percent,
+            shutdown_imminent: on_battery && pct <= settings.shutdown_percent,
             remaining_percent: pct,
             run_time_to_empty_s: s.time_to_empty_s().map_or(0xFFFF, sat_u16),
             time_to_full_s: s.time_to_full_s().map_or(0xFFFF, sat_u16),
@@ -285,6 +313,92 @@ impl StatusReport {
             f0,
             f1,
         ]
+    }
+}
+
+/// Points above the warning level the charge must climb back to before
+/// [`OnBattery::WhenLow`] reports external power again, so a reading that
+/// wobbles around the level doesn't flip the computer's power source (and
+/// alert on macOS) on every report.
+pub const WHEN_LOW_HYSTERESIS: u8 = 3;
+
+/// Decides, reading by reading, whether the computer is told it runs on
+/// the pack. Holds the [`OnBattery::WhenLow`] state between readings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Reporter {
+    low: bool,
+}
+
+impl Reporter {
+    pub const fn new() -> Self {
+        Self { low: false }
+    }
+
+    /// Whether to report battery power for `s`.
+    fn on_battery(&mut self, s: &BatteryState, settings: &Settings) -> bool {
+        let pct = s.soc_percent.min(100);
+        match settings.on_battery {
+            OnBattery::Always => s.is_discharging(),
+            OnBattery::Never => {
+                self.low = false;
+                false
+            }
+            OnBattery::WhenLow => {
+                if s.is_discharging() && pct <= settings.warning_percent {
+                    self.low = true;
+                } else if s.is_charging()
+                    || pct >= settings.warning_percent.saturating_add(WHEN_LOW_HYSTERESIS)
+                {
+                    self.low = false;
+                }
+                self.low && s.is_discharging()
+            }
+        }
+    }
+
+    /// Report 1 for the latest reading, or for no data ([`StatusReport::absent`]).
+    pub fn status(&mut self, s: Option<&BatteryState>, settings: &Settings) -> StatusReport {
+        match s {
+            Some(s) => {
+                let on_battery = self.on_battery(s, settings);
+                StatusReport::from_state(s, on_battery, settings)
+            }
+            None => {
+                self.low = false;
+                StatusReport::absent()
+            }
+        }
+    }
+
+    /// Encodes the report with `id` into `buf`, for answering `GET_REPORT`.
+    ///
+    /// Returns the number of bytes written, or `None` for an unknown ID or a
+    /// buffer that is too small.
+    pub fn encode(
+        &mut self,
+        id: u8,
+        s: Option<&BatteryState>,
+        settings: &Settings,
+        buf: &mut [u8],
+    ) -> Option<usize> {
+        fn put<const N: usize>(bytes: [u8; N], buf: &mut [u8]) -> Option<usize> {
+            buf.get_mut(..N)?.copy_from_slice(&bytes);
+            Some(N)
+        }
+        let none = BatteryState::default();
+        match id {
+            REPORT_ID_STATUS => put(self.status(s, settings).to_bytes(), buf),
+            REPORT_ID_ELECTRICAL => put(
+                ElectricalReport::from_state(s.unwrap_or(&none)).to_bytes(),
+                buf,
+            ),
+            REPORT_ID_CAPACITY => put(
+                CapacityReport::from_state(s.unwrap_or(&none), settings).to_bytes(),
+                buf,
+            ),
+            _ => None,
+        }
     }
 }
 
@@ -322,7 +436,8 @@ impl ElectricalReport {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CapacityReport {
-    pub limits: Limits,
+    pub warning_percent: u8,
+    pub shutdown_percent: u8,
     pub cycle_count: u16,
 }
 
@@ -330,9 +445,10 @@ impl CapacityReport {
     /// Encoded length including the report ID.
     pub const LEN: usize = 11;
 
-    pub fn from_state(s: &BatteryState, limits: &Limits) -> Self {
+    pub fn from_state(s: &BatteryState, settings: &Settings) -> Self {
         Self {
-            limits: *limits,
+            warning_percent: settings.warning_percent,
+            shutdown_percent: settings.shutdown_percent,
             cycle_count: s.cycle_count,
         }
     }
@@ -344,31 +460,14 @@ impl CapacityReport {
             CAPACITY_MODE_PERCENT,
             100, // design capacity
             100, // full charge capacity
-            self.limits.warning_percent,
-            self.limits.low_percent,
+            self.warning_percent,
+            self.shutdown_percent,
             1, // granularity 1
             1, // granularity 2
             1, // rechargeable
             c0,
             c1,
         ]
-    }
-}
-
-/// Encodes the report with `id` into `buf`, for answering `GET_REPORT`.
-///
-/// Returns the number of bytes written, or `None` for an unknown ID or a
-/// buffer that is too small.
-pub fn encode_report(id: u8, s: &BatteryState, limits: &Limits, buf: &mut [u8]) -> Option<usize> {
-    fn put<const N: usize>(bytes: [u8; N], buf: &mut [u8]) -> Option<usize> {
-        buf.get_mut(..N)?.copy_from_slice(&bytes);
-        Some(N)
-    }
-    match id {
-        REPORT_ID_STATUS => put(StatusReport::from_state(s, limits).to_bytes(), buf),
-        REPORT_ID_ELECTRICAL => put(ElectricalReport::from_state(s).to_bytes(), buf),
-        REPORT_ID_CAPACITY => put(CapacityReport::from_state(s, limits).to_bytes(), buf),
-        _ => None,
     }
 }
 

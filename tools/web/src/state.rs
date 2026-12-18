@@ -2,8 +2,8 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, DisplayAddr, LinkSettings, LinkUpdate, LogLine, Reply, Status,
-    WifiStatus, WifiUpdate,
+    CanStatus, CanUpdate, Command, DisplayAddr, HidStatus, HidUpdate, LinkSettings, LinkUpdate,
+    LogLine, Reply, Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -63,11 +63,16 @@ pub(crate) struct Ui {
     pub(crate) wifi: RwSignal<Option<WifiStatus>>,
     /// Bluetooth or wired UART; `None` from firmware without the setting.
     pub(crate) link: RwSignal<Option<LinkSettings>>,
+    /// The battery the computer sees; `None` from firmware without the setting.
+    pub(crate) hid: RwSignal<Option<HidStatus>>,
     pub(crate) error: RwSignal<String>,
     /// Protocol lines, for the "Board messages" box (without `LOG` lines).
     pub(crate) log: RwSignal<Vec<String>>,
     /// The firmware's log (`LOG` lines).
     pub(crate) logs: RwSignal<Vec<LogLine>>,
+    /// The board restarts after a setting the computer reads only at start
+    /// (the battery on or off); the page reconnects by itself.
+    pub(crate) restarting: RwSignal<bool>,
     /// The board serves this page over its WiFi hotspot.
     pub(crate) onboard: RwSignal<bool>,
 }
@@ -140,6 +145,7 @@ impl Ui {
             Reply::Can(c) => self.can.set(Some(c)),
             Reply::Wifi(w) => self.wifi.set(Some(w)),
             Reply::Link(l) => self.link.set(Some(l)),
+            Reply::Hid(h) => self.hid.set(Some(h)),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
@@ -161,6 +167,7 @@ impl Ui {
             ui.can.set(None);
             ui.wifi.set(None);
             ui.link.set(None);
+            ui.hid.set(None);
             ui.scanning.set(false);
         });
         let board = make_link(
@@ -196,6 +203,7 @@ impl Ui {
         send(Command::Can(CanUpdate::default()));
         send(Command::Wifi(WifiUpdate::default()));
         send(Command::Link(LinkUpdate::default()));
+        send(Command::Hid(HidUpdate::default()));
         TimeoutFuture::new(1500).await;
         if self.conn.get_untracked() == Conn::Connecting {
             self.conn.set(Conn::Silent);

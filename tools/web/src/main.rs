@@ -21,6 +21,7 @@
 
 mod board;
 mod can;
+mod computer;
 mod firmware;
 mod link;
 mod live;
@@ -62,6 +63,8 @@ fn App() -> impl IntoView {
         can: RwSignal::new(None),
         wifi: RwSignal::new(None),
         link: RwSignal::new(None),
+        hid: RwSignal::new(None),
+        restarting: RwSignal::new(false),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),
         logs: RwSignal::new(Vec::new()),
@@ -173,6 +176,12 @@ fn App() -> impl IntoView {
 
             {move || match ui.conn.get() {
                 Conn::Connected { .. } => ().into_any(),
+                _ if ui.restarting.get() => view! {
+                    <div class="intro">
+                        <h1>"The board is restarting"</h1>
+                        <p class="status busy"><span class="spinner" aria-hidden="true"></span>"So the computer picks up the battery setting. Reconnecting…"</p>
+                    </div>
+                }.into_any(),
                 c if onboard() => {
                     let busy = c == Conn::Connecting;
                     view! {

@@ -178,6 +178,7 @@ dependencies = [
  "bms-uart",
  "defmt 1.2.0",
  "heapless 0.9.4",
+ "hid-power",
  "onboard-web",
  "vesc-can",
 ]
