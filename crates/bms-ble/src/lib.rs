@@ -7,6 +7,8 @@
 //!   discovery scan and ranks the devices that look like a supported BMS.
 //! - [`link`] holds the rules a live connection follows: when to give up
 //!   on a silent BMS and which PINs to try.
+//! - [`relay`] holds the Bluetooth passthrough's rules: the stand-in a
+//!   phone app connects to while the board holds the BMS.
 //! - [`Pairing`] is the record the firmware stores in flash once a BMS has
 //!   answered, so later boots go straight to that device.
 //!
@@ -31,6 +33,7 @@ mod adv;
 mod candidates;
 pub mod link;
 mod pairing;
+pub mod relay;
 
 pub use adv::{AdvSummary, ad_structures};
 pub use candidates::{Candidate, Candidates};

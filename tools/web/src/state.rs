@@ -3,7 +3,7 @@
 use bms_ble::BmsKind;
 use bms_console::{
     CanStatus, CanUpdate, Command, DisplayAddr, HidStatus, HidUpdate, LinkSettings, LinkUpdate,
-    LogLine, Reply, Status, WifiStatus, WifiUpdate,
+    LogLine, RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -65,6 +65,8 @@ pub(crate) struct Ui {
     pub(crate) link: RwSignal<Option<LinkSettings>>,
     /// The battery the computer sees; `None` from firmware without the setting.
     pub(crate) hid: RwSignal<Option<HidStatus>>,
+    /// The Bluetooth passthrough; `None` from firmware without it.
+    pub(crate) relay: RwSignal<Option<RelayStatus>>,
     pub(crate) error: RwSignal<String>,
     /// Protocol lines, for the "Board messages" box (without `LOG` lines).
     pub(crate) log: RwSignal<Vec<String>>,
@@ -106,11 +108,15 @@ impl Ui {
                 board,
                 logs,
                 hid,
+                relay,
             } => {
                 // Boards without the USB battery (ESP32-C3) answer `HID`
                 // with an error; don't ask them.
                 if hid {
                     send(Command::Hid(HidUpdate::default()));
+                }
+                if relay {
+                    send(Command::Relay(RelayUpdate::default()));
                 }
                 if logs {
                     // The board sends the lines it kept first: start afresh.
@@ -152,6 +158,7 @@ impl Ui {
             Reply::Wifi(w) => self.wifi.set(Some(w)),
             Reply::Link(l) => self.link.set(Some(l)),
             Reply::Hid(h) => self.hid.set(Some(h)),
+            Reply::Relay(r) => self.relay.set(Some(r)),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
@@ -174,6 +181,7 @@ impl Ui {
             ui.wifi.set(None);
             ui.link.set(None);
             ui.hid.set(None);
+            ui.relay.set(None);
             ui.scanning.set(false);
         });
         let board = make_link(

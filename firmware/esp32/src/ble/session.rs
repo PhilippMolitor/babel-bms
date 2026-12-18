@@ -7,11 +7,15 @@ use bms_console::{LinkState, PairError};
 use bms_core::BatteryState;
 use defmt::debug;
 use embassy_futures::select::{Either, select};
+use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, with_timeout};
 use heapless::Vec;
 use trouble_host::prelude::*;
 
-use super::{BleStack, CentralT, Client, DisplayAddr, ant, daly, jbd, jk, set_state, to_address};
+use super::{
+    BleStack, CentralT, Client, DisplayAddr, ant, daly, jbd, jk, relay, set_state, to_address,
+};
 
 /// How long to try connecting to one device.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -89,10 +93,21 @@ pub struct Link<'a> {
     write_handle: u16,
     without_response: bool,
     client: &'a Client<'a>,
+    /// One write at a time: the board's own and a phone app's (relayed)
+    /// share the client, which can't have two requests in flight.
+    busy: Mutex<NoopRawMutex, ()>,
 }
 
 impl Link<'_> {
+    /// Sends one of the board's own requests, after any from a phone app
+    /// had time to be answered.
     pub async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
+        relay::quiet().await;
+        self.write(data).await
+    }
+
+    async fn write(&self, data: &[u8]) -> Result<(), LinkError> {
+        let _one = self.busy.lock().await;
         if self.without_response {
             self.client
                 .write_handle_without_response(self.write_handle, data)
@@ -141,17 +156,51 @@ async fn talk(
         without_response: write.props.any(&[CharacteristicProp::WriteWithoutResponse]),
         write_handle: write.handle,
         client,
+        busy: Mutex::new(()),
     };
-    let mut listener = client.subscribe(notify, false).await?;
+    let mut listener = Listener {
+        inner: client.subscribe(notify, false).await?,
+        kind,
+        relay: !verify_only,
+    };
     debug!("subscribed");
 
-    match kind {
+    // While the board reads the BMS for real (not just trying it), a phone
+    // app can reach it through the stand-in (`relay.rs`).
+    let _up = (!verify_only).then(|| relay::LinkUp::new(kind, target.pin.clone()));
+    let relay_writes = async {
+        if verify_only {
+            core::future::pending::<()>().await;
+        }
+        loop {
+            let p = relay::TO_BMS.receive().await;
+            link.write(&p).await?;
+        }
+        // Gives the block its type; the loop only ends with an error.
+        #[allow(unreachable_code, reason = "the loop above never breaks")]
+        Ok::<bool, LinkError>(false)
+    };
+    let protocol = protocol(&link, &mut listener, target, verify_only);
+    match select(protocol, relay_writes).await {
+        Either::First(r) | Either::Second(r) => r,
+    }
+}
+
+/// Speaks the BMS's protocol until the link fails (or, with
+/// `verify_only`, until the first valid reading).
+async fn protocol(
+    link: &Link<'_>,
+    listener: &mut Listener<'_>,
+    target: &mut Pairing,
+    verify_only: bool,
+) -> Result<bool, LinkError> {
+    match target.kind {
         BmsKind::Jbd => {
             let mac = target.addr.display();
             let mut unlocked_with = None;
             let r = jbd::run(
-                &link,
-                &mut listener,
+                link,
+                listener,
                 mac,
                 target.pin.as_ref(),
                 &mut unlocked_with,
@@ -164,14 +213,30 @@ async fn talk(
             }
             r
         }
-        BmsKind::Jk => jk::run(&link, &mut listener, verify_only).await,
-        BmsKind::Daly => daly::run(&link, &mut listener, verify_only).await,
-        BmsKind::Ant => ant::run(&link, &mut listener, verify_only).await,
+        BmsKind::Jk => jk::run(link, listener, verify_only).await,
+        BmsKind::Daly => daly::run(link, listener, verify_only).await,
+        BmsKind::Ant => ant::run(link, listener, verify_only).await,
     }
 }
 
-/// TrouBLE 0.7 delivers notifications of up to 512 bytes.
-pub type Listener<'a> = NotificationListener<'a, 512>;
+/// The BMS's notifications. Each one also goes to a phone app connected to
+/// the stand-in, if any (`relay.rs`).
+pub struct Listener<'a> {
+    /// TrouBLE 0.7 delivers notifications of up to 512 bytes.
+    inner: NotificationListener<'a, 512>,
+    kind: BmsKind,
+    relay: bool,
+}
+
+impl Listener<'_> {
+    pub async fn next(&mut self) -> Notification<512> {
+        let n = self.inner.next().await;
+        if self.relay {
+            relay::from_bms(self.kind, n.as_ref());
+        }
+        n
+    }
+}
 
 pub fn on_data(state: &BatteryState, verify_only: bool) {
     info!(

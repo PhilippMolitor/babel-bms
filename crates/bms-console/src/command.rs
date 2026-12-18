@@ -8,8 +8,8 @@ use crate::codec::{
     DisplayAddr, arg, decode, encode_into, kind_str, line, parse_addr, parse_bool, parse_kind, word,
 };
 use crate::{
-    CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery, UartProtocol, WifiName,
-    WifiPass,
+    CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery, RelayName, RelayPin,
+    RelaySettings, UartProtocol, WifiName, WifiPass,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +38,36 @@ pub enum Command {
     Link(LinkUpdate),
     /// `HID` alone reads the computer-side settings; with arguments it changes them.
     Hid(HidUpdate),
+    /// `RELAY` alone reads the Bluetooth passthrough settings; with
+    /// arguments it changes them.
+    Relay(RelayUpdate),
+}
+
+/// Changes to the Bluetooth passthrough settings; `None` keeps a setting
+/// as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct RelayUpdate {
+    pub enabled: Option<bool>,
+    /// Empty: back to the default name.
+    pub name: Option<RelayName>,
+    /// Empty: back to the BMS's own PIN.
+    pub pin: Option<RelayPin>,
+}
+
+impl RelayUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `settings` with these changes.
+    pub fn apply(&self, settings: &RelaySettings) -> RelaySettings {
+        RelaySettings {
+            enabled: self.enabled.unwrap_or(settings.enabled),
+            name: self.name.clone().unwrap_or_else(|| settings.name.clone()),
+            pin: self.pin.clone().unwrap_or_else(|| settings.pin.clone()),
+        }
+    }
 }
 
 /// Changes to the computer-side (HID battery) settings; `None` keeps a
@@ -249,6 +279,31 @@ impl Command {
                     shutdown_percent: num(l, "shut")?,
                 })
             }
+            "RELAY" => {
+                let name = match arg(l, "name") {
+                    None => None,
+                    Some(v) => Some(
+                        decode::<{ bms_ble::relay::MAX_NAME }>(v)
+                            .filter(|n| bms_ble::relay::valid_name(n))
+                            .ok_or(Error::BadArgument)?,
+                    ),
+                };
+                let pin = match arg(l, "pin") {
+                    None => None,
+                    Some(v) => Some(
+                        decode::<{ bms_ble::relay::PIN_LEN }>(v)
+                            .filter(|p| bms_ble::relay::valid_pin(p))
+                            .ok_or(Error::BadArgument)?,
+                    ),
+                };
+                Self::Relay(RelayUpdate {
+                    enabled: arg(l, "on")
+                        .map(|v| parse_bool(v).ok_or(Error::BadArgument))
+                        .transpose()?,
+                    name,
+                    pin,
+                })
+            }
             "LINK" => Self::Link(LinkUpdate {
                 wired: arg(l, "via")
                     .map(|v| parse_via(v).ok_or(Error::BadArgument))
@@ -325,6 +380,21 @@ impl Command {
                 }
                 if let Some(v) = u.shutdown_percent {
                     write!(w, " shut={v}")?;
+                }
+                Ok(())
+            }
+            Self::Relay(u) => {
+                w.write_str("RELAY")?;
+                if let Some(v) = u.enabled {
+                    write!(w, " on={}", v as u8)?;
+                }
+                if let Some(n) = &u.name {
+                    w.write_str(" name=")?;
+                    encode_into(w, n)?;
+                }
+                if let Some(p) = &u.pin {
+                    w.write_str(" pin=")?;
+                    encode_into(w, p)?;
                 }
                 Ok(())
             }

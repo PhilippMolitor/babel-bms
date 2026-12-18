@@ -16,6 +16,7 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 - **USB-Serial-JTAG resets the chip on RTS.** RTS without DTR resets the ESP32-C3 (that is how esptool resets it). The web app sets both lines in one call.
 - **On the ESP32-C3 the ROM's console is the USB port.** esp-println's UART printer calls the ROM's `uart_tx_one_char`, which follows the ROM's console, and on a C3 booted with USB attached that is USB-Serial-JTAG: the defmt log landed between setup console lines (lines arrived with log bytes in front, so the app could miss `HELLO` and call the board download mode). The C3 logs through `src/uart_log.rs`, which writes UART0's registers itself.
 - **USB-Serial-JTAG has no DTR to tell whether anyone listens.** With no host reading, a write waits forever. The C3 console gives each line 100 ms, then stops the `DATA` and log streams until the app asks again.
+- **TrouBLE 0.7 is built on embassy-sync 0.8, the firmware on 0.9.** A mutex type for TrouBLE (its attribute table) must come from `trouble_host::__export::embassy_sync`, or the trait bounds don't match.
 - **The ESP32-C3 has no atomic read-modify-write** (`riscv32imc`, no A extension): `fetch_add`, `swap` and `compare_exchange` don't exist on its atomics. Use `load`/`store`, or a critical section.
 
 ## Computer (USB HID)

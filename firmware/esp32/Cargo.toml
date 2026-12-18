@@ -87,6 +87,8 @@ trouble-host = {
     "gatt",
     # JK sends a 300-byte frame as a burst of notifications; queue them.
     "gatt-client-notification-queue-size-16",
+    # The stand-in phone apps connect to (src/ble/relay.rs).
+    "peripheral",
     "scan",
   ]
 }
