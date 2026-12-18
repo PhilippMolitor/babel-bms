@@ -1,15 +1,20 @@
-//! bms-hid setup, in the browser (Chrome or Edge).
+//! BabelBMS setup, in the browser (Chrome or Edge).
 //!
-//! - Talks to the board over its USB serial port (Web Serial) with the
-//!   protocol in `crates/bms-console`: the board scans for BMSes over
-//!   Bluetooth, pairs with the chosen one and its PIN, and streams live data.
-//! - Installs firmware from the GitHub Releases mirrored next to this page by
-//!   writing it straight onto the board's UF2 drive (File System Access API).
+//! - Talks to the board over a line protocol (`crates/bms-console`), today
+//!   over its USB serial port (Web Serial): the board scans for BMSes over
+//!   Bluetooth, pairs with the chosen one and its PIN, streams live data and
+//!   takes the VESC CAN settings.
+//! - Installs firmware from the GitHub Releases mirrored next to this page:
+//!   the board restarts into the ESP32-S3 ROM download mode and esptool-js
+//!   writes the image (`src/platform.js`).
 
 use std::cell::RefCell;
 
 use bms_ble::BmsKind;
-use bms_console::{Command, DisplayAddr, LinkState, PairError, Reply, Status};
+use bms_console::{
+    CanBus, CanSettings, CanStatus, CanUpdate, Command, DisplayAddr, LinkState, PairError, Reply,
+    Status,
+};
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -20,33 +25,33 @@ use wasm_bindgen_futures::JsFuture;
 
 /// Written by the Pages workflow from the GitHub Releases.
 const INDEX_URL: &str = "firmware/index.json";
-/// Name of the file written onto the UF2 drive.
-const DRIVE_FILE: &str = "FIRMWARE.UF2";
 
 #[wasm_bindgen(module = "/src/platform.js")]
 extern "C" {
     #[wasm_bindgen(js_name = serialAvailable)]
     fn serial_available() -> bool;
-    #[wasm_bindgen(js_name = driveAvailable)]
-    fn drive_available() -> bool;
 
+    /// The board's USB serial port, one text line per message.
+    #[wasm_bindgen(js_name = SerialLink)]
     type Board;
-    #[wasm_bindgen(constructor)]
+    #[wasm_bindgen(constructor, js_class = "SerialLink")]
     fn new(on_line: &Closure<dyn FnMut(String)>, on_close: &Closure<dyn FnMut()>) -> Board;
-    #[wasm_bindgen(method, catch)]
+    #[wasm_bindgen(method, catch, js_class = "SerialLink")]
     async fn open(this: &Board, reuse: bool) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, catch)]
+    #[wasm_bindgen(method, catch, js_class = "SerialLink")]
     async fn send(this: &Board, line: &str) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method)]
+    #[wasm_bindgen(method, js_class = "SerialLink")]
     async fn close(this: &Board);
 
-    #[wasm_bindgen(js_name = pickDrive, catch)]
-    async fn pick_drive() -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(js_name = writeFirmware, catch)]
-    async fn write_firmware(
-        dir: &JsValue,
-        name: &str,
+    #[wasm_bindgen(js_name = pickRomPort, catch)]
+    async fn pick_rom_port() -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_name = flashImage, catch)]
+    async fn flash_image(
+        port: &JsValue,
         bytes: &js_sys::Uint8Array,
+        offset: u32,
+        on_progress: &Closure<dyn FnMut(f64, f64)>,
+        on_log: &Closure<dyn FnMut(String)>,
     ) -> Result<JsValue, JsValue>;
 }
 
@@ -73,9 +78,15 @@ struct Release {
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 struct TargetEntry {
+    /// The board, such as `esp32s3-supermini`.
     target: String,
-    /// Path of the mirrored `.uf2`, relative to this page.
+    #[serde(default)]
+    description: String,
+    /// Path of the mirrored image, relative to this page.
     path: String,
+    /// Flash address the image goes to.
+    #[serde(default)]
+    offset: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +126,7 @@ struct Ui {
     scanning: RwSignal<bool>,
     pair: RwSignal<PairUi>,
     data: RwSignal<Option<BatteryState>>,
+    can: RwSignal<Option<CanStatus>>,
     error: RwSignal<String>,
     log: RwSignal<Vec<String>>,
 }
@@ -203,6 +215,7 @@ impl Ui {
             ))),
             Reply::PairFailed(e) => self.pair.set(PairUi::Failed(pair_error(e).into())),
             Reply::Data(s) => self.data.set(Some(s)),
+            Reply::Can(c) => self.can.set(Some(c)),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
@@ -221,6 +234,7 @@ impl Ui {
             ui.conn.set(Conn::Disconnected);
             ui.status.set(None);
             ui.data.set(None);
+            ui.can.set(None);
             ui.scanning.set(false);
         });
         let board = Board::new(&on_line, &on_close);
@@ -243,6 +257,7 @@ impl Ui {
         send(Command::Hello);
         send(Command::Status);
         send(Command::Watch(true));
+        send(Command::Can(CanUpdate::default()));
         TimeoutFuture::new(1500).await;
         if self.conn.get_untracked() == Conn::Connecting {
             self.conn.set(Conn::Silent);
@@ -285,16 +300,6 @@ fn state_label(s: LinkState) -> &'static str {
     }
 }
 
-/// The SoftDevice major version from INFO_UF2.TXT ("SoftDevice: S140 version 6.1.1").
-fn softdevice_major(info: &str) -> Option<u32> {
-    let rest = &info[info.find("S140")? + 4..];
-    let rest = rest.trim_start().trim_start_matches("version").trim_start();
-    rest.split(|c: char| !c.is_ascii_digit())
-        .next()?
-        .parse()
-        .ok()
-}
-
 #[component]
 fn App() -> impl IntoView {
     let ui = Ui {
@@ -304,6 +309,7 @@ fn App() -> impl IntoView {
         scanning: RwSignal::new(false),
         pair: RwSignal::new(PairUi::None),
         data: RwSignal::new(None),
+        can: RwSignal::new(None),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),
     };
@@ -344,9 +350,9 @@ fn App() -> impl IntoView {
 
     view! {
         <main>
-            <h1>"bms-hid setup"</h1>
+            <h1>"BabelBMS setup"</h1>
             <p class="lead">
-                "Connect the board with USB to pair it with your BMS, check the live data and update its firmware. "
+                "Connect the board with USB to pair it with your BMS, set up the VESC CAN link, check the live data and update its firmware. "
                 "Works in Chrome and Edge on Windows, macOS and Linux."
             </p>
             {(!serial_available()).then(|| view! {
@@ -359,7 +365,7 @@ fn App() -> impl IntoView {
                     Conn::Disconnected => view! {
                         <p>
                             <button class="primary" on:click=connect disabled=!serial_available()>"Connect board…"</button>
-                            <span class="hint">" Pick “BMS Battery” in the list."</span>
+                            <span class="hint">" Pick “BabelBMS Battery” in the list."</span>
                         </p>
                     }.into_any(),
                     Conn::Connecting => view! { <p>"Connecting…"</p> }.into_any(),
@@ -393,6 +399,7 @@ fn App() -> impl IntoView {
                 <Pairing ui=ui />
             </Show>
             <Show when=connected>
+                <CanPanel ui=ui />
                 <LiveData ui=ui />
             </Show>
             <Firmware ui=ui index=index />
@@ -572,44 +579,200 @@ fn LiveData(ui: Ui) -> impl IntoView {
     }
 }
 
+fn bus_label(b: CanBus) -> &'static str {
+    match b {
+        CanBus::Off => "switched off",
+        CanBus::Waiting => "waiting for BMS data",
+        CanBus::Ok => "sending, the bus acknowledges",
+        CanBus::NoAck => {
+            "nobody acknowledges: check the wiring, the 120 Ω termination and the bitrate"
+        }
+        CanBus::BusOff => "too many bus errors, recovering: check the wiring and the bitrate",
+    }
+}
+
+/// How often the CAN panel asks the board for the bus state.
+const CAN_POLL_MS: u32 = 2000;
+
+#[component]
+fn CanPanel(ui: Ui) -> impl IntoView {
+    // The settings as edited here; `None` follows the board's.
+    let draft = RwSignal::new(None::<CanSettings>);
+    let saving = RwSignal::new(false);
+    Effect::new(move || {
+        if let Some(c) = ui.can.get() {
+            if draft.get_untracked().is_none() || saving.get_untracked() {
+                draft.set(Some(c.settings));
+            }
+            saving.set(false);
+        }
+    });
+    // Keep the bus state fresh while this panel is shown.
+    spawn_local(async move {
+        loop {
+            TimeoutFuture::new(CAN_POLL_MS).await;
+            if !matches!(ui.conn.get_untracked(), Conn::Connected { .. }) {
+                break;
+            }
+            send(Command::Can(CanUpdate::default()));
+        }
+    });
+
+    let edit = move |f: &dyn Fn(&mut CanSettings)| {
+        draft.update(|d| {
+            if let Some(d) = d {
+                f(d);
+            }
+        })
+    };
+    let changed = move || {
+        draft
+            .get()
+            .zip(ui.can.get())
+            .is_some_and(|(d, c)| d != c.settings)
+    };
+    let save = move |_| {
+        if let Some(d) = draft.get_untracked() {
+            saving.set(true);
+            send(Command::Can(CanUpdate {
+                enabled: Some(d.enabled),
+                node_id: Some(d.node_id),
+                kbps: Some(d.kbps),
+                rate_hz: Some(d.rate_hz),
+            }));
+        }
+    };
+    let revert = move |_| draft.set(ui.can.get_untracked().map(|c| c.settings));
+
+    view! {
+        <section>
+            <h2>"VESC CAN"</h2>
+            <p class="hint">
+                "The board shows up on the VESC's CAN bus as a VESC BMS, so the controller sees the pack's "
+                "voltages, current, temperatures and charge, and can limit current by them. Wire an SN65HVD230: "
+                "CTX to GPIO4, CRX to GPIO5, CANH and CANL to the VESC."
+            </p>
+            {move || match (draft.get(), ui.can.get()) {
+                (Some(d), Some(c)) => view! {
+                    <div class="grid">
+                        <label class="check">
+                            <input
+                                type="checkbox"
+                                prop:checked=d.enabled
+                                on:change=move |ev| { let on = event_target_checked(&ev); edit(&|s| s.enabled = on) }
+                            />
+                            " Send BMS data on CAN"
+                        </label>
+                        <label>
+                            "Node ID"
+                            <input
+                                type="number"
+                                min="0"
+                                max="254"
+                                prop:value=d.node_id.to_string()
+                                on:change=move |ev| {
+                                    if let Ok(id) = event_target_value(&ev).parse::<u8>() {
+                                        edit(&|s| s.node_id = id.min(254));
+                                    }
+                                }
+                            />
+                        </label>
+                        <label>
+                            "Bitrate"
+                            <select
+                                prop:value=d.kbps.to_string()
+                                on:change=move |ev| {
+                                    if let Ok(k) = event_target_value(&ev).parse::<u16>() {
+                                        edit(&|s| s.kbps = k);
+                                    }
+                                }
+                            >
+                                {vesc_can::BITRATES_KBPS.iter().map(|k| view! {
+                                    <option value=k.to_string() selected=*k == d.kbps>{format!("{k} kbit/s")}</option>
+                                }).collect_view()}
+                            </select>
+                        </label>
+                        <label>
+                            "Updates per second"
+                            <input
+                                type="number"
+                                min="1"
+                                max=CanSettings::MAX_RATE_HZ.to_string()
+                                prop:value=d.rate_hz.to_string()
+                                on:change=move |ev| {
+                                    if let Ok(hz) = event_target_value(&ev).parse::<u8>() {
+                                        edit(&|s| s.rate_hz = hz.clamp(1, CanSettings::MAX_RATE_HZ));
+                                    }
+                                }
+                            />
+                        </label>
+                    </div>
+                    <p class="hint">"VESC Tool uses 500 kbit/s unless you changed it. The node ID must differ from every VESC on the bus."</p>
+                    <div class="row">
+                        <button class="primary" on:click=save disabled=move || !changed() || saving.get()>
+                            {move || if saving.get() { "Saving…" } else { "Save" }}
+                        </button>
+                        <button on:click=revert disabled=move || !changed()>"Undo changes"</button>
+                    </div>
+                    <p>
+                        "Bus: " <b>{bus_label(c.bus)}</b>
+                        {(c.vescs > 0).then(|| format!(". {} VESC{} heard on the bus", c.vescs, if c.vescs == 1 { "" } else { "s" }))}
+                        "."
+                    </p>
+                    {c.id_conflict.then(|| view! {
+                        <p class="error">"Another device on the bus uses node ID " {c.settings.node_id} ". Pick a different one."</p>
+                    })}
+                }.into_any(),
+                _ => view! { <p class="hint">"Asking the board for its CAN settings…"</p> }.into_any(),
+            }}
+        </section>
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum FwUi {
     Idle,
-    /// The board was sent to its bootloader; pick its drive next.
-    WaitDrive,
+    /// The board was sent to its ROM download mode; pick that port next.
+    WaitPort,
     Busy(String),
     Done(String),
     Failed(String),
+}
+
+/// The release the page offers first: the newest that isn't a pre-release.
+fn default_release(releases: &[Release]) -> Option<&Release> {
+    releases.iter().find(|r| !r.prerelease).or(releases.first())
 }
 
 #[component]
 fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl IntoView {
     let state = RwSignal::new(FwUi::Idle);
     let tag = RwSignal::new(String::new());
-    let uart = RwSignal::new(false);
+    let board = RwSignal::new(String::new());
 
     let releases = move || match index.get() {
         Some(Ok(i)) => i.releases,
         _ => Vec::new(),
     };
+    let release = move || releases().into_iter().find(|r| r.tag == tag.get());
     Effect::new(move || {
         if tag.get_untracked().is_empty()
-            && let Some(r) = releases()
-                .into_iter()
-                .find(|r| !r.prerelease)
-                .or(releases().into_iter().next())
+            && let Some(r) = default_release(&releases())
         {
-            tag.set(r.tag);
+            tag.set(r.tag.clone());
         }
     });
     Effect::new(move || {
-        if let Conn::Connected { link, .. } = ui.conn.get() {
-            uart.set(link == "uart");
+        if let Some(r) = release()
+            && !r.targets.iter().any(|t| t.target == board.get_untracked())
+            && let Some(t) = r.targets.first()
+        {
+            board.set(t.target.clone());
         }
     });
 
-    let to_bootloader = move |_| {
-        state.set(FwUi::WaitDrive);
+    let to_download_mode = move |_| {
+        state.set(FwUi::WaitPort);
         send(Command::Bootloader);
     };
 
@@ -621,74 +784,71 @@ fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl Into
             state.set(FwUi::Failed("Pick a version first.".into()));
             return;
         };
-        let uart = uart.get_untracked();
+        let Some(entry) = release
+            .targets
+            .iter()
+            .find(|t| t.target == board.get_untracked())
+            .cloned()
+        else {
+            state.set(FwUi::Failed(format!(
+                "{} has no build for this board.",
+                release.tag
+            )));
+            return;
+        };
         spawn_local(async move {
-            let picked = match pick_drive().await {
-                Ok(v) => v,
+            // First, while the click still counts as one: the browser asks for the port.
+            let port = match pick_rom_port().await {
+                Ok(p) => p,
                 Err(e) => {
                     let msg = js_err(e);
-                    if !msg.contains("aborted") {
+                    if !msg.contains("No port selected") {
                         state.set(FwUi::Failed(msg));
                     }
                     return;
                 }
             };
-            let get = |k: &str| {
-                js_sys::Reflect::get(&picked, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED)
-            };
-            let dir = get("dir");
-            let info = get("info").as_string().unwrap_or_default();
-            let Some(sd) = softdevice_major(&info) else {
-                state.set(FwUi::Failed(
-                    "INFO_UF2.TXT names no S140 SoftDevice; this bootloader layout isn't supported.".into(),
-                ));
-                return;
-            };
-            let target = format!("nrf52840-s140v{sd}{}", if uart { "-uart" } else { "" });
-            let Some(entry) = release.targets.iter().find(|t| t.target == target) else {
-                state.set(FwUi::Failed(format!(
-                    "{} has no build for {target} (bootloader with S140 v{sd}).",
-                    release.tag
-                )));
-                return;
-            };
-            state.set(FwUi::Busy(format!(
-                "Downloading {} for {target}…",
-                release.tag
-            )));
+            state.set(FwUi::Busy(format!("Downloading {}…", release.tag)));
             let bytes = match fetch_bytes(&entry.path).await {
                 Ok(b) => b,
                 Err(e) => return state.set(FwUi::Failed(e)),
             };
-            state.set(FwUi::Busy(
-                "Writing to the board… keep it plugged in.".into(),
-            ));
+            state.set(FwUi::Busy("Connecting to the chip…".into()));
+            let on_progress = Closure::<dyn FnMut(f64, f64)>::new(move |done: f64, total: f64| {
+                let pct = if total > 0.0 {
+                    done / total * 100.0
+                } else {
+                    0.0
+                };
+                state.set(FwUi::Busy(format!(
+                    "Writing… {pct:.0} %. Keep the board plugged in."
+                )));
+            });
+            let on_log = Closure::<dyn FnMut(String)>::new(move |l: String| {
+                ui.log
+                    .update(|log| log.push(format!("esptool: {}", l.trim_end())));
+            });
             let array = js_sys::Uint8Array::from(bytes.as_slice());
-            match write_firmware(&dir, DRIVE_FILE, &array).await {
+            match flash_image(&port, &array, entry.offset, &on_progress, &on_log).await {
                 Ok(_) => {
                     state.set(FwUi::Done(format!(
-                        "Firmware {} written. The board restarts by itself; reconnecting…",
+                        "BabelBMS {} installed. The board restarts; reconnecting…",
                         release.tag
                     )));
-                    // Give it time to boot, then pick the port up again.
                     for _ in 0..10 {
                         TimeoutFuture::new(1500).await;
                         if ui.connect(true).await.is_ok() {
+                            state.set(FwUi::Done(format!("BabelBMS {} installed.", release.tag)));
                             break;
                         }
                     }
                 }
-                Err(e) => state.set(FwUi::Failed(format!("Writing failed: {}", js_err(e)))),
+                Err(e) => state.set(FwUi::Failed(format!("Installing failed: {}", js_err(e)))),
             }
         });
     };
 
-    let latest = move || {
-        releases()
-            .into_iter()
-            .find(|r| !r.prerelease)
-            .map(|r| r.tag)
-    };
+    let latest = move || default_release(&releases()).map(|r| r.tag.clone());
     let board_version = move || match ui.conn.get() {
         Conn::Connected { version, .. } => Some(version),
         _ => None,
@@ -720,45 +880,48 @@ fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl Into
                             </select>
                         </label>
                         <label>
-                            <input type="checkbox" prop:checked=move || uart.get() on:change=move |ev| uart.set(event_target_checked(&ev)) />
-                            " Wired UART build"
+                            "Board "
+                            <select prop:value=move || board.get() on:change=move |ev| board.set(event_target_value(&ev))>
+                                {move || release().map(|r| r.targets.into_iter().map(|t| view! {
+                                    <option value=t.target.clone() title=t.description.clone()>{t.target.clone()}</option>
+                                }).collect_view())}
+                            </select>
                         </label>
-                        <a href=move || releases().into_iter().find(|r| r.tag == tag.get()).map(|r| r.url).unwrap_or_default() target="_blank">"Release notes"</a>
+                        <a href=move || release().map(|r| r.url).unwrap_or_default() target="_blank">"Release notes"</a>
                         " · "
                         <a href=format!("https://github.com/{}", i.repo) target="_blank">"Source"</a>
                     </div>
                 }.into_any(),
             }}
-            {move || if !drive_available() {
-                view! { <p class="error">"Installing needs Chrome or Edge on a computer (it writes to the board's USB drive)."</p> }.into_any()
-            } else if matches!(ui.conn.get(), Conn::Connected { .. } | Conn::Silent) && state.get() == FwUi::Idle {
+            {move || if !serial_available() {
+                view! { <p class="error">"Installing needs Chrome or Edge on a computer."</p> }.into_any()
+            } else if matches!(ui.conn.get(), Conn::Connected { .. }) && state.get() == FwUi::Idle {
                 view! {
                     <p>
-                        <button on:click=to_bootloader disabled=move || ui.conn.get() == Conn::Silent>"Update this board…"</button>
-                        <span class="hint">" The board restarts as a USB drive; then you pick that drive."</span>
+                        <button on:click=to_download_mode>"Update this board…"</button>
+                        <span class="hint">" The board restarts into its download mode; then you pick it once more."</span>
                     </p>
-                    <Show when=move || ui.conn.get() == Conn::Silent>
-                        <p class="hint">"This firmware can't be switched to update mode from here: double-tap the board's reset button, then use “Choose the board's drive”."</p>
-                        <button on:click=install>"Choose the board's drive…"</button>
-                    </Show>
                 }.into_any()
             } else {
                 view! {
-                    {move || (state.get() == FwUi::WaitDrive).then(|| view! {
-                        <p class="notice">"The board is restarting as a USB drive (NICENANO, NRF52BOOT or similar). Pick that drive:"</p>
+                    {move || (state.get() == FwUi::WaitPort).then(|| view! {
+                        <p class="notice">"The board restarted into its download mode. Install, then pick “USB JTAG/serial debug unit”:"</p>
                     })}
                     {move || (state.get() == FwUi::Idle).then(|| view! {
-                        <p class="hint">"New board or no USB setup yet: double-tap its reset button so it shows up as a USB drive, then:"</p>
+                        <p class="hint">
+                            "New board, or it doesn't answer: hold its BOOT button while you plug it in (or press RESET while holding BOOT), "
+                            "release BOOT, then install and pick “USB JTAG/serial debug unit”."
+                        </p>
                     })}
-                    <button class="primary" on:click=install>"Choose the board's drive and install…"</button>
-                    <p class="hint">"The right build for the board's bootloader is picked from its INFO_UF2.TXT."</p>
+                    <button class="primary" on:click=install disabled=move || matches!(state.get(), FwUi::Busy(_))>"Install…"</button>
+                    <p class="hint">"Settings and pairing stay on the board."</p>
                 }.into_any()
             }}
             {move || match state.get() {
                 FwUi::Busy(m) => view! { <p class="notice">{m}</p> }.into_any(),
                 FwUi::Done(m) => view! { <p class="ok">{m}</p> }.into_any(),
                 FwUi::Failed(m) => view! { <p class="error">{m}</p> }.into_any(),
-                FwUi::Idle | FwUi::WaitDrive => ().into_any(),
+                FwUi::Idle | FwUi::WaitPort => ().into_any(),
             }}
         </section>
     }
@@ -768,11 +931,37 @@ fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl Into
 mod tests {
     use super::*;
 
+    fn release(tag: &str, prerelease: bool) -> Release {
+        Release {
+            tag: tag.into(),
+            prerelease,
+            published_at: String::new(),
+            url: String::new(),
+            targets: Vec::new(),
+        }
+    }
+
     #[test]
-    fn softdevice_from_info() {
-        let info = "UF2 Bootloader 0.6.0 lib/nrfx (v2.0.0)\nModel: nice!nano\nBoard-ID: nRF52840-nicenano\nSoftDevice: S140 version 6.1.1\nDate: Jun 19 2021\n";
-        assert_eq!(softdevice_major(info), Some(6));
-        assert_eq!(softdevice_major("SoftDevice: S140 version 7.3.0"), Some(7));
-        assert_eq!(softdevice_major("SoftDevice: not found"), None);
+    fn offers_the_newest_stable_release_first() {
+        let list = [release("v0.3.0-rc.1", true), release("v0.2.0", false)];
+        assert_eq!(
+            default_release(&list).map(|r| r.tag.as_str()),
+            Some("v0.2.0")
+        );
+        let only_pre = [release("v0.1.0-rc.1", true)];
+        assert_eq!(
+            default_release(&only_pre).map(|r| r.tag.as_str()),
+            Some("v0.1.0-rc.1")
+        );
+        assert!(default_release(&[]).is_none());
+    }
+
+    #[test]
+    fn reads_a_mirrored_index() {
+        let json = r#"{"repo":"o/babel-bms","releases":[{"tag":"v0.2.0","url":"u","targets":[
+            {"target":"esp32s3-supermini","path":"firmware/v0.2.0/babel-bms-esp32s3-supermini.bin","offset":0}]}]}"#;
+        let i: Index = serde_json::from_str(json).unwrap();
+        assert_eq!(i.releases[0].targets[0].offset, 0);
+        assert_eq!(i.releases[0].targets[0].target, "esp32s3-supermini");
     }
 }

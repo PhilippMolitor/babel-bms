@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Mirror the firmware files of every GitHub Release next to the web tool.
+"""Mirror the firmware images of every GitHub Release next to the web app.
 
 Browsers can't download release assets from another origin (no CORS on
 github.com downloads), so the Pages build copies them into the site:
 
     <out>/index.json
-    <out>/<tag>/bms-hid-<target>.uf2
+    <out>/<tag>/babel-bms-<board>.bin
+
+`targets.json` (written by `cargo xtask dist`) adds each image's description
+and flash offset. Releases from before BabelBMS (nRF52840 .uf2 files) are
+skipped: the web app can't install them.
 
 Needs the `gh` CLI with GH_TOKEN and GITHUB_REPOSITORY set (as in Actions).
 Usage: mirror_releases.py <out dir>
@@ -18,7 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-UF2 = re.compile(r"^bms-hid-(?P<target>[A-Za-z0-9._-]+)\.uf2$")
+IMAGE = re.compile(r"^babel-bms-(?P<target>[A-Za-z0-9._-]+)\.bin$")
 
 
 def gh_api(path, binary=False):
@@ -59,7 +63,7 @@ def main():
                 described[t["file"]] = t
         targets = []
         for name, asset in sorted(assets.items()):
-            m = UF2.match(name)
+            m = IMAGE.match(name)
             if not m:
                 continue
             data = gh_api(f"repos/{repo}/releases/assets/{asset['id']}", True)
@@ -71,7 +75,8 @@ def main():
                 {
                     "target": m["target"],
                     "description": info.get("description", ""),
-                    "link": info.get("link", "uart" if m["target"].endswith("-uart") else "ble"),
+                    "chip": info.get("chip", "esp32s3"),
+                    "offset": int(info.get("offset", 0)),
                     "path": f"firmware/{safe(tag)}/{name}",
                 }
             )

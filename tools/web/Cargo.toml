@@ -1,38 +1,42 @@
 [package]
-name = "setup-app"
-description = "Web app: set up a bms-hid board over USB (Web Serial) and install its firmware"
+name = "babel-bms-web"
 version = "0.1.0"
 edition = "2024"
+description = "BabelBMS web app: set up a board over USB (Web Serial) and install its firmware"
 publish = false
 
-# Own workspace: built for wasm32 with Trunk, not part of the firmware or host builds.
-[workspace]
-
 [dependencies]
-bms-console = { path = "../../crates/bms-console" }
 bms-ble = { path = "../../crates/bms-ble" }
+bms-console = { path = "../../crates/bms-console" }
 bms-core = { path = "../../crates/bms-core" }
+console_error_panic_hook = "0.1"
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
 leptos = { version = "0.8", features = ["csr"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vesc-can = { path = "../../crates/vesc-can" }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = [
+web-sys = {
+  version = "0.3",
+  features = [
     "Blob",
     "BlobPropertyBag",
+    "Document",
     "File",
     "FileList",
     "HtmlAnchorElement",
     "HtmlInputElement",
+    "Navigator",
     "Response",
     "Url",
     "Window",
-    "Document",
-    "Navigator",
-] }
-gloo-timers = { version = "0.3", features = ["futures"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-console_error_panic_hook = "0.1"
+  ]
+}
+
+# Own workspace: built for wasm32 with Trunk, not part of the firmware or host builds.
+[workspace]
 
 [profile.release]
 opt-level = "z"

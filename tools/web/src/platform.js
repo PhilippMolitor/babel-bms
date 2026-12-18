@@ -1,20 +1,24 @@
-// Browser APIs the Rust side can't easily reach: Web Serial and the File
-// System Access API (writing the firmware onto the board's UF2 drive).
-// Both are Chrome / Edge / Opera only.
+// Browser APIs the Rust side can't easily reach: Web Serial, and esptool-js
+// for installing firmware. Both need Chrome, Edge or Opera on a computer.
+//
+// The page talks to the board through a "link": an object with open(),
+// send(line), close() that calls onLine(text) per received line and
+// onClose() when the board goes away. `SerialLink` is the board's USB serial
+// port. The on-board web UI (WiFi hotspot) will add a WebSocket link with the
+// same shape, so the rest of the page doesn't care which one it has.
 
+// The board's USB IDs while BabelBMS runs (pid.codes test IDs for now).
 const USB_VID = 0x1209;
 const USB_PID = 0x0001;
+// The ESP32-S3 ROM download mode: Espressif's USB-Serial-JTAG.
+const ROM_VID = 0x303a;
+const ROM_PID = 0x1001;
 
 export function serialAvailable() {
   return typeof navigator !== "undefined" && !!navigator.serial;
 }
 
-export function driveAvailable() {
-  return typeof window !== "undefined" && "showDirectoryPicker" in window;
-}
-
-// The board's USB serial port, read as text lines.
-export class Board {
+export class SerialLink {
   constructor(onLine, onClose) {
     this.onLine = onLine;
     this.onClose = onClose;
@@ -95,31 +99,49 @@ export class Board {
   }
 }
 
-// Asks for the board's UF2 drive and returns { dir, info } where info is
-// the text of INFO_UF2.TXT.
-export async function pickDrive() {
-  const dir = await window.showDirectoryPicker({ id: "bms-hid-uf2", mode: "readwrite" });
-  let info;
-  try {
-    const f = await (await dir.getFileHandle("INFO_UF2.TXT")).getFile();
-    info = await f.text();
-  } catch (_) {
-    throw new Error("That folder isn't the board's USB drive (it has no INFO_UF2.TXT).");
-  }
-  return { dir, info };
+// Asks for the board in ROM download mode. Must run straight from a click.
+export async function pickRomPort() {
+  return await navigator.serial.requestPort({
+    filters: [{ usbVendorId: ROM_VID, usbProductId: ROM_PID }],
+  });
 }
 
-// Writes the firmware onto the drive. The board flashes the blocks as they
-// arrive and restarts when the last one is in, which can make the final
-// steps of the write fail: that is reported as "restarted".
-export async function writeFirmware(dir, name, bytes) {
-  const handle = await dir.getFileHandle(name, { create: true });
-  const w = await handle.createWritable();
-  await w.write(bytes);
+// Writes `bytes` at `offset` with esptool-js, then restarts the board.
+// onProgress(written, total) and onLog(text) report along the way.
+export async function flashImage(port, bytes, offset, onProgress, onLog) {
+  // Loaded on demand: it is large and only this step needs it.
+  const { ESPLoader, Transport } = await import(
+    new URL("esptool.js", document.baseURI).href
+  );
+  const transport = new Transport(port, false);
+  const terminal = {
+    clean() {},
+    writeLine(text) {
+      onLog(text);
+    },
+    write(text) {
+      onLog(text);
+    },
+  };
+  const loader = new ESPLoader({ transport, baudrate: 921600, terminal });
   try {
-    await w.close();
-    return "written";
-  } catch (_) {
-    return "restarted";
+    const chip = await loader.main("default_reset");
+    if (!chip.startsWith("ESP32-S3")) {
+      throw new Error(`That chip is an ${chip}, not an ESP32-S3.`);
+    }
+    await loader.writeFlash({
+      fileArray: [{ data: bytes, address: offset }],
+      flashMode: "keep",
+      flashFreq: "keep",
+      flashSize: "keep",
+      eraseAll: false,
+      compress: true,
+      reportProgress: (_file, written, total) => onProgress(written, total),
+    });
+    await loader.after("hard_reset");
+  } finally {
+    try {
+      await transport.disconnect();
+    } catch (_) {}
   }
 }
