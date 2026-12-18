@@ -47,6 +47,7 @@ mod board;
 mod boot;
 mod can;
 mod console;
+mod fet;
 #[cfg(feature = "esp32s3")]
 mod hid;
 mod led;

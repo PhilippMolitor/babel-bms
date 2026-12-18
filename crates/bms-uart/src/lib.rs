@@ -16,9 +16,9 @@
 //! `docs/wiring.md`).
 #![no_std]
 
-use bms_core::{BatteryState, MAX_CELLS};
+use bms_core::{BatteryState, FetUpdate, MAX_CELLS};
 use bms_daly::a5::{self, DataId};
-use bms_jbd::{BasicInfo, Reassembler, Register, parse_cell_voltages, read_request};
+use bms_jbd::{BasicInfo, MosControl, Reassembler, Register, parse_cell_voltages, read_request};
 use heapless::Vec;
 
 /// Bit rate of both protocols (8N1).
@@ -138,6 +138,7 @@ pub struct Poller {
     daly_addr: usize,
     rated_mah: Option<u32>,
     rated_tries: u8,
+    jbd_mos: MosControl,
 }
 
 impl Poller {
@@ -155,6 +156,7 @@ impl Poller {
             daly_addr: 0,
             rated_mah: None,
             rated_tries: 0,
+            jbd_mos: MosControl::new(),
         }
     }
 
@@ -272,6 +274,31 @@ impl Poller {
             self.step += 1;
         }
         self.answered
+    }
+
+    /// The writes that switch the FETs as `update` asks, given the last
+    /// reading. Send them between poll cycles; their answers need no
+    /// reading, the next cycle shows the result.
+    pub fn fet_requests(&mut self, update: FetUpdate, reading: &BatteryState) -> Vec<Request, 2> {
+        let mut out = Vec::new();
+        match self.protocol {
+            Protocol::Jbd => {
+                if !update.is_empty() {
+                    let f = self.jbd_mos.request(update, reading);
+                    let _ = out.push(Vec::from_slice(&f).unwrap_or_default());
+                }
+            }
+            Protocol::DalyA5 => {
+                let addr = a5::HOST_ADDRS.get(self.daly_addr).copied().unwrap_or(0x80);
+                for (charge, on) in [(true, update.charge), (false, update.discharge)] {
+                    if let Some(on) = on {
+                        let f = a5::mos_request(addr, charge, on);
+                        let _ = out.push(Vec::from_slice(&f).unwrap_or_default());
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// The current request went unanswered. `true` if the cycle goes on
@@ -515,6 +542,34 @@ mod tests {
         let (s, sent) = cycle(&mut p, bms);
         assert!(!sent.iter().any(|r| r[2] == 0x96));
         assert!(s.unwrap().temperatures.is_empty());
+    }
+
+    #[test]
+    fn fet_writes_per_protocol() {
+        let reading = BatteryState {
+            charge_fet_on: true,
+            discharge_fet_on: true,
+            ..Default::default()
+        };
+        let dsg_off = FetUpdate {
+            charge: None,
+            discharge: Some(false),
+        };
+        let mut jbd = Poller::new(Protocol::Jbd);
+        let w = jbd.fet_requests(dsg_off, &reading);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0][..], bms_jbd::mos_control_request(true, false));
+        assert!(jbd.fet_requests(FetUpdate::default(), &reading).is_empty());
+
+        let mut daly = Poller::new(Protocol::DalyA5);
+        let both = FetUpdate {
+            charge: Some(true),
+            discharge: Some(false),
+        };
+        let w = daly.fet_requests(both, &reading);
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0][..], a5::mos_request(a5::HOST_ADDRS[0], true, true));
+        assert_eq!(w[1][..], a5::mos_request(a5::HOST_ADDRS[0], false, false));
     }
 
     #[test]

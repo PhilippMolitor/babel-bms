@@ -1,16 +1,20 @@
-//! ANT (2021 and later boards, `7E A1` frames): poll the status.
+//! ANT (2021 and later boards, `7E A1` frames): poll the status; switch
+//! the FETs when the app asks.
 
 use bms_ant::{
-    Assembler, DeviceInfo, FN_DEVICE_INFO_ANSWER, FN_STATUS_ANSWER, Frame, Status,
-    device_info_request, status_request,
+    Assembler, DeviceInfo, FN_DEVICE_INFO_ANSWER, FN_STATUS_ANSWER, Frame, Status, auth_request,
+    device_info_request, status_request, switch_request,
 };
 
 use crate::log::{info, warn};
 use bms_ble::link::Misses;
 use bms_core::BatteryState;
-use embassy_time::{Instant, Timer};
+use embassy_time::Instant;
+use heapless::Vec;
 
-use super::session::{Link, LinkError, Listener, POLL_INTERVAL, on_data, receive};
+use super::session::{
+    Link, LinkError, Listener, POLL_INTERVAL, on_data, receive, send_fet_writes, wait_or_fet,
+};
 
 /// Waits for a frame of `function` that `parse` accepts.
 async fn wait_for<T>(
@@ -73,6 +77,19 @@ pub async fn run(
                 }
             }
         }
-        Timer::at(started + POLL_INTERVAL).await;
+        if let Some(u) = wait_or_fet(started + POLL_INTERVAL).await {
+            // Writes need the login first.
+            let auth = auth_request();
+            let writes: Vec<[u8; 10], 2> = [(true, u.charge), (false, u.discharge)]
+                .into_iter()
+                .filter_map(|(charge, on)| on.map(|on| switch_request(charge, on)))
+                .collect();
+            let mut frames: Vec<&[u8], 3> = Vec::new();
+            let _ = frames.push(&auth[..]);
+            for w in &writes {
+                let _ = frames.push(&w[..]);
+            }
+            send_fet_writes(link, &frames).await?;
+        }
     }
 }

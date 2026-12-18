@@ -38,6 +38,7 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 - pick a BMS and enter its PIN, or switch to the wired UART link,
 - choose how the computer sees the pack (see below),
 - watch live data: charge, voltage, current, every cell and every temperature,
+- switch charging and discharging off and on (JBD, JK, Daly and ANT, over Bluetooth or UART). Discharging off cuts the pack's output, the computer's power too if the pack runs it, so the app asks first,
 - set up VESC CAN (node ID, speed, update rate) and see whether the VESC answers,
 - update the firmware. Your settings are kept.
 

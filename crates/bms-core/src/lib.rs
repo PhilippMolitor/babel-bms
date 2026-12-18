@@ -178,6 +178,33 @@ impl BatteryState {
     }
 }
 
+/// A request to switch the pack's charge and discharge FETs; `None` leaves
+/// one as it is. Each BMS crate turns it into its own write command.
+///
+/// Switching discharge off cuts the pack's output: anything the pack
+/// powers, the computer included, loses power.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct FetUpdate {
+    pub charge: Option<bool>,
+    pub discharge: Option<bool>,
+}
+
+impl FetUpdate {
+    pub const fn is_empty(&self) -> bool {
+        self.charge.is_none() && self.discharge.is_none()
+    }
+
+    /// Both FETs after this update, from their states `(charge, discharge)`
+    /// before it. For a BMS that sets both in one write.
+    pub fn resolve(&self, before: (bool, bool)) -> (bool, bool) {
+        (
+            self.charge.unwrap_or(before.0),
+            self.discharge.unwrap_or(before.1),
+        )
+    }
+}
+
 fn sat_u32(v: u64) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX)
 }
@@ -239,6 +266,19 @@ mod tests {
         assert_eq!(s.cell_delta_mv(), Some(17));
         assert_eq!(s.min_cell_mv(), Some(3295));
         assert_eq!(s.max_cell_mv(), Some(3312));
+    }
+
+    #[test]
+    fn fet_update_keeps_what_it_leaves_out() {
+        let u = FetUpdate {
+            charge: None,
+            discharge: Some(false),
+        };
+        assert!(!u.is_empty());
+        assert_eq!(u.resolve((true, true)), (true, false));
+        assert_eq!(u.resolve((false, true)), (false, false));
+        assert!(FetUpdate::default().is_empty());
+        assert_eq!(FetUpdate::default().resolve((false, true)), (false, true));
     }
 
     #[test]

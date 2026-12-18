@@ -71,14 +71,37 @@ pub const fn checksum(bytes: &[u8]) -> u8 {
     sum
 }
 
+/// Charging switch: write `1` to let the charge FET conduct, `0` to hold it
+/// off. The same register in the 24S and the 32S layout (syssi/esphome-jk-bms).
+pub const REG_CHARGING: u8 = 0x1D;
+/// Discharging switch, like [`REG_CHARGING`].
+pub const REG_DISCHARGING: u8 = 0x1E;
+
 /// Builds a 20-byte command frame without a value, e.g. [`CMD_CELL_INFO`].
 pub const fn request(cmd: u8) -> [u8; COMMAND_LEN] {
+    command(cmd, 0, 0)
+}
+
+/// Builds the write of a 4-byte `value` to register `reg`, such as
+/// [`REG_CHARGING`]. The BMS acknowledges with a 20-byte frame, which
+/// [`Assembler`] drops.
+pub const fn write_request(reg: u8, value: u32) -> [u8; COMMAND_LEN] {
+    command(reg, 4, value)
+}
+
+const fn command(cmd: u8, len: u8, value: u32) -> [u8; COMMAND_LEN] {
     let mut f = [0u8; COMMAND_LEN];
     f[0] = COMMAND_PREAMBLE[0];
     f[1] = COMMAND_PREAMBLE[1];
     f[2] = COMMAND_PREAMBLE[2];
     f[3] = COMMAND_PREAMBLE[3];
     f[4] = cmd;
+    f[5] = len;
+    let v = value.to_le_bytes();
+    f[6] = v[0];
+    f[7] = v[1];
+    f[8] = v[2];
+    f[9] = v[3];
     let mut sum: u8 = 0;
     let mut i = 0;
     while i < COMMAND_LEN - 1 {
@@ -455,6 +478,24 @@ mod tests {
             ]
         );
         assert_eq!(request(CMD_CELL_INFO)[19], 0x10);
+    }
+
+    #[test]
+    fn switch_writes_carry_a_four_byte_value() {
+        assert_eq!(
+            write_request(REG_CHARGING, 1),
+            [
+                0xAA, 0x55, 0x90, 0xEB, 0x1D, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x9C
+            ]
+        );
+        let off = write_request(REG_DISCHARGING, 0);
+        assert_eq!((off[4], off[5], off[6], off[19]), (0x1E, 0x04, 0x00, 0x9C));
+        // An acknowledgement in the notification stream is not a frame.
+        let mut asm = Assembler::new();
+        let mut frames = 0;
+        asm.push(&write_request(REG_CHARGING, 1), |_| frames += 1);
+        assert_eq!(frames, 0);
     }
 
     #[test]

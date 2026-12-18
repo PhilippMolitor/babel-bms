@@ -27,6 +27,7 @@
 //! | `HID` | → `HID on=0\|1 when=always\|low\|never warn=20 shut=5 active=0\|1`: the battery the computer sees (`active`: shown since start-up; `on` applies at the next one) |
 //! | `HID on=1 when=low warn=20 shut=5` | change and save any of those; `when` and the levels apply at once, `on` restarts the board → `HID ..` |
 //! | `WIFI` | → `WIFI name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
+//! | `FET chg=1 dsg=0` | switch the BMS's charge and/or discharge FET (`1` on, `0` off; either may be left out) → `OK` once the BMS was sent the write, or `ERR`. `DATA` shows the result; `STATUS ... fets=1` says the BMS in reach takes it |
 //! | `WIFI name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `WIFI ..` |
 //!
 //! The same lines travel over the board's WiFi hotspot, one per WebSocket
@@ -161,6 +162,20 @@ mod tests {
         }
         assert_eq!(Command::parse("FLY"), Err(Error::UnknownCommand));
         assert_eq!(Command::parse("  STATUS\r"), Ok(Command::Status));
+    }
+
+    #[test]
+    fn fet() {
+        use bms_core::FetUpdate;
+        let u = |charge, discharge| Command::Fet(FetUpdate { charge, discharge });
+        roundtrip_cmd(u(Some(true), Some(false)));
+        roundtrip_cmd(u(None, Some(true)));
+        roundtrip_cmd(u(Some(false), None));
+        assert_eq!(Command::parse("FET dsg=0"), Ok(u(None, Some(false))));
+        // Nothing to do, or a value that isn't 0 or 1.
+        assert_eq!(Command::parse("FET"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("FET chg=2"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("FET dsg="), Err(Error::BadArgument));
     }
 
     #[test]
@@ -315,12 +330,24 @@ mod tests {
             state: LinkState::Connected,
             paired: Some((BmsKind::Jbd, A)),
             pin: true,
+            fets: true,
         }));
         roundtrip_reply(Reply::Status(Status {
             state: LinkState::Idle,
             paired: None,
             pin: false,
+            fets: false,
         }));
+        // Older firmware: no `fets`, so no FET switches.
+        assert_eq!(
+            Reply::parse("STATUS state=connected kind=none"),
+            Some(Reply::Status(Status {
+                state: LinkState::Connected,
+                paired: None,
+                pin: false,
+                fets: false,
+            }))
+        );
         roundtrip_reply(Reply::Device {
             kind: BmsKind::Jk,
             addr: A,

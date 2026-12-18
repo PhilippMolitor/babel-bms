@@ -364,7 +364,8 @@ impl App {
             | Command::Can(_)
             | Command::Wifi(_)
             | Command::Link(_)
-            | Command::Hid(_) => {}
+            | Command::Hid(_)
+            | Command::Fet(_) => {}
         }
     }
 

@@ -4,10 +4,10 @@
 use crate::log::info;
 use bms_ble::{BmsKind, Pairing};
 use bms_console::{LinkState, PairError};
-use bms_core::BatteryState;
+use bms_core::{BatteryState, FetUpdate};
 use defmt::debug;
 use embassy_futures::select::{Either, select};
-use embassy_time::{Duration, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::Vec;
 use trouble_host::prelude::*;
 
@@ -185,6 +185,34 @@ pub fn on_data(state: &BatteryState, verify_only: bool) {
         set_state(LinkState::Connected);
         crate::publish(state);
     }
+}
+
+/// Pause between two writes of one FET request, so the BMS module takes
+/// each before the next.
+pub const WRITE_GAP: Duration = Duration::from_millis(200);
+
+/// Waits until `deadline` (the next poll), or until the app asks to switch
+/// the FETs.
+pub async fn wait_or_fet(deadline: Instant) -> Option<FetUpdate> {
+    match select(Timer::at(deadline), crate::fet::next()).await {
+        Either::First(()) => None,
+        Either::Second(u) => Some(u),
+    }
+}
+
+/// Sends the frames of one FET request, a pause apart, and tells the app.
+pub async fn send_fet_writes(link: &Link<'_>, frames: &[&[u8]]) -> Result<(), LinkError> {
+    for (i, f) in frames.iter().enumerate() {
+        if i > 0 {
+            Timer::after(WRITE_GAP).await;
+        }
+        if let Err(e) = link.send(f).await {
+            crate::fet::done(false);
+            return Err(e);
+        }
+    }
+    crate::fet::done(true);
+    Ok(())
 }
 
 /// Feeds notifications to `take` until it returns a value, for at most one

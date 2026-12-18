@@ -3,6 +3,7 @@
 use core::fmt::Write;
 
 use bms_ble::{Addr, BmsKind, Pin};
+use bms_core::FetUpdate;
 
 use crate::codec::{
     DisplayAddr, arg, decode, encode_into, kind_str, line, parse_addr, parse_bool, parse_kind, word,
@@ -38,6 +39,8 @@ pub enum Command {
     Link(LinkUpdate),
     /// `HID` alone reads the computer-side settings; with arguments it changes them.
     Hid(HidUpdate),
+    /// Switch the BMS's charge and/or discharge FET (`FET chg=1 dsg=0`).
+    Fet(FetUpdate),
 }
 
 /// Changes to the computer-side (HID battery) settings; `None` keeps a
@@ -249,6 +252,21 @@ impl Command {
                     shutdown_percent: num(l, "shut")?,
                 })
             }
+            "FET" => {
+                let fet = |k| {
+                    arg(l, k)
+                        .map(|v| parse_bool(v).ok_or(Error::BadArgument))
+                        .transpose()
+                };
+                let u = FetUpdate {
+                    charge: fet("chg")?,
+                    discharge: fet("dsg")?,
+                };
+                if u.is_empty() {
+                    return Err(Error::BadArgument);
+                }
+                Self::Fet(u)
+            }
             "LINK" => Self::Link(LinkUpdate {
                 wired: arg(l, "via")
                     .map(|v| parse_via(v).ok_or(Error::BadArgument))
@@ -325,6 +343,16 @@ impl Command {
                 }
                 if let Some(v) = u.shutdown_percent {
                     write!(w, " shut={v}")?;
+                }
+                Ok(())
+            }
+            Self::Fet(u) => {
+                w.write_str("FET")?;
+                if let Some(v) = u.charge {
+                    write!(w, " chg={}", v as u8)?;
+                }
+                if let Some(v) = u.discharge {
+                    write!(w, " dsg={}", v as u8)?;
                 }
                 Ok(())
             }

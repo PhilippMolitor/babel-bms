@@ -1,17 +1,20 @@
 //! JBD / Xiaoxiang: poll basic info and cell voltages; unlock with a PIN
-//! first if the module is password protected.
+//! first if the module is password protected. Between polls, switch the
+//! FETs when the app asks.
 
 use bms_jbd::auth::{self, DEFAULT_PINS, Outcome, PIN_LEN, Step, Unlock};
-use bms_jbd::{BasicInfo, Reassembler, Register, parse_cell_voltages, read_request};
+use bms_jbd::{BasicInfo, MosControl, Reassembler, Register, parse_cell_voltages, read_request};
 
 use crate::log::{error, info, warn};
 use bms_ble::Pin;
 use bms_ble::link::{Misses, pin_order};
 use bms_core::BatteryState;
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, Instant, with_timeout};
 use heapless::Vec;
 
-use super::session::{Link, LinkError, Listener, POLL_INTERVAL, on_data, receive};
+use super::session::{
+    Link, LinkError, Listener, POLL_INTERVAL, on_data, receive, send_fet_writes, wait_or_fet,
+};
 
 /// One step of the unlock handshake.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
@@ -115,6 +118,7 @@ pub async fn run(
     let mut state = BatteryState::default();
     let mut misses = Misses::new(verify_only);
     let mut first = true;
+    let mut mos = MosControl::new();
 
     // A locked module ignores reads silently. With a saved PIN we know it
     // is locked; otherwise unlock once reads go unanswered.
@@ -174,6 +178,9 @@ pub async fn run(
                 }
             }
         }
-        Timer::at(started + POLL_INTERVAL).await;
+        if let Some(u) = wait_or_fet(started + POLL_INTERVAL).await {
+            // Polls right after, so the app sees the result.
+            send_fet_writes(link, &[&mos.request(u, &state)]).await?;
+        }
     }
 }

@@ -14,7 +14,7 @@
 
 pub mod auth;
 
-use bms_core::{BatteryState, DeciCelsius, Faults, MAX_CELLS, MAX_TEMPS};
+use bms_core::{BatteryState, DeciCelsius, Faults, FetUpdate, MAX_CELLS, MAX_TEMPS};
 use heapless::Vec;
 
 /// GATT service of the JBD Bluetooth module.
@@ -27,6 +27,12 @@ pub const WRITE_UUID: u16 = 0xFF02;
 pub const START: u8 = 0xDD;
 pub const END: u8 = 0x77;
 const READ: u8 = 0xA5;
+const WRITE: u8 = 0x5A;
+/// Writable register that switches the FETs off in software: bit 0 holds
+/// the charge FET off, bit 1 the discharge FET. Needs no factory mode
+/// (syssi/esphome-jbd-bms writes it the same way). The BMS answers with a
+/// frame for this register and status `0`.
+pub const REG_MOS_CONTROL: u8 = 0xE1;
 /// Frame overhead: start, reg/status, len, checksum (2), end, plus one header byte.
 const OVERHEAD: usize = 7;
 
@@ -67,6 +73,49 @@ pub const fn read_request(reg: Register) -> [u8; 7] {
     let chk = checksum(&[reg as u8, 0]);
     let [hi, lo] = chk.to_be_bytes();
     [START, READ, reg as u8, 0, hi, lo, END]
+}
+
+/// Builds the write that leaves the charge and the discharge FET on (`true`)
+/// or holds them off. It sets both at once, so pass the current state of the
+/// one that shouldn't change.
+pub const fn mos_control_request(charge_on: bool, discharge_on: bool) -> [u8; 9] {
+    let mask = (!charge_on as u8) | ((!discharge_on as u8) << 1);
+    let chk = checksum(&[REG_MOS_CONTROL, 2, 0, mask]);
+    let [hi, lo] = chk.to_be_bytes();
+    [START, WRITE, REG_MOS_CONTROL, 2, 0, mask, hi, lo, END]
+}
+
+/// Turns FET requests into [`mos_control_request`]s for one BMS.
+///
+/// The register sets both FETs at once and can't be read back, so the
+/// state of the FET a request leaves alone has to come from somewhere. A
+/// FET can read as off because a protection tripped, not because of the
+/// register: copying that reading would lock it off for good (for the
+/// discharge FET, the pack's output). So the FET keeps what was last
+/// written here; failing that, it stays allowed, unless the BMS says a
+/// software lock is set (protection bit 12), when its reading is the best
+/// guess.
+#[derive(Debug, Clone, Default)]
+pub struct MosControl {
+    written: Option<(bool, bool)>,
+}
+
+impl MosControl {
+    pub const fn new() -> Self {
+        Self { written: None }
+    }
+
+    /// The write for `update`, given the BMS's last reading.
+    pub fn request(&mut self, update: FetUpdate, reading: &BatteryState) -> [u8; 9] {
+        let before = self.written.unwrap_or(if reading.faults.fet_locked {
+            (reading.charge_fet_on, reading.discharge_fet_on)
+        } else {
+            (true, true)
+        });
+        let (charge, discharge) = update.resolve(before);
+        self.written = Some((charge, discharge));
+        mos_control_request(charge, discharge)
+    }
 }
 
 /// Checksum over the covered bytes (status/register, length, data).
@@ -389,6 +438,73 @@ mod tests {
         assert_eq!(
             read_request(Register::CellVoltages),
             [0xDD, 0xA5, 0x04, 0x00, 0xFF, 0xFC, 0x77]
+        );
+    }
+
+    #[test]
+    fn mos_control_matches_known_bytes() {
+        // Discharge off, the frame quoted in JBD tool captures and forums.
+        assert_eq!(
+            mos_control_request(true, false),
+            [0xDD, 0x5A, 0xE1, 0x02, 0x00, 0x02, 0xFF, 0x1B, 0x77]
+        );
+        assert_eq!(
+            mos_control_request(true, true),
+            [0xDD, 0x5A, 0xE1, 0x02, 0x00, 0x00, 0xFF, 0x1D, 0x77]
+        );
+        assert_eq!(mos_control_request(false, true)[5], 0x01);
+        assert_eq!(mos_control_request(false, false)[5], 0x03);
+        // The acknowledgement is an ordinary frame for the register.
+        let (f, _) = parse_frame(&[0xDD, 0xE1, 0x00, 0x00, 0x00, 0x00, 0x77]).unwrap();
+        assert_eq!(f.register, REG_MOS_CONTROL);
+    }
+
+    #[test]
+    fn mos_control_never_locks_a_fet_it_was_not_asked_about() {
+        let charge_off = FetUpdate {
+            charge: Some(false),
+            discharge: None,
+        };
+        // Undervoltage cut the discharge FET; no software lock is set.
+        let mut reading = BatteryState {
+            charge_fet_on: true,
+            discharge_fet_on: false,
+            ..Default::default()
+        };
+        reading.faults.cell_undervoltage = true;
+        let mut c = MosControl::new();
+        assert_eq!(
+            c.request(charge_off, &reading),
+            mos_control_request(false, true)
+        );
+        // Later requests build on what was written, not on readings.
+        let dsg_off = FetUpdate {
+            charge: None,
+            discharge: Some(false),
+        };
+        let both_on = BatteryState {
+            charge_fet_on: true,
+            discharge_fet_on: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            c.request(dsg_off, &both_on),
+            mos_control_request(false, false)
+        );
+        // A software lock set elsewhere (the JBD app) is kept as read.
+        let mut locked = BatteryState {
+            charge_fet_on: false,
+            discharge_fet_on: true,
+            ..Default::default()
+        };
+        locked.faults.fet_locked = true;
+        let dsg_on = FetUpdate {
+            charge: None,
+            discharge: Some(true),
+        };
+        assert_eq!(
+            MosControl::new().request(dsg_on, &locked),
+            mos_control_request(false, true)
         );
     }
 

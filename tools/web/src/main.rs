@@ -22,6 +22,7 @@
 mod board;
 mod can;
 mod computer;
+mod fets;
 mod firmware;
 mod link;
 mod live;

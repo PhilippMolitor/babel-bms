@@ -3,6 +3,7 @@
 use bms_console::{DisplayAddr, LinkState};
 use leptos::prelude::*;
 
+use crate::fets::{self, Request};
 use crate::link::protocol_label;
 use crate::state::Ui;
 use crate::view::{
@@ -100,6 +101,9 @@ pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
 
 #[component]
 pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
+    let fet_req = RwSignal::new(Request::None);
+    fets::track(ui, fet_req);
+    let fets_ok = move || ui.status.get().is_some_and(|s| s.fets);
     let link = move || ui.status.get().map(|s| s.state);
     let wired = move || ui.link.get().filter(|l| l.wired);
     // The Bluetooth pairing stays saved while the wired link is in use.
@@ -175,15 +179,18 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
                             <div><dt>"Temperature"</dt><dd class="num">{if temps.is_empty() { "–".to_string() } else { format!("{}\u{a0}°C", temps.join(" · ")) }}</dd></div>
                             <div><dt>"Cycles"</dt><dd class="num">{s.cycle_count}</dd></div>
                         </dl>
+                        {fets_ok().then(|| fets::controls(&s, fet_req))}
                         <p class="switches">
-                            <span class={if s.charge_fet_on { "good" } else { "bad" }}>
-                                {icon(if s.charge_fet_on { "check" } else { "x" })}
-                                {if s.charge_fet_on { "Charging allowed" } else { "Charging blocked" }}
-                            </span>
-                            <span class={if s.discharge_fet_on { "good" } else { "bad" }}>
-                                {icon(if s.discharge_fet_on { "check" } else { "x" })}
-                                {if s.discharge_fet_on { "Discharging allowed" } else { "Discharging blocked" }}
-                            </span>
+                            {(!fets_ok()).then(|| view! {
+                                <span class={if s.charge_fet_on { "good" } else { "bad" }}>
+                                    {icon(if s.charge_fet_on { "check" } else { "x" })}
+                                    {if s.charge_fet_on { "Charging allowed" } else { "Charging blocked" }}
+                                </span>
+                                <span class={if s.discharge_fet_on { "good" } else { "bad" }}>
+                                    {icon(if s.discharge_fet_on { "check" } else { "x" })}
+                                    {if s.discharge_fet_on { "Discharging allowed" } else { "Discharging blocked" }}
+                                </span>
+                            })}
                             {s.faults.any().then(|| view! { <span class="bad">{icon("alert")}"Protection active"</span> })}
                         </p>
                         {cell_chart(&s.cell_mv)}
