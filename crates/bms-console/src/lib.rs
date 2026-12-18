@@ -12,12 +12,13 @@
 //!
 //! | Line | Does |
 //! |---|---|
-//! | `HELLO` | → `HELLO version=.. link=ble\|uart` |
+//! | `HELLO` | → `HELLO version=.. link=ble\|uart logs=1` (`logs=1`: it knows `LOG`) |
 //! | `STATUS` | → `STATUS ..` (also sent on every change) |
 //! | `SCAN secs=8` | scan for BMSes: one `DEV ..` per BMS, then `SCAN count=N` |
 //! | `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456` | connect, unlock, read once; on success save → `PAIR ok=1 ..` or `PAIR ok=0 reason=..` |
 //! | `FORGET` | drop the pairing and stop pairing automatically until the next `PAIR` or reboot |
 //! | `WATCH on=1` | send `DATA ..` lines with every reading (`on=0` stops) |
+//! | `LOG on=1` | send the firmware log: the lines kept, then each new one, as `LOG t=<ms since start> lvl=info\|warn\|error msg=..` (`on=0` stops) |
 //! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
 //! | `CAN` | → `CAN ..`: VESC BMS emulation settings and bus state |
 //! | `CAN on=1 id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..` |
@@ -61,11 +62,13 @@ impl Error {
 mod codec;
 mod command;
 mod line_reader;
+pub mod log;
 mod reply;
 
 pub use codec::{DisplayAddr, decode, kind_str, parse_addr, parse_kind};
 pub use command::{CanUpdate, Command, WifiUpdate};
 pub use line_reader::LineReader;
+pub use log::{Level, LogLine, LogRing, MsgWriter};
 pub use reply::{CanBus, CanStatus, LinkState, PairError, Reply, Status, WifiStatus};
 
 #[cfg(test)]
@@ -102,6 +105,9 @@ mod tests {
         roundtrip_cmd(Command::Scan { secs: 5 });
         roundtrip_cmd(Command::Forget);
         roundtrip_cmd(Command::Watch(true));
+        roundtrip_cmd(Command::Log(true));
+        roundtrip_cmd(Command::Log(false));
+        assert_eq!(Command::parse("LOG"), Err(Error::BadArgument));
         roundtrip_cmd(Command::Bootloader);
         roundtrip_cmd(Command::Can(CanUpdate::default()));
         roundtrip_cmd(Command::Can(CanUpdate {
@@ -185,7 +191,22 @@ mod tests {
         roundtrip_reply(Reply::Hello {
             version: Name::try_from("v0.3.0").unwrap(),
             link: Name::try_from("ble").unwrap(),
+            logs: true,
         });
+        // Firmware from before `LOG` doesn't say `logs=`.
+        assert_eq!(
+            Reply::parse("HELLO version=v0.0.1 link=ble"),
+            Some(Reply::Hello {
+                version: Name::try_from("v0.0.1").unwrap(),
+                link: Name::try_from("ble").unwrap(),
+                logs: false,
+            })
+        );
+        roundtrip_reply(Reply::Log(LogLine {
+            ms: 123_456,
+            level: Level::Warn,
+            msg: log::Msg::try_from("BMS link ended: timeout (3/3) 100% =").unwrap(),
+        }));
         roundtrip_reply(Reply::Status(Status {
             state: LinkState::Connected,
             paired: Some((BmsKind::Jbd, A)),
@@ -239,6 +260,20 @@ mod tests {
         assert!(l.len() < MAX_LINE, "{}", l.len());
         assert!(l.ends_with('\n'));
         assert_eq!(Reply::parse(&l), Some(Reply::Data(s)));
+    }
+
+    #[test]
+    fn longest_log_line_fits() {
+        // Every byte percent-encoded, the largest numbers.
+        let msg: log::Msg = core::iter::repeat_n('%', log::MAX_MSG).collect();
+        let r = Reply::Log(LogLine {
+            ms: u32::MAX,
+            level: Level::Error,
+            msg,
+        });
+        let l = r.to_line();
+        assert!(l.ends_with('\n'), "cut: {}", l.len());
+        assert_eq!(Reply::parse(&l), Some(r));
     }
 
     #[test]

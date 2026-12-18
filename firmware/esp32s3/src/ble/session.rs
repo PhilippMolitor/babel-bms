@@ -1,10 +1,11 @@
 //! One connection to a BMS: connect, find the protocol's characteristics,
 //! subscribe, and hand over to the protocol module.
 
+use crate::log::info;
 use bms_ble::{BmsKind, Pairing};
 use bms_console::{LinkState, PairError};
 use bms_core::BatteryState;
-use defmt::{debug, info};
+use defmt::debug;
 use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, with_timeout};
 use heapless::Vec;

@@ -14,7 +14,7 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 
 - **Firmware cargo calls inherit the host toolchain.** `cargo xtask` runs under rustup with `RUSTUP_TOOLCHAIN` set, which overrides the firmware's `rust-toolchain.toml` (`esp`). xtask removes it, and `CARGO`, `RUSTC`, `RUSTDOC`, before calling cargo in `firmware/esp32s3`.
 - **espup asks the GitHub API for releases** and hits the anonymous rate limit on shared runners. Set `GITHUB_TOKEN` (CI does). Behind a proxy that blocks the API, install `esp-rs/rust-build` and `espressif/crosstool-NG` release assets by hand and write `~/export-esp.sh`.
-- **DRAM is tight.** The reclaimed heap after the bootloader is smaller than it looks: 72 KiB overflowed `dram2_seg`. The firmware uses 64 KiB reclaimed plus 16 KiB regular heap.
+- **DRAM is tight.** The reclaimed heap after the bootloader is smaller than it looks: 72 KiB overflowed `dram2_seg`. The firmware uses 64 KiB reclaimed plus 16 KiB regular heap. Statics come out of the main stack too: the 40-line log ring (`log.rs`) costs about 7 KiB of it.
 
 ## CAN and VESC
 

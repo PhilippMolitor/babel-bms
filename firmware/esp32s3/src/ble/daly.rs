@@ -5,9 +5,9 @@ use bms_daly::{
     Status, Variant, parse_rated_d2, parse_rated_p81, read_request,
 };
 
+use crate::log::{info, warn};
 use bms_ble::link::Misses;
 use bms_core::BatteryState;
-use defmt::{info, warn};
 use embassy_time::{Instant, Timer};
 use heapless::Vec;
 
@@ -63,7 +63,7 @@ async fn poll(
     match parsed {
         Ok(s) => Ok(Some(s)),
         Err(e) => {
-            warn!("Daly: bad data: {}", e);
+            warn!("Daly: bad data: {:?}", e);
             Ok(None)
         }
     }
@@ -88,7 +88,7 @@ pub async fn run(
         warn!("Daly: no answer to either protocol variant");
         return Err(LinkError::NoData);
     };
-    info!("Daly: protocol variant {}", variant);
+    info!("Daly: protocol variant {:?}", variant);
 
     let rated = match variant {
         Variant::D2 => read(link, listener, &mut asm, variant, D2_RATED_CAPACITY)

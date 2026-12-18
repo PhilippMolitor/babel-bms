@@ -9,7 +9,7 @@
 | GPIO5 | CAN RX, from the transceiver's R (RXD / CRX) |
 | GPIO48 | WS2812 status LED (on the board) |
 | GPIO0 | BOOT button: hold 3 s to forget the paired BMS |
-| GPIO43 | UART0 TX: debug log (defmt, 115200 baud) |
+| GPIO43 | UART0 TX: debug log (defmt, 115200 baud); the setup app shows the log without it |
 
 Pins are set in `firmware/esp32s3/src/main.rs`.
 

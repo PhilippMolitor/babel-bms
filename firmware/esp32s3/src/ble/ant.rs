@@ -5,9 +5,9 @@ use bms_ant::{
     device_info_request, status_request,
 };
 
+use crate::log::{info, warn};
 use bms_ble::link::Misses;
 use bms_core::BatteryState;
-use defmt::{info, warn};
 use embassy_time::{Instant, Timer};
 
 use super::session::{Link, LinkError, Listener, POLL_INTERVAL, on_data, receive};
@@ -52,7 +52,7 @@ pub async fn run(
         link.send(&status_request()).await?;
         let status = wait_for(listener, &mut asm, FN_STATUS_ANSWER, |f| {
             Status::parse(f)
-                .map_err(|e| warn!("ANT: bad status frame: {}", e))
+                .map_err(|e| warn!("ANT: bad status frame: {:?}", e))
                 .ok()
         })
         .await;

@@ -14,12 +14,14 @@
 //!
 //! Modules: `board` (the link, `src/platform.js`), `state` (what the page
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
-//! and one per panel: `pairing`, `live`, `can`, `firmware`, `onboard`.
+//! and one per panel: `pairing`, `live`, `can`, `firmware`, `onboard`,
+//! `logs`.
 
 mod board;
 mod can;
 mod firmware;
 mod live;
+mod logs;
 mod onboard;
 mod pairing;
 mod state;
@@ -32,6 +34,7 @@ use crate::board::{BOARD, fetch_bytes, onboard_info, serial_available};
 use crate::can::CanPanel;
 use crate::firmware::{Firmware, Index, index_url};
 use crate::live::LiveData;
+use crate::logs::DeviceLog;
 use crate::pairing::Pairing;
 use crate::state::{Conn, PairUi, Ui};
 use crate::view::{icon, logo};
@@ -54,6 +57,7 @@ fn App() -> impl IntoView {
         wifi: RwSignal::new(None),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),
+        logs: RwSignal::new(Vec::new()),
         onboard: RwSignal::new(false),
     };
     let index = RwSignal::new(None::<Result<Index, String>>);
@@ -123,7 +127,7 @@ fn App() -> impl IntoView {
                             <span class="conn"><i class="dot warn"></i>"Board not answering"</span>
                             <button class="btn quiet" on:click=disconnect>"Disconnect"</button>
                         }.into_any(),
-                        Conn::Connected { version, link } => view! {
+                        Conn::Connected { version, link, .. } => view! {
                             <span class="conn">
                                 <i class="dot good"></i>
                                 <span>"Board " {version}</span>
@@ -217,6 +221,12 @@ fn App() -> impl IntoView {
             } else {
                 view! { <Firmware ui=ui index=index /> }.into_any()
             }}
+            // Stays after a disconnect: the last lines may say why.
+            <Show when=move || {
+                matches!(ui.conn.get(), Conn::Connected { logs: true, .. }) || !ui.logs.with(Vec::is_empty)
+            }>
+                <DeviceLog ui=ui />
+            </Show>
 
             <details class="log">
                 <summary>"Board messages" <span class="count">{move || ui.log.get().len()}</span></summary>

@@ -41,14 +41,15 @@ mod boot;
 mod can;
 mod console;
 mod led;
+mod log;
 mod storage;
 mod web;
 mod wifi;
 
 use core::cell::RefCell;
 
+use crate::log::{info, warn};
 use bms_core::BatteryState;
-use defmt::{info, warn};
 use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
