@@ -10,6 +10,8 @@ permissions:
   contents: write
   # To start the Pages workflow on main (see the last step).
   actions: write
+  # To read the setup site's address (.github/scripts/pages-url.sh).
+  pages: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -36,6 +38,18 @@ jobs:
             . -> target
             firmware/esp32s3 -> target
           save-if: false
+      # The site's address, for the on-board page's release list: the
+      # PAGES_URL variable, else what Pages reports (custom domain included).
+      - name: Find the setup site's address
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_URL: ${{ vars.PAGES_URL }}
+        run: |
+          url=$(.github/scripts/pages-url.sh)
+          echo "Setup site: ${url:-built-in default}"
+          if [ -n "$url" ]; then
+            echo "BABEL_BMS_PAGES_URL=$url" >> "$GITHUB_ENV"
+          fi
       - name: Build every board's image
         env:
           # Reported to the web app, which compares it with the releases.
