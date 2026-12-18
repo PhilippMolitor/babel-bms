@@ -24,6 +24,8 @@
 //! | `CAN on=1 id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..` |
 //! | `LINK` | → `LINK via=ble\|uart proto=jbd\|daly`: how the board reaches the BMS, and the protocol for UART |
 //! | `LINK via=uart proto=daly` | change and save either; takes effect at once → `LINK ..` (also sent to every link) |
+//! | `HID` | → `HID on=0\|1 when=always\|low\|never warn=20 shut=5 active=0\|1`: the battery the computer sees (`active`: shown since start-up; `on` applies at the next one) |
+//! | `HID on=1 when=low warn=20 shut=5` | change and save any of those; `when` and the levels apply at once, `on` restarts the board → `HID ..` |
 //! | `WIFI` | → `WIFI name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
 //! | `WIFI name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `WIFI ..` |
 //!
@@ -35,6 +37,7 @@
 
 pub use bms_uart::{LinkSettings, Protocol as UartProtocol};
 use heapless::String;
+pub use hid_power::{OnBattery, Settings as HidSettings};
 pub use onboard_web::wifi::{Name as WifiName, Pass as WifiPass};
 pub use vesc_can::Settings as CanSettings;
 
@@ -69,10 +72,10 @@ pub mod log;
 mod reply;
 
 pub use codec::{DisplayAddr, decode, kind_str, parse_addr, parse_kind};
-pub use command::{CanUpdate, Command, LinkUpdate, WifiUpdate};
+pub use command::{CanUpdate, Command, HidUpdate, LinkUpdate, WifiUpdate};
 pub use line_reader::LineReader;
 pub use log::{Level, LogLine, LogRing, MsgWriter};
-pub use reply::{CanBus, CanStatus, LinkState, PairError, Reply, Status, WifiStatus};
+pub use reply::{CanBus, CanStatus, HidStatus, LinkState, PairError, Reply, Status, WifiStatus};
 
 #[cfg(test)]
 mod tests {
@@ -191,6 +194,55 @@ mod tests {
             }
         }
         assert_eq!(Reply::parse("LINK via=x proto=jbd"), None);
+    }
+
+    #[test]
+    fn hid() {
+        roundtrip_cmd(Command::Hid(HidUpdate::default()));
+        roundtrip_cmd(Command::Hid(HidUpdate {
+            enabled: Some(false),
+            on_battery: Some(OnBattery::Never),
+            warning_percent: Some(30),
+            shutdown_percent: Some(10),
+        }));
+        roundtrip_cmd(Command::Hid(HidUpdate {
+            on_battery: Some(OnBattery::Always),
+            ..Default::default()
+        }));
+        assert_eq!(Command::parse("HID when=often"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("HID on=2"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("HID warn=x"), Err(Error::BadArgument));
+        // Levels are checked against each other once applied.
+        let low = HidUpdate {
+            warning_percent: Some(4),
+            ..Default::default()
+        };
+        assert_eq!(low.apply(HidSettings::default()), None);
+        let both = HidUpdate {
+            warning_percent: Some(4),
+            shutdown_percent: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(
+            both.apply(HidSettings::default())
+                .map(|s| s.warning_percent),
+            Some(4)
+        );
+        for on_battery in OnBattery::ALL {
+            roundtrip_reply(Reply::Hid(HidStatus {
+                settings: HidSettings {
+                    enabled: false,
+                    on_battery,
+                    warning_percent: 25,
+                    shutdown_percent: 7,
+                },
+                active: true,
+            }));
+        }
+        assert_eq!(
+            Reply::parse("HID on=1 when=x warn=20 shut=5 active=1"),
+            None
+        );
     }
 
     #[test]

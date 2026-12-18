@@ -7,7 +7,8 @@
 # range, the gaps included, is overwritten. That also erases otadata, so a
 # USB update always boots ota_0. `web` holds the on-board web UI's files
 # (crates/onboard-web bundle). nvs sector 2 counts quick resets,
-# sector 3 holds the hotspot's name and password.
+# sector 3 holds the hotspot's name and password, sector 4 the BMS link,
+# sector 5 the computer-side battery settings.
 #
 # Name,    Type, SubType, Offset,   Size
 otadata,   data, ota,     0xd000,   0x2000

@@ -7,7 +7,10 @@ use bms_ble::{Addr, BmsKind, Pin};
 use crate::codec::{
     DisplayAddr, arg, decode, encode_into, kind_str, line, parse_addr, parse_bool, parse_kind, word,
 };
-use crate::{CanSettings, Error, Line, LinkSettings, UartProtocol, WifiName, WifiPass};
+use crate::{
+    CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery, UartProtocol, WifiName,
+    WifiPass,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -33,6 +36,36 @@ pub enum Command {
     Wifi(WifiUpdate),
     /// `LINK` alone reads the BMS link settings; with arguments it changes them.
     Link(LinkUpdate),
+    /// `HID` alone reads the computer-side settings; with arguments it changes them.
+    Hid(HidUpdate),
+}
+
+/// Changes to the computer-side (HID battery) settings; `None` keeps a
+/// setting as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct HidUpdate {
+    pub enabled: Option<bool>,
+    pub on_battery: Option<OnBattery>,
+    pub warning_percent: Option<u8>,
+    pub shutdown_percent: Option<u8>,
+}
+
+impl HidUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `settings` with these changes, if the result is valid.
+    pub fn apply(&self, settings: HidSettings) -> Option<HidSettings> {
+        let s = HidSettings {
+            enabled: self.enabled.unwrap_or(settings.enabled),
+            on_battery: self.on_battery.unwrap_or(settings.on_battery),
+            warning_percent: self.warning_percent.unwrap_or(settings.warning_percent),
+            shutdown_percent: self.shutdown_percent.unwrap_or(settings.shutdown_percent),
+        };
+        s.is_valid().then_some(s)
+    }
 }
 
 /// Changes to the BMS link settings; `None` keeps a setting as it is.
@@ -199,6 +232,23 @@ impl Command {
                 };
                 Self::Wifi(WifiUpdate { name, pass })
             }
+            "HID" => {
+                fn num(l: &str, k: &str) -> Result<Option<u8>, Error> {
+                    arg(l, k)
+                        .map(|v| v.parse().map_err(|_| Error::BadArgument))
+                        .transpose()
+                }
+                Self::Hid(HidUpdate {
+                    enabled: arg(l, "on")
+                        .map(|v| parse_bool(v).ok_or(Error::BadArgument))
+                        .transpose()?,
+                    on_battery: arg(l, "when")
+                        .map(|v| OnBattery::parse(v).ok_or(Error::BadArgument))
+                        .transpose()?,
+                    warning_percent: num(l, "warn")?,
+                    shutdown_percent: num(l, "shut")?,
+                })
+            }
             "LINK" => Self::Link(LinkUpdate {
                 wired: arg(l, "via")
                     .map(|v| parse_via(v).ok_or(Error::BadArgument))
@@ -259,6 +309,22 @@ impl Command {
                 if let Some(p) = &u.pass {
                     w.write_str(" pass=")?;
                     encode_into(w, p)?;
+                }
+                Ok(())
+            }
+            Self::Hid(u) => {
+                w.write_str("HID")?;
+                if let Some(v) = u.enabled {
+                    write!(w, " on={}", v as u8)?;
+                }
+                if let Some(v) = u.on_battery {
+                    write!(w, " when={}", v.as_str())?;
+                }
+                if let Some(v) = u.warning_percent {
+                    write!(w, " warn={v}")?;
+                }
+                if let Some(v) = u.shutdown_percent {
+                    write!(w, " shut={v}")?;
                 }
                 Ok(())
             }

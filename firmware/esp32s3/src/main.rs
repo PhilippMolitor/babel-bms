@@ -45,6 +45,7 @@ mod board;
 mod boot;
 mod can;
 mod console;
+mod hid;
 mod led;
 mod link;
 mod log;
@@ -61,18 +62,16 @@ use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, with_timeout};
+use embassy_time::{Duration, Instant};
 use embassy_usb::class::cdc_acm::device::{CdcAcmClass, State as CdcState};
-use embassy_usb::class::hid::device::{Config as HidConfig, HidWriter, RequestHandler, State};
-use embassy_usb::class::hid::{HidBootProtocol, HidSubclass, ReportId};
-use embassy_usb::control::OutResponse;
+use embassy_usb::class::hid::device::{Config as HidConfig, HidWriter, State};
+use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::usb::otg::Usb;
 use esp_hal::usb::otg::embassy_usb_device::{Config as UsbConfig, Driver};
 use esp_println as _;
-use hid_power::{ElectricalReport, Limits, StatusReport};
 use static_cell::StaticCell;
 
 extern crate alloc;
@@ -87,18 +86,13 @@ const USB_VID: u16 = 0x1209;
 const USB_PID: u16 = 0x0001;
 
 /// Without fresh BMS data for this long, the battery is reported as absent.
-const STALE_AFTER: Duration = Duration::from_secs(30);
+pub(crate) const STALE_AFTER: Duration = Duration::from_secs(30);
 
 /// Latest pack state and when it was read, or `None` while there is none.
 static BATTERY: Mutex<CriticalSectionRawMutex, RefCell<Option<(BatteryState, Instant)>>> =
     Mutex::new(RefCell::new(None));
 /// Raised whenever `BATTERY` changes, to push fresh Input reports.
-static UPDATED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
-
-const LIMITS: Limits = Limits {
-    warning_percent: 20,
-    low_percent: 5,
-};
+pub(crate) static UPDATED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// Publishes a fresh reading from the BMS.
 pub fn publish(state: &BatteryState) {
@@ -162,6 +156,9 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     // --- USB: HID battery + setup serial port ---
+    // The descriptor depends on whether the battery is switched on.
+    let report_descriptor = hid::load().await;
+    spawner.spawn(hid::settings_task().unwrap_or_else(spawn_failed));
     static EP_OUT: StaticCell<[u8; 1024]> = StaticCell::new();
     let usb = Usb::new_fs(p.USB_FS, p.GPIO20, p.GPIO19);
     let driver = Driver::new(usb, EP_OUT.init([0; 1024]), UsbConfig::default());
@@ -178,7 +175,7 @@ async fn main(spawner: Spawner) -> ! {
     static MSOS_DESC: StaticCell<[u8; 128]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
     static HID_STATE: StaticCell<State> = StaticCell::new();
-    static HANDLER: StaticCell<FeatureHandler> = StaticCell::new();
+    static HANDLER: StaticCell<hid::FeatureHandler> = StaticCell::new();
     static CDC_STATE: StaticCell<CdcState> = StaticCell::new();
 
     let mut builder = embassy_usb::Builder::new(
@@ -191,8 +188,8 @@ async fn main(spawner: Spawner) -> ! {
     );
 
     let hid_config = HidConfig {
-        report_descriptor: &hid_power::REPORT_DESCRIPTOR,
-        request_handler: Some(HANDLER.init(FeatureHandler)),
+        report_descriptor,
+        request_handler: Some(HANDLER.init(hid::FeatureHandler)),
         poll_ms: 255,
         max_packet_size: 16,
         hid_subclass: HidSubclass::No,
@@ -207,7 +204,11 @@ async fn main(spawner: Spawner) -> ! {
     );
     let mut usb = builder.build();
 
-    spawner.spawn(hid_task(writer).unwrap_or_else(spawn_failed));
+    // Switched off, the interface stays (same interface numbers for the
+    // serial port) but sends nothing.
+    if hid::active() {
+        spawner.spawn(hid::hid_task(writer).unwrap_or_else(spawn_failed));
+    }
     spawner.spawn(console::console_task(serial).unwrap_or_else(spawn_failed));
     usb.run().await
 }
@@ -229,71 +230,4 @@ async fn boot_counter_task(hotspot: bool) {
 
 pub fn spawn_failed<T>(e: embassy_executor::SpawnError) -> T {
     defmt::panic!("task spawn failed: {}", e)
-}
-
-/// Pushes Input reports on change, and at least every few seconds.
-#[embassy_executor::task]
-async fn hid_task(mut writer: HidWriter<'static, UsbDriver, 16>) -> ! {
-    let mut was_present = false;
-    loop {
-        writer.ready().await;
-        let _ = with_timeout(Duration::from_secs(5), UPDATED.wait()).await;
-        let state = current();
-        if state.is_none() && was_present {
-            warn!(
-                "no BMS data for {} s, reporting battery absent",
-                STALE_AFTER.as_secs()
-            );
-        }
-        was_present = state.is_some();
-        let (status, electrical) = match &state {
-            Some(s) => (
-                StatusReport::from_state(s, &LIMITS).to_bytes(),
-                ElectricalReport::from_state(s).to_bytes(),
-            ),
-            None => {
-                let mut status =
-                    StatusReport::from_state(&BatteryState::default(), &LIMITS).to_bytes();
-                status[1] = 0; // clear all status bits, including BatteryPresent
-                (
-                    status,
-                    ElectricalReport::from_state(&BatteryState::default()).to_bytes(),
-                )
-            }
-        };
-        for report in [&status[..], &electrical[..]] {
-            if let Err(e) = writer.write(report).await {
-                warn!("HID write failed: {}", e);
-            }
-        }
-    }
-}
-
-/// Answers `GET_REPORT` (Feature and Input) from the latest state.
-struct FeatureHandler;
-
-impl RequestHandler for FeatureHandler {
-    fn get_report(&mut self, id: ReportId, buf: &mut [u8]) -> Option<usize> {
-        let id = match id {
-            ReportId::In(id) | ReportId::Feature(id) => id,
-            ReportId::Out(_) => return None,
-        };
-        // Without BMS data, still answer so the host sees an absent battery
-        // rather than a stalled request.
-        let state = current();
-        let n = hid_power::encode_report(
-            id,
-            state.as_ref().unwrap_or(&BatteryState::default()),
-            &LIMITS,
-            buf,
-        )?;
-        if id == hid_power::REPORT_ID_STATUS && state.is_none() {
-            buf[1] = 0; // clear all status bits, including BatteryPresent
-        }
-        Some(n)
-    }
-
-    fn set_report(&mut self, _id: ReportId, _data: &[u8]) -> OutResponse {
-        OutResponse::Rejected
-    }
 }

@@ -17,7 +17,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing, the rules a live link follows (when to give up, PIN order) | `no_std`, host-tested |
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
 | `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
-| `crates/hid-power` | HID Power Device report descriptor and reports | `no_std`, host-tested |
+| `crates/hid-power` | HID Power Device report descriptor, reports, and the computer-side settings (when to claim battery power) | `no_std`, host-tested |
 | `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state, CAN settings | `no_std`, host-tested against a port of VESC's decoder |
 | `firmware/esp32s3` | Embassy firmware: BLE central, wired UART poller, USB HID + serial, TWAI, WiFi hotspot + web server | own workspace, `esp` toolchain |
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |

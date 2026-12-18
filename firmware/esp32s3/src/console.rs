@@ -6,7 +6,8 @@
 //!   by the board (`web.rs`, through a [`Session`]).
 //!
 //! Commands that need the radio are handed to the BLE task over [`COMMANDS`],
-//! CAN settings go to the CAN task, link settings to `link.rs`. Replies and
+//! CAN settings go to the CAN task, link settings to `link.rs`, battery
+//! settings to `hid.rs`. Replies and
 //! status changes go to every open link; `DATA` lines only to the links that
 //! asked with `WATCH`, and the firmware log (`log.rs`) only to the links that
 //! asked with `LOG`.
@@ -151,6 +152,11 @@ fn handle(line: &str, sink: Sink) {
         Command::Can(update) => crate::can::command(update),
         Command::Wifi(update) => {
             if crate::wifi::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
+        Command::Hid(update) => {
+            if crate::hid::command(update).is_err() {
                 reply_to(sink, Reply::error("busy"));
             }
         }

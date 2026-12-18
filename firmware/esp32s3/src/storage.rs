@@ -1,7 +1,7 @@
 //! The flash: settings, the quick-reset counter, and the partitions the
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
-//! Settings (the paired BMS, the CAN, hotspot and link settings) live in the `nvs` data
+//! Settings (the paired BMS, the CAN, hotspot, link and battery settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
 //! from offset 0 up to the end of the `web` partition, and updates over WiFi
@@ -21,6 +21,7 @@ use esp_bootloader_esp_idf::partitions::{
     PartitionEntry, PartitionType,
 };
 use esp_hal::flash::Flash;
+use hid_power::Settings as HidSettings;
 use onboard_web::crc32::Crc32;
 use onboard_web::update::{Layout, TABLE_LEN, TABLE_OFFSET};
 use onboard_web::wifi::WifiSettings;
@@ -48,6 +49,8 @@ enum Record {
     Wifi = 3,
     /// Bluetooth or wired UART, and the UART protocol.
     Link = 4,
+    /// What the computer is told (`hid_power::Settings`).
+    Hid = 5,
 }
 
 /// A flash operation failed (logged where it happened).
@@ -63,7 +66,7 @@ impl Storage {
                 .as_ref()
                 .and_then(|table| table.find_partition(PartitionType::Data(t)).ok().flatten())
         };
-        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 4 * SECTOR);
+        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 6 * SECTOR);
         let web = find(DataPartitionSubType::Spiffs);
         match &nvs {
             Some(p) => info!("settings in nvs at 0x{:X}", p.offset()),
@@ -299,6 +302,23 @@ impl Storage {
         let ok = self.write(Record::Link, &s.to_bytes());
         if ok {
             info!("link settings saved");
+        }
+        ok
+    }
+
+    pub fn load_hid(&mut self) -> HidSettings {
+        self.read::<{ HidSettings::LEN }>(Record::Hid)
+            .and_then(|b| HidSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_hid(&mut self, s: &HidSettings) -> bool {
+        if self.load_hid() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Hid, &s.to_bytes());
+        if ok {
+            info!("battery settings saved");
         }
         ok
     }

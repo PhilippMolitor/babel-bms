@@ -2,7 +2,7 @@
 
 BabelBMS turns a small ESP32-S3 board into a translator for your battery's BMS. It reads the BMS over Bluetooth (or, for JBD and older Daly boards, over a wired and isolated UART) and passes what it learns on:
 
-- **To your computer.** Plug the board in over USB and Windows, macOS or Linux shows the pack as a normal battery, with percentage, charging state, time remaining, low-battery warnings and automatic shutdown.
+- **To your computer.** Plug the board in over USB and Windows shows the pack as a system battery, macOS and Linux (after a one-time UPower setup) as a UPS, with percentage, charging state, low-battery warnings and automatic shutdown. You choose when the computer is told it runs on the pack, or switch the battery off.
 - **To a VESC motor controller.** Wire it to the CAN bus and the VESC sees a VESC BMS, with cell voltages, current, temperatures and charge, and can limit current by them.
 
 There is nothing to configure by hand. The board finds your BMS, pairs once and remembers it. Cell count, capacity and temperature sensors come from the BMS itself.
@@ -35,16 +35,29 @@ The LED tells you what the board is doing: blue while it looks for a BMS, yellow
 The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the board on USB. With it you can:
 
 - pick a BMS and enter its PIN, or switch to the wired UART link,
+- choose how the computer sees the pack (see below),
 - watch live data: charge, voltage, current, every cell and every temperature,
 - set up VESC CAN (node ID, speed, update rate) and see whether the VESC answers,
 - update the firmware. Your settings are kept.
 
 **No computer nearby?** Press the board's **RESET** button three times quickly. It opens a WiFi network called **BabelBMS-xxxx**. Join it with your phone and the same app opens, in any browser. You can rename the network and give it a password in the app. It switches off by itself after 10 minutes with nobody connected.
 
+## The battery on your computer
+
+The **Computer** tab sets what the computer is told. Windows treats the pack like a laptop battery. macOS and Linux treat it as a UPS, and to them "on battery" means the mains failed: macOS alerts that the computer runs on UPS power and should shut down. So you choose when the board says the computer runs on the pack:
+
+- **Only when low** (default): the computer sees external power and the charge until the pack reaches the warning level, then battery power, so it still warns and shuts down in time. Best on macOS and Linux.
+- **Whenever the pack discharges:** like a laptop battery, with time remaining. Best on Windows.
+- **Never:** the charge is shown, but the computer never warns or shuts down because of the pack.
+
+On **Linux**, UPower shows the board as a UPS only once it knows its USB IDs. Install [`contrib/linux/90-babel-bms.hwdb`](contrib/linux/90-babel-bms.hwdb) once, as its first lines describe.
+
+The warning level (default 20 %) and the shutdown level (default 5 %) are set there too. Switching the battery off restarts the board, and the computer then sees no battery at all.
+
 ## Good to know
 
 - **Switching to another BMS:** hold **BOOT** for 3 seconds, or pick it in the setup app.
-- **If the BMS goes away,** the computer shows the battery as missing after 30 seconds and the VESC stops getting data after 5 seconds. The board never makes up values, and it keeps trying to reconnect.
+- **If the BMS goes away,** the computer shows the battery as missing (on external power) after 30 seconds and the VESC stops getting data after 5 seconds. The board never makes up values, and it keeps trying to reconnect.
 - **Locked JBD modules** are unlocked with the PIN you set in the app, or with the common factory PINs. JK, Daly and ANT need no PIN.
 - **VESC defaults:** node ID 10, 500 kbit/s, 10 updates per second.
 

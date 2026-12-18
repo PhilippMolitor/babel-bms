@@ -12,7 +12,9 @@ use crate::codec::{
 };
 use crate::command::{parse_via, via_str};
 use crate::log::{Level, LogLine};
-use crate::{CanSettings, Line, LinkSettings, Name, UartProtocol, WifiName};
+use crate::{
+    CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, UartProtocol, WifiName,
+};
 
 /// The hotspot's settings and state, as in a `WIFI` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +28,16 @@ pub struct WifiStatus {
     pub custom: bool,
     /// The hotspot is on right now.
     pub on: bool,
+}
+
+/// The computer-side settings, as in a `HID` line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct HidStatus {
+    /// As saved; `enabled` takes effect at the next start.
+    pub settings: HidSettings,
+    /// The computer is shown a battery right now (since start-up).
+    pub active: bool,
 }
 
 /// What the CAN side is doing.
@@ -211,6 +223,7 @@ pub enum Reply {
     Can(CanStatus),
     Wifi(WifiStatus),
     Link(LinkSettings),
+    Hid(HidStatus),
     /// A firmware log line (after `LOG on=1`).
     Log(LogLine),
     Ok,
@@ -311,6 +324,15 @@ impl Reply {
                 via_str(s.wired),
                 s.protocol.as_str()
             ),
+            Self::Hid(h) => write!(
+                w,
+                "HID on={} when={} warn={} shut={} active={}",
+                h.settings.enabled as u8,
+                h.settings.on_battery.as_str(),
+                h.settings.warning_percent,
+                h.settings.shutdown_percent,
+                h.active as u8
+            ),
             Self::Log(l) => {
                 write!(w, "LOG t={} lvl={} msg=", l.ms, l.level.as_str())?;
                 encode_into(w, &l.msg)
@@ -385,6 +407,15 @@ impl Reply {
             "LINK" => Self::Link(LinkSettings {
                 wired: parse_via(arg(l, "via")?)?,
                 protocol: UartProtocol::parse(arg(l, "proto")?)?,
+            }),
+            "HID" => Self::Hid(HidStatus {
+                settings: HidSettings {
+                    enabled: parse_bool(arg(l, "on")?)?,
+                    on_battery: OnBattery::parse(arg(l, "when")?)?,
+                    warning_percent: arg(l, "warn")?.parse().ok()?,
+                    shutdown_percent: arg(l, "shut")?.parse().ok()?,
+                },
+                active: parse_bool(arg(l, "active")?)?,
             }),
             "LOG" => Self::Log(LogLine {
                 ms: arg(l, "t")?.parse().ok()?,

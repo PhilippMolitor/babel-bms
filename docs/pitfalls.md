@@ -11,6 +11,13 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 - **Pass the partition table everywhere.** `espflash flash` and `save-image` fall back to the default table without `--partition-table`. The cargo runner and xtask both pass `partitions.csv`.
 - **The board's own USB is not the ROM's.** BabelBMS runs USB through the OTG peripheral (VID `0x1209`). Download mode is the ROM's USB-Serial-JTAG (VID `0x303A`, PID `0x1001`), a different device: the browser needs a second port pick, from a click.
 
+## Computer (USB HID)
+
+- **macOS ignores `BatteryPresent`.** It reads the power source from `ACPresent` (and `Charging`/`Discharging`), so a report with every bit clear means "UPS on battery at 0 %" and an alert to shut down. The absent report keeps `ACPresent` set (`StatusReport::absent`).
+- **"On battery" is a power cut to macOS and Linux.** They see a UPS, not a laptop battery, and alert as soon as `ACPresent` clears. That is why `OnBattery::WhenLow` is the default.
+- **Linux makes no kernel battery from a UPS.** `hid-input` only binds devices with an input application collection; UPower reads the UPS through hiddev, and only for USB IDs its hwdb marks `ups` (`contrib/linux/90-babel-bms.hwdb`). Changing the USB IDs means changing that file.
+- **The descriptor is read once, at enumeration.** Switching the battery on or off swaps the descriptor, so the board restarts. Keep the HID interface either way, so the serial port's interface numbers don't move.
+
 ## Toolchain
 
 - **Firmware cargo calls inherit the host toolchain.** `cargo xtask` runs under rustup with `RUSTUP_TOOLCHAIN` set, which overrides the firmware's `rust-toolchain.toml` (`esp`). xtask removes it, and `CARGO`, `RUSTC`, `RUSTDOC`, before calling cargo in `firmware/esp32s3`.
