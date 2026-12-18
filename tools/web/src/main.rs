@@ -15,8 +15,8 @@
 //!
 //! Modules: `board` (the link, `src/platform.js`), `state` (what the page
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
-//! and one per panel: `link`, `pairing`, `live`, `can`, `firmware`,
-//! `onboard`, `logs`.
+//! `settings` (the tabs under the battery panel), and one per panel: `live`,
+//! `link`, `pairing`, `can`, `firmware`, `onboard`, `logs`.
 
 mod board;
 mod can;
@@ -26,6 +26,7 @@ mod live;
 mod logs;
 mod onboard;
 mod pairing;
+mod settings;
 mod state;
 mod view;
 
@@ -33,12 +34,9 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::board::{BOARD, fetch_bytes, onboard_info, serial_available};
-use crate::can::CanPanel;
-use crate::firmware::{Firmware, Index, index_url};
-use crate::link::LinkPanel;
+use crate::firmware::{Index, index_url};
 use crate::live::LiveData;
-use crate::logs::DeviceLog;
-use crate::pairing::Pairing;
+use crate::settings::Settings;
 use crate::state::{Conn, PairUi, Ui};
 use crate::view::{icon, logo};
 
@@ -114,7 +112,6 @@ fn App() -> impl IntoView {
         Some(l) => l.wired,
         None => matches!(ui.conn.get(), Conn::Connected { link, .. } if link == "uart"),
     };
-    let ble = move || !wired();
     let repo = move || match index.get() {
         Some(Ok(i)) if !i.repo.is_empty() => Some(format!("https://github.com/{}", i.repo)),
         _ => None,
@@ -219,26 +216,8 @@ fn App() -> impl IntoView {
 
             <Show when=connected>
                 <LiveData ui=ui />
-                <Show when=move || ui.link.get().is_some()>
-                    <LinkPanel ui=ui />
-                </Show>
-                <Show when=ble>
-                    <Pairing ui=ui />
-                </Show>
-                <CanPanel ui=ui />
-                <onboard::Hotspot ui=ui />
             </Show>
-            {move || if onboard() {
-                view! { <onboard::Firmware ui=ui index=index /> }.into_any()
-            } else {
-                view! { <Firmware ui=ui index=index /> }.into_any()
-            }}
-            // Stays after a disconnect: the last lines may say why.
-            <Show when=move || {
-                matches!(ui.conn.get(), Conn::Connected { logs: true, .. }) || !ui.logs.with(Vec::is_empty)
-            }>
-                <DeviceLog ui=ui />
-            </Show>
+            <Settings ui=ui index=index onboard=Signal::derive(onboard) wired=Signal::derive(wired) />
 
             <details class="log">
                 <summary>"Board messages" <span class="count">{move || ui.log.get().len()}</span></summary>
