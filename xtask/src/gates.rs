@@ -58,9 +58,15 @@ const CHECK: &[(&str, Step)] = &[
             .run()
     }),
     ("clippy firmware", |r| {
-        firmware::cargo(r)?
-            .args(["clippy", "--release", "--locked", "--", "-D", "warnings"])
-            .run()
+        // Every board: each picks its own pins (firmware/esp32s3/src/board.rs).
+        for b in firmware::BOARDS {
+            firmware::cargo(r)?
+                .args(["clippy", "--release", "--locked"])
+                .args(firmware::board_args(b))
+                .args(["--", "-D", "warnings"])
+                .run()?;
+        }
+        Ok(())
     }),
 ];
 
@@ -119,7 +125,12 @@ const CI_EXTRA: &[(&str, Step)] = &[
             .args(["shear"])
             .run()
     }),
-    ("firmware", |r| firmware::build(r).map(|_| ())),
+    // One board links here; the others compile in clippy, and `dist`
+    // (release) links them all.
+    ("firmware", |r| {
+        let board = firmware::find_board(None)?;
+        firmware::build(r, board).map(|_| ())
+    }),
 ];
 
 /// The fast gate the pre-commit hook runs.

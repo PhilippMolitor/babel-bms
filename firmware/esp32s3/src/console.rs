@@ -115,6 +115,7 @@ fn handle(line: &str, sink: Sink) {
             Reply::Hello {
                 version: name(VERSION),
                 link: name(LINK),
+                board: name(crate::board::NAME),
             },
         ),
         Command::Status => reply_to(sink, Reply::Status(status())),

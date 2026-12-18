@@ -26,8 +26,8 @@ gates:
 
 firmware (ESP32-S3):
   setup                    install the Xtensa Rust toolchain (espup)
-  build                    release build of the firmware ELF
-  flash                    build and flash over USB (espflash)
+  build [--board B]        release build of the firmware ELF (default: the first board)
+  flash [--board B]        build and flash over USB (espflash)
   image [--board B] [--out F]  merged image for offset 0, as the web app flashes it
   dist [--out DIR]         every board's image + index.json, for a release
   boards                   list the boards";
@@ -78,11 +78,12 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         }
         Some("setup") => firmware::setup(&repo),
         Some("build") => {
-            let elf = firmware::build(&repo)?;
+            let board = firmware::find_board(flag(rest, "--board")?)?;
+            let elf = firmware::build(&repo, board)?;
             eprintln!("built {}", elf.display());
             Ok(())
         }
-        Some("flash") => firmware::flash(&repo),
+        Some("flash") => firmware::flash(&repo, firmware::find_board(flag(rest, "--board")?)?),
         Some("image") => {
             let board = firmware::find_board(flag(rest, "--board")?)?;
             let out = flag(rest, "--out")?.map_or_else(
