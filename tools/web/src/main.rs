@@ -2,7 +2,8 @@
 //!
 //! - Talks to the board over a line protocol (`crates/bms-console`): the
 //!   board scans for BMSes over Bluetooth, pairs with the chosen one and its
-//!   PIN, streams live data and takes the VESC CAN settings.
+//!   PIN (or reads the BMS over a wired UART), streams live data and takes
+//!   the VESC CAN settings.
 //! - Two ways in, same page:
 //!   - from GitHub Pages, over the board's USB serial port (Web Serial).
 //!     Installs firmware from the latest GitHub Release, served next to this
@@ -14,11 +15,12 @@
 //!
 //! Modules: `board` (the link, `src/platform.js`), `state` (what the page
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
-//! and one per panel: `pairing`, `live`, `can`, `firmware`, `onboard`.
+//! and one per panel: `link`, `pairing`, `live`, `can`, `firmware`, `onboard`.
 
 mod board;
 mod can;
 mod firmware;
+mod link;
 mod live;
 mod onboard;
 mod pairing;
@@ -31,6 +33,7 @@ use leptos::task::spawn_local;
 use crate::board::{BOARD, fetch_bytes, onboard_info, serial_available};
 use crate::can::CanPanel;
 use crate::firmware::{Firmware, Index, index_url};
+use crate::link::LinkPanel;
 use crate::live::LiveData;
 use crate::pairing::Pairing;
 use crate::state::{Conn, PairUi, Ui};
@@ -52,6 +55,7 @@ fn App() -> impl IntoView {
         data: RwSignal::new(None),
         can: RwSignal::new(None),
         wifi: RwSignal::new(None),
+        link: RwSignal::new(None),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),
         onboard: RwSignal::new(false),
@@ -101,7 +105,12 @@ fn App() -> impl IntoView {
     let onboard = move || ui.onboard.get();
 
     let connected = move || matches!(ui.conn.get(), Conn::Connected { .. });
-    let ble = move || matches!(ui.conn.get(), Conn::Connected { link, .. } if link == "ble");
+    // Firmware without the link setting says which link it has in `HELLO`.
+    let wired = move || match ui.link.get() {
+        Some(l) => l.wired,
+        None => matches!(ui.conn.get(), Conn::Connected { link, .. } if link == "uart"),
+    };
+    let ble = move || !wired();
     let repo = move || match index.get() {
         Some(Ok(i)) if !i.repo.is_empty() => Some(format!("https://github.com/{}", i.repo)),
         _ => None,
@@ -123,12 +132,12 @@ fn App() -> impl IntoView {
                             <span class="conn"><i class="dot warn"></i>"Board not answering"</span>
                             <button class="btn quiet" on:click=disconnect>"Disconnect"</button>
                         }.into_any(),
-                        Conn::Connected { version, link } => view! {
+                        Conn::Connected { version, .. } => view! {
                             <span class="conn">
                                 <i class="dot good"></i>
                                 <span>"Board " {version}</span>
                                 <span class="conn-sub">
-                                    {if link == "ble" { "Bluetooth" } else { "wired UART" }}
+                                    {move || if wired() { "wired UART" } else { "Bluetooth" }}
                                     {move || onboard().then_some(", over WiFi")}
                                 </span>
                             </span>
@@ -206,6 +215,9 @@ fn App() -> impl IntoView {
 
             <Show when=connected>
                 <LiveData ui=ui />
+                <Show when=move || ui.link.get().is_some()>
+                    <LinkPanel ui=ui />
+                </Show>
                 <Show when=ble>
                     <Pairing ui=ui />
                 </Show>

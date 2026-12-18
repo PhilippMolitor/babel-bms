@@ -37,7 +37,6 @@ pub(crate) fn state_label(s: LinkState) -> &'static str {
         LinkState::Connecting => "Connecting to the BMS",
         LinkState::Connected => "Connected",
         LinkState::Locked => "Password protected",
-        LinkState::Uart => "Wired UART",
     }
 }
 
@@ -65,7 +64,7 @@ impl Tone {
 
 pub(crate) fn state_tone(s: LinkState) -> Tone {
     match s {
-        LinkState::Connected | LinkState::Uart => Tone::Good,
+        LinkState::Connected => Tone::Good,
         LinkState::Discovering
         | LinkState::Scanning
         | LinkState::Pairing

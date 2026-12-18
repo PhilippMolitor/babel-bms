@@ -1,6 +1,7 @@
 //! BabelBMS firmware for the ESP32-S3 SuperMini.
 //!
-//! Reads a JBD, JK, Daly or ANT BMS over Bluetooth and
+//! Reads a JBD, JK, Daly or ANT BMS over Bluetooth (or a JBD or older Daly
+//! BMS over a wired, isolated UART: `uart.rs`) and
 //! - presents it to the computer as a USB HID Power Device (battery), and
 //! - emulates a VESC BMS on the CAN bus for VESC motor controllers
 //!   (TWAI + SN65HVD230 transceiver, `can.rs`).
@@ -24,6 +25,8 @@
 //! | GPIO19 / GPIO20 | USB D- / D+ (the USB-C port) |
 //! | GPIO4 | CAN TX → SN65HVD230 D (TXD) |
 //! | GPIO5 | CAN RX ← SN65HVD230 R (RXD) |
+//! | GPIO6 | BMS UART TX → isolator → BMS RX (wired link only) |
+//! | GPIO7 | BMS UART RX ← isolator ← BMS TX (wired link only) |
 //! | GPIO48 | WS2812 status LED |
 //! | GPIO0 | BOOT button: hold 3 s to forget the BMS |
 //! | GPIO43 | UART0 TX: debug log (defmt, 115200 baud) |
@@ -41,7 +44,9 @@ mod boot;
 mod can;
 mod console;
 mod led;
+mod link;
 mod storage;
+mod uart;
 mod web;
 mod wifi;
 
@@ -141,7 +146,9 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(led::led_task(p.RMT, p.RMT_CH0, p.GPIO48).unwrap_or_else(spawn_failed));
     spawner.spawn(led::button_task(p.GPIO0).unwrap_or_else(spawn_failed));
     let controller = ble::init(p.BT);
+    spawner.spawn(link::settings_task().unwrap_or_else(spawn_failed));
     spawner.spawn(ble::ble_task(controller).unwrap_or_else(spawn_failed));
+    spawner.spawn(uart::uart_task(p.UART1, p.GPIO6, p.GPIO7).unwrap_or_else(spawn_failed));
     spawner.spawn(can::can_task(p.TWAI0, p.GPIO4, p.GPIO5).unwrap_or_else(spawn_failed));
     spawner.spawn(boot_counter_task(hotspot).unwrap_or_else(spawn_failed));
     spawner.spawn(wifi::settings_task().unwrap_or_else(spawn_failed));

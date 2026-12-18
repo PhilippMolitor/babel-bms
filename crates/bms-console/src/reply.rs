@@ -10,7 +10,8 @@ use crate::codec::{
     DisplayAddr, arg, args, decode, encode_into, kind_str, line, parse_addr, parse_bool,
     parse_kind, word,
 };
-use crate::{CanSettings, Line, Name, WifiName};
+use crate::command::{parse_via, via_str};
+use crate::{CanSettings, Line, LinkSettings, Name, UartProtocol, WifiName};
 
 /// The hotspot's settings and state, as in a `WIFI` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +80,7 @@ pub struct CanStatus {
     pub vescs: u8,
 }
 
-/// What the board's Bluetooth side is doing.
+/// What the board's link to the BMS is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum LinkState {
@@ -95,12 +96,10 @@ pub enum LinkState {
     Connected,
     /// The paired BMS is password protected and no PIN worked.
     Locked,
-    /// Wired UART build.
-    Uart,
 }
 
 impl LinkState {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 7] = [
         Self::Idle,
         Self::Discovering,
         Self::Scanning,
@@ -108,7 +107,6 @@ impl LinkState {
         Self::Connecting,
         Self::Connected,
         Self::Locked,
-        Self::Uart,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -120,7 +118,6 @@ impl LinkState {
             Self::Connecting => "connecting",
             Self::Connected => "connected",
             Self::Locked => "locked",
-            Self::Uart => "uart",
         }
     }
 
@@ -207,6 +204,7 @@ pub enum Reply {
     Data(BatteryState),
     Can(CanStatus),
     Wifi(WifiStatus),
+    Link(LinkSettings),
     Ok,
     Err(Name),
 }
@@ -291,6 +289,12 @@ impl Reply {
                     s.secured as u8, s.custom as u8, s.on as u8
                 )
             }
+            Self::Link(s) => write!(
+                w,
+                "LINK via={} proto={}",
+                via_str(s.wired),
+                s.protocol.as_str()
+            ),
             Self::Ok => w.write_str("OK"),
             Self::Err(m) => {
                 w.write_str("ERR msg=")?;
@@ -354,6 +358,10 @@ impl Reply {
                 secured: parse_bool(arg(l, "secured")?)?,
                 custom: parse_bool(arg(l, "custom")?)?,
                 on: parse_bool(arg(l, "on")?)?,
+            }),
+            "LINK" => Self::Link(LinkSettings {
+                wired: parse_via(arg(l, "via")?)?,
+                protocol: UartProtocol::parse(arg(l, "proto")?)?,
             }),
             "OK" => Self::Ok,
             "ERR" => Self::Err(decode(arg(l, "msg").unwrap_or(""))?),

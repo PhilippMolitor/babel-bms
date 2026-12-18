@@ -1,6 +1,6 @@
 # BabelBMS
 
-BabelBMS turns a small ESP32-S3 board into a translator for your battery's BMS. It reads the BMS over Bluetooth and passes what it learns on:
+BabelBMS turns a small ESP32-S3 board into a translator for your battery's BMS. It reads the BMS over Bluetooth (or, for JBD and older Daly boards, over a wired and isolated UART) and passes what it learns on:
 
 - **To your computer.** Plug the board in over USB and Windows, macOS or Linux shows the pack as a normal battery, with percentage, charging state, time remaining, low-battery warnings and automatic shutdown.
 - **To a VESC motor controller.** Wire it to the CAN bus and the VESC sees a VESC BMS, with cell voltages, current, temperatures and charge, and can limit current by them.
@@ -19,6 +19,7 @@ There is nothing to configure by hand. The board finds your BMS, pairs once and 
   - **JK** (Jikong) on firmware 10.x or newer, including the PB series,
   - **Daly** smart BMS with its Bluetooth module,
   - **ANT** BMS from 2021 on (shows up as `ANT-BLE…`).
+- Or, without Bluetooth: a **JBD** or older **Daly** BMS on its UART port, wired through a **digital isolator** (ADuM1201 or similar). The BMS's UART ground is the pack's B−: a direct wire defeats its protection when the computer runs from the same pack. See [wiring](docs/wiring.md#wired-uart-to-the-bms-optional).
 - For a VESC: an **SN65HVD230** CAN transceiver board. See [wiring](docs/wiring.md).
 
 ## Get started
@@ -33,7 +34,7 @@ The LED tells you what the board is doing: blue while it looks for a BMS, yellow
 
 The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the board on USB. With it you can:
 
-- pick a BMS and enter its PIN,
+- pick a BMS and enter its PIN, or switch to the wired UART link,
 - watch live data: charge, voltage, current, every cell and every temperature,
 - set up VESC CAN (node ID, speed, update rate) and see whether the VESC answers,
 - update the firmware. Your settings are kept.

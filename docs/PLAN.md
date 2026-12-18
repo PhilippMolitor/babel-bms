@@ -272,8 +272,16 @@ fixed when the device enumerates. On boot:
   the host through an isolated USB path.
 - That's why **BLE is the default transport**: it's galvanically isolated for free.
 - **Phil's setup is exactly this case: the pack powers the PC.** So the wired UART
-  build is **isolated-only**. The firmware never ships a non-isolated UART option
-  for this board.
+  link is **isolated-only**: the docs and the setup app say so wherever it is
+  offered.
+- Implemented (`crates/bms-uart`, `firmware/esp32s3/src/uart.rs`): UART1 on
+  GPIO6 (TX) / GPIO7 (RX), 9600 8N1, chosen at run time in the setup app
+  (`LINK via=uart proto=jbd|daly`, saved in nvs sector 4). JBD uses the same
+  frames as BLE (no PIN on UART). Daly uses the older `A5` protocol (`0x90`
+  SoC, `0x93` FETs and remaining capacity, `0x94` counts, `0x95` cells,
+  `0x96` temperatures, `0x50` rated capacity when answered); current above
+  the 30000 offset is discharge (python-daly-bms, dbus-serialbattery); host
+  address `0x80`, then `0x40` if the board stays silent.
 
 ### 4.4 JK BMS (implemented, `crates/bms-jk`)
 
@@ -304,8 +312,9 @@ fixed when the device enumerates. On boot:
   divided by SoC, both from the BMS.
 - Faults come from the "critical" alarm bits only. Packs over 32 cells are
   refused rather than reported in part (not planned). Reading needs no password.
-- The older Daly `A5` UART protocol is not covered (BMS-4). Fixtures are
-  aiobmsble captures of both variants.
+- The older Daly `A5` UART protocol is read over the wired link
+  (`bms_daly::a5`, see 4.3). Fixtures are aiobmsble captures of both
+  variants.
 
 ### 4.6 ANT BMS (implemented, `crates/bms-ant`)
 

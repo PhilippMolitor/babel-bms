@@ -8,11 +8,12 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-defmt = ["dep:defmt", "bms-ble/defmt", "bms-core/defmt", "heapless/defmt", "onboard-web/defmt", "vesc-can/defmt"]
+defmt = ["dep:defmt", "bms-ble/defmt", "bms-core/defmt", "bms-uart/defmt", "heapless/defmt", "onboard-web/defmt", "vesc-can/defmt"]
 
 [dependencies]
 bms-ble.workspace = true
 bms-core.workspace = true
+bms-uart.workspace = true
 defmt = { workspace = true, optional = true }
 heapless.workspace = true
 onboard-web.workspace = true

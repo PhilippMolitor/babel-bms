@@ -3,7 +3,7 @@ name = "bms-daly"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "no_std codec for the Daly smart BMS BLE protocol (Modbus style, D2 and 0x81 variants)"
+description = "no_std codecs for Daly BMSes: the smart BMS BLE protocol (Modbus style) and the older A5 UART protocol"
 repository.workspace = true
 publish.workspace = true
 

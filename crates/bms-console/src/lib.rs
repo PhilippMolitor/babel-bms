@@ -12,7 +12,7 @@
 //!
 //! | Line | Does |
 //! |---|---|
-//! | `HELLO` | → `HELLO version=.. link=ble\|uart` |
+//! | `HELLO` | → `HELLO version=.. link=ble\|uart` (the link in use) |
 //! | `STATUS` | → `STATUS ..` (also sent on every change) |
 //! | `SCAN secs=8` | scan for BMSes: one `DEV ..` per BMS, then `SCAN count=N` |
 //! | `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456` | connect, unlock, read once; on success save → `PAIR ok=1 ..` or `PAIR ok=0 reason=..` |
@@ -21,6 +21,8 @@
 //! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
 //! | `CAN` | → `CAN ..`: VESC BMS emulation settings and bus state |
 //! | `CAN on=1 id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..` |
+//! | `LINK` | → `LINK via=ble\|uart proto=jbd\|daly`: how the board reaches the BMS, and the protocol for UART |
+//! | `LINK via=uart proto=daly` | change and save either; takes effect at once → `LINK ..` (also sent to every link) |
 //! | `WIFI` | → `WIFI name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
 //! | `WIFI name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `WIFI ..` |
 //!
@@ -30,6 +32,7 @@
 //! Errors come back as `ERR msg=..`.
 #![no_std]
 
+pub use bms_uart::{LinkSettings, Protocol as UartProtocol};
 use heapless::String;
 pub use onboard_web::wifi::{Name as WifiName, Pass as WifiPass};
 pub use vesc_can::Settings as CanSettings;
@@ -64,7 +67,7 @@ mod line_reader;
 mod reply;
 
 pub use codec::{DisplayAddr, decode, kind_str, parse_addr, parse_kind};
-pub use command::{CanUpdate, Command, WifiUpdate};
+pub use command::{CanUpdate, Command, LinkUpdate, WifiUpdate};
 pub use line_reader::LineReader;
 pub use reply::{CanBus, CanStatus, LinkState, PairError, Reply, Status, WifiStatus};
 
@@ -149,6 +152,39 @@ mod tests {
         }
         assert_eq!(Command::parse("FLY"), Err(Error::UnknownCommand));
         assert_eq!(Command::parse("  STATUS\r"), Ok(Command::Status));
+    }
+
+    #[test]
+    fn link() {
+        roundtrip_cmd(Command::Link(LinkUpdate::default()));
+        roundtrip_cmd(Command::Link(LinkUpdate {
+            wired: Some(true),
+            protocol: Some(UartProtocol::DalyA5),
+        }));
+        roundtrip_cmd(Command::Link(LinkUpdate {
+            wired: Some(false),
+            protocol: None,
+        }));
+        assert_eq!(Command::parse("LINK via=can"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("LINK proto=jk"), Err(Error::BadArgument));
+        let s = LinkUpdate {
+            wired: Some(true),
+            protocol: None,
+        }
+        .apply(LinkSettings::default());
+        assert_eq!(
+            s,
+            LinkSettings {
+                wired: true,
+                protocol: UartProtocol::Jbd
+            }
+        );
+        for wired in [false, true] {
+            for protocol in UartProtocol::ALL {
+                roundtrip_reply(Reply::Link(LinkSettings { wired, protocol }));
+            }
+        }
+        assert_eq!(Reply::parse("LINK via=x proto=jbd"), None);
     }
 
     #[test]

@@ -26,4 +26,6 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 ## BMS
 
 - **JBD UART ground is the pack's B-.** If the pack also powers the computer, a wired UART link bypasses the low-side FETs. Prefer Bluetooth, or isolate the UART.
+- **JBD's Bluetooth module sits on the UART port.** Most JBD boards have one port for both: unplug the module to wire the UART.
+- **Daly's `A5` current is inverted.** Above the 30000 offset the pack discharges (python-daly-bms, dbus-serialbattery), unlike `BatteryState::current_ma`.
 - **A BMS takes one Bluetooth connection.** The phone app holding it looks like "the BMS doesn't answer".

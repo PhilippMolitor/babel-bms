@@ -6,7 +6,7 @@
 //!   by the board (`web.rs`, through a [`Session`]).
 //!
 //! Commands that need the radio are handed to the BLE task over [`COMMANDS`],
-//! CAN settings go to the CAN task. Replies and status changes go to every
+//! CAN settings go to the CAN task, link settings to `link.rs`. Replies and status changes go to every
 //! open link; `DATA` lines only to the links that asked with `WATCH`.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -30,7 +30,6 @@ const MAX_PACKET: u16 = 64;
 
 /// Firmware version (the release tag in release builds).
 pub const VERSION: &str = env!("BABEL_BMS_VERSION");
-const LINK: &str = "ble";
 
 /// Which link a line came from or goes to.
 #[derive(Clone, Copy, PartialEq, Eq, defmt::Format)]
@@ -114,7 +113,10 @@ fn handle(line: &str, sink: Sink) {
             sink,
             Reply::Hello {
                 version: name(VERSION),
-                link: name(LINK),
+                link: name(match crate::link::current() {
+                    Some(l) if l.wired => "uart",
+                    _ => "ble",
+                }),
             },
         ),
         Command::Status => reply_to(sink, Reply::Status(status())),
@@ -133,6 +135,11 @@ fn handle(line: &str, sink: Sink) {
         Command::Can(update) => crate::can::command(update),
         Command::Wifi(update) => {
             if crate::wifi::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
+        Command::Link(update) => {
+            if crate::link::command(update).is_err() {
                 reply_to(sink, Reply::error("busy"));
             }
         }
