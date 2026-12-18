@@ -18,7 +18,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-use defmt::{info, warn};
+use crate::log::{info, warn};
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::gpio::{AnyPin, Input, InputConfig, Level, Pull};
 use esp_hal::peripherals::{GPIO0, RMT, RMT_CH0};

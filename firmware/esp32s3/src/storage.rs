@@ -9,9 +9,9 @@
 //! records carry their own checksum; erased or foreign data reads as "nothing
 //! saved".
 
+use crate::log::{info, warn};
 use bms_ble::Pairing;
 use bms_uart::LinkSettings;
-use defmt::{info, warn};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use esp_bootloader_esp_idf::ota::OtaImageState;

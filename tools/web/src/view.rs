@@ -1,7 +1,7 @@
 //! Labels, colours, icons and number formats shared by the panels.
 
 use bms_ble::BmsKind;
-use bms_console::{LinkState, PairError};
+use bms_console::{Level, LinkState, PairError};
 use bms_core::BatteryState;
 use leptos::prelude::*;
 
@@ -201,6 +201,27 @@ pub(crate) fn cell_axis(cells: &[u16]) -> Option<(f64, u16)> {
     Some((mean, half))
 }
 
+/// Time since the board started, as `1:02:03.456` (`2:03.456` under an hour).
+pub(crate) fn fmt_uptime(ms: u32) -> String {
+    let (s, ms) = (ms / 1000, ms % 1000);
+    let (m, s) = (s / 60, s % 60);
+    let (h, m) = (m / 60, m % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}.{ms:03}")
+    } else {
+        format!("{m}:{s:02}.{ms:03}")
+    }
+}
+
+/// The colour of a log line; plain info lines have none.
+pub(crate) fn level_tone(l: Level) -> Option<Tone> {
+    match l {
+        Level::Info => None,
+        Level::Warn => Some(Tone::Warn),
+        Level::Error => Some(Tone::Bad),
+    }
+}
+
 pub(crate) fn fmt_milli(v: i64, unit: &str) -> String {
     format!("{:.2} {unit}", v as f64 / 1000.0)
 }
@@ -216,6 +237,14 @@ mod tests {
             full_charge_mah: full,
             ..BatteryState::default()
         }
+    }
+
+    #[test]
+    fn formats_uptime() {
+        assert_eq!(fmt_uptime(0), "0:00.000");
+        assert_eq!(fmt_uptime(61_005), "1:01.005");
+        assert_eq!(fmt_uptime(3_723_456), "1:02:03.456");
+        assert_eq!(fmt_uptime(u32::MAX), "1193:02:47.295");
     }
 
     #[test]

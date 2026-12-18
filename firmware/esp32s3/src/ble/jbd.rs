@@ -4,10 +4,10 @@
 use bms_jbd::auth::{self, DEFAULT_PINS, Outcome, PIN_LEN, Step, Unlock};
 use bms_jbd::{BasicInfo, Reassembler, Register, parse_cell_voltages, read_request};
 
+use crate::log::{error, info, warn};
 use bms_ble::Pin;
 use bms_ble::link::{Misses, pin_order};
 use bms_core::BatteryState;
-use defmt::{error, info, warn};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::Vec;
 
@@ -135,7 +135,7 @@ pub async fn run(
             (Some(b), Some(cells)) => {
                 if first {
                     info!(
-                        "JBD: {} cells, {} mAh, {} NTCs, firmware 0x{=u8:02X}",
+                        "JBD: {} cells, {} mAh, {} NTCs, firmware 0x{:02X}",
                         b.cell_count,
                         b.nominal_mah,
                         b.temperatures.len(),

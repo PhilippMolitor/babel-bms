@@ -43,7 +43,9 @@ The ESP32-S3 has a USB download mode in ROM, so no programmer is needed. Hold **
 
 `cargo xtask flash` writes the firmware with espflash. `cargo xtask image` builds the one merged image the setup app writes at offset 0. Settings live at the end of flash (`firmware/esp32s3/partitions.csv`), so updates keep them.
 
-Logs (`defmt`) go to UART0 on GPIO43 at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board: its port marked UART carries the logs, the port marked USB the battery and setup port.
+The setup app shows the firmware log under "Device log", over USB and over WiFi: the board keeps its latest 40 lines and streams new ones to every link that sent `LOG on=1` (`firmware/esp32s3/src/log.rs`). Log with `crate::log::{info, warn, error}`, which take `core::fmt` arguments and also write to defmt. `defmt::debug!` stays on UART only, so command echoes with PINs never reach a page.
+
+The full defmt log, debug lines included, goes to UART0 on GPIO43 at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board: its port marked UART carries the logs, the port marked USB the battery and setup port.
 
 ## Boards
 

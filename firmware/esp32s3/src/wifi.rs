@@ -19,8 +19,8 @@
 use core::net::{Ipv4Addr, SocketAddrV4};
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use crate::log::{info, warn};
 use bms_console::{Reply, WifiStatus, WifiUpdate};
-use defmt::{Debug2Format, info, warn};
 use embassy_executor::Spawner;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{Ipv4Cidr, Runner, Stack, StackResources, StaticConfigV4};
@@ -128,7 +128,7 @@ pub async fn start(spawner: &Spawner, wifi: esp_hal::peripherals::WIFI<'static>)
         ControllerConfig::default().with_initial_config(Config::AccessPoint(ap)),
     ) {
         Ok(c) => c,
-        Err(e) => return warn!("WiFi start failed: {}", Debug2Format(&e)),
+        Err(e) => return warn!("WiFi start failed: {:?}", e),
     };
     info!(
         "hotspot {} ({}) up, setup page at {}",
@@ -191,7 +191,7 @@ async fn ap_task(controller: WifiController<'static>) {
                 info!("hotspot: device left ({})", joined);
             }
             Err(e) => {
-                warn!("hotspot event: {}", Debug2Format(&e));
+                warn!("hotspot event: {:?}", e);
                 Timer::after_secs(1).await;
             }
         }
@@ -226,12 +226,12 @@ async fn dhcp_task(stack: Stack<'static>) {
         .await
     {
         Ok(s) => s,
-        Err(e) => return warn!("DHCP socket: {}", Debug2Format(&e)),
+        Err(e) => return warn!("DHCP socket: {:?}", e),
     };
     let mut server = Server::<_, 8>::new_with_et(ADDRESS);
     loop {
         if let Err(e) = io::server::run(&mut server, &options, &mut socket, &mut buf).await {
-            warn!("DHCP server: {}", Debug2Format(&e));
+            warn!("DHCP server: {:?}", e);
         }
         Timer::after_millis(500).await;
     }
@@ -246,7 +246,7 @@ async fn dns_task(stack: Stack<'static>) {
     let mut tx_buf = [0u8; 1024];
     let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx_buf, &mut tx_meta, &mut tx_buf);
     if let Err(e) = socket.bind(53) {
-        return warn!("DNS socket: {}", e);
+        return warn!("DNS socket: {:?}", e);
     }
     let mut query = [0u8; 512];
     let mut answer = [0u8; 512];

@@ -33,11 +33,11 @@ mod session;
 
 use core::cell::RefCell;
 
+use crate::log::{error, info, warn};
 use bms_ble::{Addr, Candidates, Pairing};
-use bms_console::{Command, LinkState, PairError, Reply};
+use bms_console::{Command, DisplayAddr, LinkState, PairError, Reply, kind_str};
 use bt_hci::controller::ExternalController;
 use bt_hci::param::{AddrKind, BdAddr, LeAdvEventKind, LeAdvReportsIter};
-use defmt::{Debug2Format, error, info, warn};
 use embassy_futures::join::join;
 use embassy_futures::select::{Either4, select4};
 use embassy_sync::blocking_mutex::Mutex;
@@ -82,7 +82,7 @@ type Client<'a> = GattClient<'a, Controller, DefaultPacketPool, 8>;
 pub fn init(bt: esp_hal::peripherals::BT<'static>) -> Controller {
     let connector = match BleConnector::new(bt, Default::default()) {
         Ok(c) => c,
-        Err(e) => defmt::panic!("Bluetooth controller init failed: {}", Debug2Format(&e)),
+        Err(e) => defmt::panic!("Bluetooth controller init failed: {:?}", e),
     };
     ExternalController::new(connector)
 }
@@ -102,25 +102,6 @@ fn to_address(a: Addr) -> Address {
             AddrKind::PUBLIC
         },
         addr: BdAddr::new(a.bytes),
-    }
-}
-
-/// Shows an address the usual way (most significant byte first).
-struct DisplayAddr(Addr);
-
-impl defmt::Format for DisplayAddr {
-    fn format(&self, f: defmt::Formatter) {
-        let b = self.0.bytes;
-        defmt::write!(
-            f,
-            "{=u8:02X}:{=u8:02X}:{=u8:02X}:{=u8:02X}:{=u8:02X}:{=u8:02X}",
-            b[5],
-            b[4],
-            b[3],
-            b[2],
-            b[1],
-            b[0]
-        )
     }
 }
 
@@ -199,7 +180,7 @@ pub async fn ble_task(controller: Controller) -> ! {
     let runner_loop = async {
         loop {
             if let Err(e) = runner.run_with_handler(&ScanHandler).await {
-                error!("BLE host stopped: {}", Debug2Format(&e));
+                error!("BLE host stopped: {:?}", e);
                 Timer::after_secs(1).await;
             }
         }
@@ -255,7 +236,11 @@ impl App {
             }
             None => match discover(self.stack, &mut self.central).await {
                 Some(p) => {
-                    info!("paired with {} BMS {}", p.kind, DisplayAddr(p.addr));
+                    info!(
+                        "paired with {} BMS {}",
+                        kind_str(p.kind),
+                        DisplayAddr(p.addr)
+                    );
                     save(&p).await;
                     self.pairing = Some(p);
                     show_pairing(&self.pairing);
@@ -279,7 +264,7 @@ impl App {
                 match result {
                     Err(LinkError::Locked) => set_state(LinkState::Locked),
                     Err(e) => {
-                        warn!("BMS link ended: {}", e);
+                        warn!("BMS link ended: {:?}", e);
                         set_state(LinkState::Connecting);
                     }
                     Ok(_) => set_state(LinkState::Connecting),
@@ -332,7 +317,7 @@ impl App {
             }
             Command::Pair { kind, addr, pin } => {
                 set_state(LinkState::Pairing);
-                info!("app: pair with {} {}", kind, DisplayAddr(addr));
+                info!("app: pair with {} {}", kind_str(kind), DisplayAddr(addr));
                 let mut p = Pairing {
                     kind,
                     addr,
@@ -360,7 +345,7 @@ impl App {
                         show_pairing(&self.pairing);
                     }
                     Err(e) => {
-                        info!("app: pairing failed: {}", e);
+                        info!("app: pairing failed: {}", e.as_str());
                         console::reply(Reply::PairFailed(e));
                     }
                 }
@@ -374,6 +359,7 @@ impl App {
             Command::Hello
             | Command::Status
             | Command::Watch(_)
+            | Command::Log(_)
             | Command::Bootloader
             | Command::Can(_)
             | Command::Wifi(_)
@@ -416,7 +402,7 @@ async fn scan(stack: &'static BleStack, duration: Duration) -> bool {
             true
         }
         Err(e) => {
-            warn!("scan failed: {}", Debug2Format(&e));
+            warn!("scan failed: {:?}", e);
             false
         }
     }
@@ -438,7 +424,7 @@ async fn discover(stack: &'static BleStack, central: &mut CentralT) -> Option<Pa
         let name = CANDIDATES.lock(|c| c.borrow().get(addr).map(|c| c.summary.name.clone()));
         info!(
             "candidate {} {}, RSSI {} dBm, name {}",
-            kind,
+            kind_str(kind),
             DisplayAddr(addr),
             rssi,
             name.as_ref().map(|n| n.as_str()).unwrap_or("?")
@@ -457,7 +443,7 @@ async fn discover(stack: &'static BleStack, central: &mut CentralT) -> Option<Pa
         match with_timeout(VERIFY_TIMEOUT, verify).await {
             Ok(Ok(true)) => return Some(pairing),
             Ok(Ok(false)) => info!("  no valid data"),
-            Ok(Err(e)) => info!("  failed: {}", e),
+            Ok(Err(e)) => info!("  failed: {:?}", e),
             Err(_) => info!("  timed out"),
         }
     }

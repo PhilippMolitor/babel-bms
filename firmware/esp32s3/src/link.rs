@@ -5,12 +5,12 @@
 //! [`SETTINGS`] and idle while the other link is chosen.
 
 use bms_console::{LinkSettings, LinkUpdate, Reply};
-use defmt::info;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::watch::{Receiver, Watch};
 
 use crate::console;
+use crate::log::info;
 use crate::storage::STORAGE;
 
 /// Receivers: the BLE task and the UART task.
@@ -42,6 +42,14 @@ pub fn command(update: LinkUpdate) -> Result<(), ()> {
     UPDATES.try_send(update).map_err(|_| ())
 }
 
+fn describe(s: LinkSettings) -> &'static str {
+    match (s.wired, s.protocol) {
+        (false, _) => "Bluetooth",
+        (true, bms_console::UartProtocol::Jbd) => "wired UART, JBD",
+        (true, bms_console::UartProtocol::DalyA5) => "wired UART, Daly A5",
+    }
+}
+
 /// Loads the settings, then answers and applies `LINK` commands.
 #[embassy_executor::task]
 pub async fn settings_task() {
@@ -49,7 +57,7 @@ pub async fn settings_task() {
         Some(st) => st.load_link(),
         None => LinkSettings::default(),
     };
-    info!("BMS link: {}", s);
+    info!("BMS link: {}", describe(s));
     SETTINGS.sender().send(s);
     loop {
         let update = UPDATES.receive().await;
@@ -64,7 +72,7 @@ pub async fn settings_task() {
                 continue;
             }
             s = next;
-            info!("BMS link changed: {}", s);
+            info!("BMS link changed: {}", describe(s));
             SETTINGS.sender().send(s);
         }
         console::reply(Reply::Link(s));

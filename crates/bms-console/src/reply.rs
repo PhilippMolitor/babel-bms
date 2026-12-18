@@ -11,6 +11,7 @@ use crate::codec::{
     parse_kind, word,
 };
 use crate::command::{parse_via, via_str};
+use crate::log::{Level, LogLine};
 use crate::{CanSettings, Line, LinkSettings, Name, UartProtocol, WifiName};
 
 /// The hotspot's settings and state, as in a `WIFI` line.
@@ -185,6 +186,8 @@ pub enum Reply {
         /// The board the firmware was built for (`esp32s3-supermini`);
         /// empty from firmware older than this field.
         board: Name,
+        /// The board sends its log with `LOG on=1` (older firmware doesn't).
+        logs: bool,
     },
     Status(Status),
     /// A BMS seen during `SCAN`.
@@ -208,6 +211,8 @@ pub enum Reply {
     Can(CanStatus),
     Wifi(WifiStatus),
     Link(LinkSettings),
+    /// A firmware log line (after `LOG on=1`).
+    Log(LogLine),
     Ok,
     Err(Name),
 }
@@ -229,13 +234,15 @@ impl Reply {
                 version,
                 link,
                 board,
+                logs,
             } => {
                 w.write_str("HELLO version=")?;
                 encode_into(w, version)?;
                 w.write_str(" link=")?;
                 encode_into(w, link)?;
                 w.write_str(" board=")?;
-                encode_into(w, board)
+                encode_into(w, board)?;
+                write!(w, " logs={}", *logs as u8)
             }
             Self::Status(s) => {
                 write!(w, "STATUS state={}", s.state.as_str())?;
@@ -304,6 +311,10 @@ impl Reply {
                 via_str(s.wired),
                 s.protocol.as_str()
             ),
+            Self::Log(l) => {
+                write!(w, "LOG t={} lvl={} msg=", l.ms, l.level.as_str())?;
+                encode_into(w, &l.msg)
+            }
             Self::Ok => w.write_str("OK"),
             Self::Err(m) => {
                 w.write_str("ERR msg=")?;
@@ -325,6 +336,7 @@ impl Reply {
                 link: decode(arg(l, "link")?)?,
                 // Older firmware sends no board; it was SuperMini only.
                 board: arg(l, "board").and_then(decode).unwrap_or_default(),
+                logs: arg(l, "logs").and_then(parse_bool).unwrap_or(false),
             },
             "STATUS" => Self::Status(Status {
                 state: LinkState::parse(arg(l, "state")?)?,
@@ -373,6 +385,11 @@ impl Reply {
             "LINK" => Self::Link(LinkSettings {
                 wired: parse_via(arg(l, "via")?)?,
                 protocol: UartProtocol::parse(arg(l, "proto")?)?,
+            }),
+            "LOG" => Self::Log(LogLine {
+                ms: arg(l, "t")?.parse().ok()?,
+                level: Level::parse(arg(l, "lvl")?)?,
+                msg: decode(arg(l, "msg").unwrap_or(""))?,
             }),
             "OK" => Self::Ok,
             "ERR" => Self::Err(decode(arg(l, "msg").unwrap_or(""))?),

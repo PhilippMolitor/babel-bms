@@ -5,9 +5,9 @@ use bms_jk::{
     FRAME_DEVICE_INFO, FRAME_LEN, Frame, Layout, request,
 };
 
+use crate::log::{info, warn};
 use bms_ble::link::Misses;
 use bms_core::BatteryState;
-use defmt::{info, warn};
 
 use super::session::{Link, LinkError, Listener, on_data, receive};
 
@@ -78,7 +78,7 @@ pub async fn run(
         if layout.is_none() {
             layout = Layout::detect(f, hint);
             match layout {
-                Some(l) => info!("JK: frame layout {}", l),
+                Some(l) => info!("JK: frame layout {:?}", l),
                 None => {
                     warn!("JK: cell data looks implausible, skipping frame");
                     continue;

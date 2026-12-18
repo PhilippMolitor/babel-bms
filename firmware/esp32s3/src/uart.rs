@@ -6,7 +6,6 @@
 
 use bms_console::{LinkSettings, LinkState};
 use bms_uart::{BAUD, Poller};
-use defmt::{info, warn};
 use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::Async;
@@ -15,6 +14,7 @@ use esp_hal::uart::{Config, Uart};
 
 use crate::ble::{on_data, set_state};
 use crate::link;
+use crate::log::{info, warn};
 
 /// Time between two polls.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -30,7 +30,7 @@ pub async fn uart_task(uart: UART1<'static>, tx: GPIO6<'static>, rx: GPIO7<'stat
     let mut uart = match Uart::new(uart, config) {
         Ok(u) => u.with_tx(tx).with_rx(rx).into_async(),
         Err(e) => {
-            warn!("UART init failed: {}, no wired BMS link", e);
+            warn!("UART init failed: {:?}, no wired BMS link", e);
             return;
         }
     };
@@ -52,7 +52,7 @@ pub async fn uart_task(uart: UART1<'static>, tx: GPIO6<'static>, rx: GPIO7<'stat
 enum Never {}
 
 async fn poll(uart: &mut Uart<'static, Async>, s: LinkSettings) -> Never {
-    info!("UART: polling a {} BMS", s.protocol);
+    info!("UART: polling a {} BMS", s.protocol.as_str());
     set_state(LinkState::Connecting);
     let mut poller = Poller::new(s.protocol);
     let mut misses: u8 = 0;
@@ -78,7 +78,7 @@ async fn poll(uart: &mut Uart<'static, Async>, s: LinkSettings) -> Never {
                             }
                         }
                         // Framing, parity or overflow: skip and keep reading.
-                        Err(e) => warn!("UART: read error {}", e),
+                        Err(e) => warn!("UART: read error {:?}", e),
                     }
                 }
             };

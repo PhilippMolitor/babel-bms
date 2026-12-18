@@ -11,7 +11,7 @@
 | GPIO7 | BMS UART RX, through the isolator from the BMS's TX (wired link only) |
 | GPIO48 (SuperMini), GPIO38 (DevKitC-1 v1.1) | WS2812 status LED (on the board) |
 | GPIO0 | BOOT button: hold 3 s to forget the paired BMS |
-| GPIO43 | UART0 TX: debug log (defmt, 115200 baud; on the DevKitC-1 also its port marked UART) |
+| GPIO43 | UART0 TX: debug log (defmt, 115200 baud; on the DevKitC-1 also its port marked UART); the setup app shows the log without it |
 
 Pins are set in `firmware/esp32s3/src/main.rs`, the LED per board in `firmware/esp32s3/src/board.rs`.
 

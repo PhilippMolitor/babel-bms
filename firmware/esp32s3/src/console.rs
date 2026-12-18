@@ -6,16 +6,19 @@
 //!   by the board (`web.rs`, through a [`Session`]).
 //!
 //! Commands that need the radio are handed to the BLE task over [`COMMANDS`],
-//! CAN settings go to the CAN task, link settings to `link.rs`. Replies and status changes go to every
-//! open link; `DATA` lines only to the links that asked with `WATCH`.
+//! CAN settings go to the CAN task, link settings to `link.rs`. Replies and
+//! status changes go to every open link; `DATA` lines only to the links that
+//! asked with `WATCH`, and the firmware log (`log.rs`) only to the links that
+//! asked with `LOG`.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use bms_console::log::{Level, LogLine, MsgWriter};
 use bms_console::{Command, Line, LineReader, LinkState, Name, Reply, Status};
 use core::cell::RefCell;
-use defmt::{debug, info};
+use defmt::debug;
 use embassy_futures::join::join3;
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either3, select3};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -24,6 +27,7 @@ use embassy_time::{Duration, Ticker, Timer};
 use embassy_usb::class::cdc_acm::device::{CdcAcmClass, Sender};
 
 use crate::UsbDriver;
+use crate::log::info;
 
 /// Full-speed bulk packet size of the serial port.
 const MAX_PACKET: u16 = 64;
@@ -46,6 +50,10 @@ static OUT: [Channel<CriticalSectionRawMutex, Line, 8>; 2] = [Channel::new(), Ch
 static OPEN: [AtomicBool; 2] = [AtomicBool::new(true), AtomicBool::new(false)];
 /// Whether a link asked for `DATA` lines.
 static WATCH: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// Whether a link asked for the firmware log.
+static LOG: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// Each link's place in the firmware log (see `bms_console::LogRing`).
+static LOG_CURSOR: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 /// Bumped by every new WiFi session; older ones end (newest browser wins).
 static WIFI_SESSION: AtomicU32 = AtomicU32::new(0);
 
@@ -118,11 +126,18 @@ fn handle(line: &str, sink: Sink) {
                     _ => "ble",
                 }),
                 board: name(crate::board::NAME),
+                logs: true,
             },
         ),
         Command::Status => reply_to(sink, Reply::Status(status())),
         Command::Watch(on) => {
             WATCH[sink as usize].store(on, Ordering::Relaxed);
+            reply_to(sink, Reply::Ok);
+        }
+        Command::Log(on) => {
+            // From the oldest line kept: the page sees what happened before it opened.
+            LOG_CURSOR[sink as usize].store(crate::log::oldest(), Ordering::Relaxed);
+            LOG[sink as usize].store(on, Ordering::Relaxed);
             reply_to(sink, Reply::Ok);
         }
         // Download mode is the ROM's USB port: useless from the hotspot.
@@ -169,6 +184,7 @@ impl Session {
         };
         OUT[sink as usize].clear();
         WATCH[sink as usize].store(false, Ordering::Relaxed);
+        LOG[sink as usize].store(false, Ordering::Relaxed);
         OPEN[sink as usize].store(true, Ordering::Relaxed);
         Self {
             sink,
@@ -195,27 +211,69 @@ impl Session {
     /// The next line for the client, or `None` once a newer client took
     /// over. Cancel-safe: no line is lost when the future is dropped.
     pub async fn next_line(&mut self) -> Option<Line> {
+        let i = self.sink as usize;
         loop {
             if self.superseded() {
                 return None;
             }
-            match select(OUT[self.sink as usize].receive(), self.ticker.next()).await {
-                Either::First(l) => return Some(l),
-                Either::Second(()) => {
-                    if !WATCH[self.sink as usize].load(Ordering::Relaxed) {
+            // Replies first: a burst of log lines mustn't hold them up.
+            if let Ok(l) = OUT[i].try_receive() {
+                return Some(l);
+            }
+            if let Some(l) = self.next_log_line() {
+                return Some(l);
+            }
+            match select3(
+                OUT[i].receive(),
+                self.ticker.next(),
+                crate::log::NEW[i].wait(),
+            )
+            .await
+            {
+                Either3::First(l) => return Some(l),
+                Either3::Second(()) => {
+                    if !WATCH[i].load(Ordering::Relaxed) {
                         continue;
                     }
                     if let Some(s) = crate::current() {
                         return Some(Reply::Data(s).to_line());
                     }
                 }
+                // Read on the next turn of the loop.
+                Either3::Third(()) => {}
             }
         }
+    }
+
+    /// The next firmware log line this link hasn't had, if it asked for them.
+    fn next_log_line(&self) -> Option<Line> {
+        let i = self.sink as usize;
+        if !LOG[i].load(Ordering::Relaxed) {
+            return None;
+        }
+        let read = crate::log::read(LOG_CURSOR[i].load(Ordering::Relaxed))?;
+        let line = if read.skipped > 0 {
+            // Say so, then send the line on the next call.
+            LOG_CURSOR[i].store(read.cursor.wrapping_sub(1), Ordering::Relaxed);
+            LogLine {
+                ms: read.line.ms,
+                level: Level::Warn,
+                msg: MsgWriter::format(format_args!(
+                    "({} log lines dropped: the link was too slow)",
+                    read.skipped
+                )),
+            }
+        } else {
+            LOG_CURSOR[i].store(read.cursor, Ordering::Relaxed);
+            read.line
+        };
+        Some(Reply::Log(line).to_line())
     }
 
     /// The client stopped listening (USB: the port was closed).
     pub fn pause(&self) {
         WATCH[self.sink as usize].store(false, Ordering::Relaxed);
+        LOG[self.sink as usize].store(false, Ordering::Relaxed);
     }
 }
 
@@ -224,6 +282,7 @@ impl Drop for Session {
         if !self.superseded() {
             OPEN[self.sink as usize].store(false, Ordering::Relaxed);
             WATCH[self.sink as usize].store(false, Ordering::Relaxed);
+            LOG[self.sink as usize].store(false, Ordering::Relaxed);
         }
     }
 }
