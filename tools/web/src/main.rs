@@ -4,7 +4,7 @@
 //!   over its USB serial port (Web Serial): the board scans for BMSes over
 //!   Bluetooth, pairs with the chosen one and its PIN, streams live data and
 //!   takes the VESC CAN settings.
-//! - Installs firmware from the GitHub Releases mirrored next to this page:
+//! - Installs firmware from the latest GitHub Release, served next to this page:
 //!   the board restarts into the ESP32-S3 ROM download mode and esptool-js
 //!   writes the image (`src/platform.js`).
 
@@ -23,7 +23,8 @@ use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-/// Written by the Pages workflow from the GitHub Releases.
+/// Written by `cargo xtask dist` for each release; the Pages build serves the
+/// latest release's copy (`.github/workflows/pages.yml`).
 const INDEX_URL: &str = "firmware/index.json";
 
 #[wasm_bindgen(module = "/src/platform.js")]
@@ -82,7 +83,7 @@ struct TargetEntry {
     target: String,
     #[serde(default)]
     description: String,
-    /// Path of the mirrored image, relative to this page.
+    /// Path of the image, relative to this page.
     path: String,
     /// Flash address the image goes to.
     #[serde(default)]
@@ -957,11 +958,20 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_mirrored_index() {
-        let json = r#"{"repo":"o/babel-bms","releases":[{"tag":"v0.2.0","url":"u","targets":[
-            {"target":"esp32s3-supermini","path":"firmware/v0.2.0/babel-bms-esp32s3-supermini.bin","offset":0}]}]}"#;
+    fn reads_the_index_xtask_dist_writes() {
+        // As written by `index_json` in xtask/src/firmware.rs.
+        let json = r#"{"repo": "o/babel-bms", "releases": [{
+  "tag": "v0.2.0", "prerelease": false, "url": "https://github.com/o/babel-bms/releases/tag/v0.2.0", "targets": [
+    {"target": "esp32s3-supermini", "description": "SuperMini", "chip": "esp32s3", "offset": 0, "path": "firmware/babel-bms-esp32s3-supermini.bin"}
+  ]
+}]}
+"#;
         let i: Index = serde_json::from_str(json).unwrap();
         assert_eq!(i.releases[0].targets[0].offset, 0);
         assert_eq!(i.releases[0].targets[0].target, "esp32s3-supermini");
+        assert_eq!(
+            i.releases[0].targets[0].path,
+            "firmware/babel-bms-esp32s3-supermini.bin"
+        );
     }
 }

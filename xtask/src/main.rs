@@ -28,7 +28,7 @@ firmware (ESP32-S3):
   build                    release build of the firmware ELF
   flash                    build and flash over USB (espflash)
   image [--board B] [--out F]  merged image for offset 0, as the web app flashes it
-  dist [--out DIR]         every board's image + targets.json, for a release
+  dist [--out DIR]         every board's image + index.json, for a release
   boards                   list the boards";
 
 fn main() -> ExitCode {

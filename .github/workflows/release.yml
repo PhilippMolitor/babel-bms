@@ -55,7 +55,7 @@ jobs:
           fi
       # The github-pages environment only deploys from main, and a release
       # made with the workflow token triggers no workflows, so start the
-      # Pages build on main explicitly. It mirrors the new release files.
+      # Pages build on main explicitly. It downloads the latest release's files.
       - name: Refresh the web app
         env:
           GH_TOKEN: ${{ github.token }}
