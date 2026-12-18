@@ -5,7 +5,6 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 ## Web app
 
 - **WEB-1 On-board web UI over a WiFi hotspot (L).** Phil wants the same web app served by the board: a quick triple reset starts an access point, the page talks to the board over a WebSocket with the same line protocol (`tools/web/src/platform.js` already hides the link behind one shape). Config and firmware updates must both work there: updates write the other OTA slot (`partitions.csv` already has two) and switch `otadata`. The `web` partition is reserved for the page's assets.
-- **WEB-2 Visual revamp (M).** The web app works but looks technical. Make it look like a finished product: layout, type, states, live data presentation.
 
 ## Firmware
 

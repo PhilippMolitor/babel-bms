@@ -290,15 +290,176 @@ fn pair_error(e: PairError) -> &'static str {
 
 fn state_label(s: LinkState) -> &'static str {
     match s {
-        LinkState::Idle => "not paired",
-        LinkState::Discovering => "looking for a BMS",
-        LinkState::Scanning => "scanning",
-        LinkState::Pairing => "pairing",
-        LinkState::Connecting => "connecting to the BMS",
-        LinkState::Connected => "connected",
-        LinkState::Locked => "BMS is password protected: pair again with its PIN",
-        LinkState::Uart => "wired UART",
+        LinkState::Idle => "Not paired",
+        LinkState::Discovering => "Looking for a BMS",
+        LinkState::Scanning => "Scanning",
+        LinkState::Pairing => "Pairing",
+        LinkState::Connecting => "Connecting to the BMS",
+        LinkState::Connected => "Connected",
+        LinkState::Locked => "Password protected",
+        LinkState::Uart => "Wired UART",
     }
+}
+
+/// How a state reads at a glance: the colour of its dot or badge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Good,
+    Busy,
+    Warn,
+    Bad,
+    Muted,
+}
+
+impl Tone {
+    fn class(self) -> &'static str {
+        match self {
+            Tone::Good => "good",
+            Tone::Busy => "busy",
+            Tone::Warn => "warn",
+            Tone::Bad => "bad",
+            Tone::Muted => "muted",
+        }
+    }
+}
+
+fn state_tone(s: LinkState) -> Tone {
+    match s {
+        LinkState::Connected | LinkState::Uart => Tone::Good,
+        LinkState::Discovering
+        | LinkState::Scanning
+        | LinkState::Pairing
+        | LinkState::Connecting => Tone::Busy,
+        LinkState::Locked => Tone::Warn,
+        LinkState::Idle => Tone::Muted,
+    }
+}
+
+/// Line icons (24 × 24, stroked), drawn inline so the page needs no assets.
+fn icon(name: &'static str) -> impl IntoView {
+    let d = match name {
+        "plug" => "M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8z",
+        "bluetooth" => "m7 7 10 10-5 5V2l5 5L7 17",
+        "battery" => {
+            "M5 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM22 11v2"
+        }
+        "bolt" => "M13 2 4 14h8l-1 8 9-12h-8z",
+        "chip" => {
+            "M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM10 10h4v4h-4zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3"
+        }
+        "bus" => "M2 9h20M2 15h20M7 9V4M17 9V4M12 15v5M5 4h4M15 4h4M10 20h4",
+        "thermo" => "M14 14.76V4a2 2 0 0 0-4 0v10.76a4 4 0 1 0 4 0z",
+        "download" => "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3",
+        "check" => "M20 6 9 17l-5-5",
+        "alert" => {
+            "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"
+        }
+        "search" => "m21 21-4.3-4.3M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z",
+        "terminal" => "m4 17 6-6-6-6M12 19h8",
+        "external" => {
+            "M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"
+        }
+        "lock" => {
+            "M6 11h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zM8 11V7a4 4 0 0 1 8 0v4"
+        }
+        "unlink" => {
+            "M18.8 13.4 21 11.2a5 5 0 0 0-7.1-7.1l-2.2 2.2M5.2 10.6 3 12.8a5 5 0 0 0 7.1 7.1l2.2-2.2M8 2v3M2 8h3M16 22v-3M22 16h-3"
+        }
+        "x" => "M18 6 6 18M6 6l12 12",
+        "info" => "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01",
+        _ => "",
+    };
+    view! {
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d=d />
+        </svg>
+    }
+}
+
+/// The BabelBMS mark: a battery cell, drawn in the current text colour.
+fn logo() -> impl IntoView {
+    view! {
+        <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="6" width="16" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2" />
+            <path d="M21.5 10.5v3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <rect x="6" y="9" width="4" height="6" rx="1" fill="currentColor" />
+            <rect x="11.5" y="9" width="4" height="6" rx="1" fill="currentColor" opacity="0.45" />
+        </svg>
+    }
+}
+
+/// Signal strength as 1 to 4 bars.
+fn signal_bars(rssi: i8) -> usize {
+    match rssi {
+        r if r >= -60 => 4,
+        r if r >= -70 => 3,
+        r if r >= -80 => 2,
+        _ => 1,
+    }
+}
+
+/// Time to empty while discharging, or to full while charging, from the
+/// BMS's own capacity and current. `None` while idle or beyond 99 h.
+fn time_left(s: &BatteryState) -> Option<(bool, u32)> {
+    let ma = s.current_ma.unsigned_abs();
+    if ma == 0 {
+        return None;
+    }
+    let (to_full, mah) = if s.is_charging() {
+        (true, s.full_charge_mah.saturating_sub(s.remaining_mah))
+    } else if s.is_discharging() {
+        (false, s.remaining_mah)
+    } else {
+        return None;
+    };
+    let minutes = u64::from(mah) * 60 / u64::from(ma);
+    (minutes <= 99 * 60).then_some((to_full, minutes as u32))
+}
+
+fn fmt_minutes(m: u32) -> String {
+    match (m / 60, m % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m:02} min"),
+    }
+}
+
+fn soc_tone(soc: u8) -> Tone {
+    match soc {
+        0..=15 => Tone::Bad,
+        16..=30 => Tone::Warn,
+        _ => Tone::Good,
+    }
+}
+
+/// Cell spread, in mV, that still counts as balanced or acceptable.
+fn spread_tone(delta_mv: u16) -> Tone {
+    match delta_mv {
+        0..=20 => Tone::Good,
+        21..=60 => Tone::Warn,
+        _ => Tone::Bad,
+    }
+}
+
+/// The cell chart plots each cell's deviation from the pack's mean cell
+/// voltage. Returns the mean in mV and the half-height of the axis in mV:
+/// the smallest round step that holds the largest deviation, at least 10 mV
+/// so a balanced pack reads as level instead of magnifying noise.
+fn cell_axis(cells: &[u16]) -> Option<(f64, u16)> {
+    if cells.is_empty() {
+        return None;
+    }
+    let mean = cells.iter().map(|&c| f64::from(c)).sum::<f64>() / cells.len() as f64;
+    let worst = cells
+        .iter()
+        .map(|&c| (f64::from(c) - mean).abs())
+        .fold(0.0, f64::max);
+    let half = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000]
+        .into_iter()
+        .find(|&s| f64::from(s) >= worst)
+        .unwrap_or(5000);
+    Some((mean, half))
 }
 
 #[component]
@@ -348,70 +509,108 @@ fn App() -> impl IntoView {
 
     let connected = move || matches!(ui.conn.get(), Conn::Connected { .. });
     let ble = move || matches!(ui.conn.get(), Conn::Connected { link, .. } if link == "ble");
+    let repo = move || match index.get() {
+        Some(Ok(i)) if !i.repo.is_empty() => Some(format!("https://github.com/{}", i.repo)),
+        _ => None,
+    };
 
     view! {
-        <main>
-            <h1>"BabelBMS setup"</h1>
-            <p class="lead">
-                "Connect the board with USB to pair it with your BMS, set up the VESC CAN link, check the live data and update its firmware. "
-                "Works in Chrome and Edge on Windows, macOS and Linux."
-            </p>
+        <header class="topbar">
+            <div class="topbar-inner">
+                <a class="brand" href="./">{logo()}"BabelBMS"</a>
+                <div class="topbar-right">
+                    {move || match ui.conn.get() {
+                        Conn::Disconnected => view! {
+                            <span class="conn"><i class="dot muted"></i>"No board"</span>
+                        }.into_any(),
+                        Conn::Connecting => view! {
+                            <span class="conn"><i class="dot busy"></i>"Connecting…"</span>
+                        }.into_any(),
+                        Conn::Silent => view! {
+                            <span class="conn"><i class="dot warn"></i>"Board not answering"</span>
+                            <button class="btn quiet" on:click=disconnect>"Disconnect"</button>
+                        }.into_any(),
+                        Conn::Connected { version, link } => view! {
+                            <span class="conn">
+                                <i class="dot good"></i>
+                                <span>"Board " {version}</span>
+                                <span class="conn-sub">{if link == "ble" { "Bluetooth" } else { "wired UART" }}</span>
+                            </span>
+                            <button class="btn quiet" on:click=disconnect>"Disconnect"</button>
+                        }.into_any(),
+                    }}
+                </div>
+            </div>
+        </header>
+
+        <main class="page">
             {(!serial_available()).then(|| view! {
-                <p class="error">"This browser can't talk to USB serial devices. Open this page in Chrome or Edge."</p>
+                <div class="alert bad">
+                    {icon("alert")}
+                    <p><b>"This browser can't reach USB devices."</b>
+                    " Open this page in Chrome or Edge on a computer to set up a board."</p>
+                </div>
+            })}
+            {move || (!ui.error.get().is_empty()).then(|| view! {
+                <div class="alert bad" role="alert">
+                    {icon("alert")}
+                    <p>{ui.error.get()}</p>
+                    <button class="btn quiet" on:click=move |_| ui.error.set(String::new())>"Dismiss"</button>
+                </div>
             })}
 
-            <section>
-                <h2>"Board"</h2>
-                {move || match ui.conn.get() {
-                    Conn::Disconnected => view! {
+            {move || match ui.conn.get() {
+                Conn::Connected { .. } => ().into_any(),
+                Conn::Silent => view! {
+                    <div class="intro">
+                        <h1>"The board doesn't answer"</h1>
                         <p>
-                            <button class="primary" on:click=connect disabled=!serial_available()>"Connect board…"</button>
-                            <span class="hint">" Pick “BabelBMS Battery” in the list."</span>
+                            "Its USB port opened, but the firmware didn't reply. It is probably older than the setup feature. "
+                            "Install the latest firmware below, then connect again."
                         </p>
-                    }.into_any(),
-                    Conn::Connecting => view! { <p>"Connecting…"</p> }.into_any(),
-                    Conn::Silent => view! {
-                        <p class="error">
-                            "The board doesn't answer. Its firmware is probably older than the setup feature: update it below."
-                        </p>
-                        <button on:click=disconnect>"Disconnect"</button>
-                    }.into_any(),
-                    Conn::Connected { version, link } => view! {
-                        <p class="ok">
-                            "Connected: firmware " {version} ", " {if link == "ble" { "Bluetooth" } else { "wired UART" }} " build. "
-                            <button on:click=disconnect>"Disconnect"</button>
-                        </p>
-                        {move || ui.status.get().map(|s| view! {
+                    </div>
+                }.into_any(),
+                c => {
+                    let busy = c == Conn::Connecting;
+                    view! {
+                        <div class="intro">
+                            <h1>"Connect your board"</h1>
                             <p>
-                                "Status: " <b>{state_label(s.state)}</b>
-                                {s.paired.map(|(kind, addr)| format!(
-                                    ". Paired with the {} BMS {}{}.",
-                                    kind_label(kind),
-                                    DisplayAddr(addr),
-                                    if s.pin { " (PIN saved)" } else { "" }
-                                ))}
+                                "Plug the BabelBMS board into this computer with a USB data cable. "
+                                "From here you pair it with your BMS, set up the VESC link, watch the pack and update the firmware."
                             </p>
-                        })}
-                    }.into_any(),
-                }}
-            </section>
+                            <button class="btn primary" on:click=connect disabled=!serial_available() || busy>
+                                {icon("plug")}
+                                {if busy { "Connecting…" } else { "Connect board" }}
+                            </button>
+                            <p class="hint">"The browser lists USB devices: pick “BabelBMS Battery”."</p>
+                        </div>
+                    }.into_any()
+                }
+            }}
 
-            <Show when=ble>
-                <Pairing ui=ui />
-            </Show>
             <Show when=connected>
-                <CanPanel ui=ui />
                 <LiveData ui=ui />
+                <Show when=ble>
+                    <Pairing ui=ui />
+                </Show>
+                <CanPanel ui=ui />
             </Show>
             <Firmware ui=ui index=index />
 
-            {move || (!ui.error.get().is_empty()).then(|| view! { <p class="error">{ui.error.get()}</p> })}
-
-            <details>
-                <summary>"Board messages"</summary>
-                <pre class="log">{move || ui.log.get().join("\n")}</pre>
+            <details class="log">
+                <summary>"Board messages" <span class="count">{move || ui.log.get().len()}</span></summary>
+                <pre>{move || {
+                    let l = ui.log.get();
+                    if l.is_empty() { "Nothing yet.".to_string() } else { l.join("\n") }
+                }}</pre>
             </details>
         </main>
+
+        <footer class="footer">
+            <span>"BabelBMS: JBD and JK battery data for your computer and your VESC."</span>
+            {move || repo().map(|r| view! { <a href=r target="_blank" rel="noopener">"Source"</a> })}
+        </footer>
     }
 }
 
@@ -445,7 +644,7 @@ fn Pairing(ui: Ui) -> impl IntoView {
             }
         };
         ui.pair.set(PairUi::Busy(format!(
-            "Connecting to {} and checking that it answers… (up to 45 s)",
+            "Connecting to {} and checking that it answers. This can take up to 45 seconds.",
             if d.name.is_empty() {
                 DisplayAddr(d.addr).to_string()
             } else {
@@ -459,68 +658,96 @@ fn Pairing(ui: Ui) -> impl IntoView {
             pin,
         });
     };
+    let paired = move || ui.status.get().and_then(|s| s.paired);
 
     view! {
-        <section>
-            <h2>"Pair with your BMS"</h2>
-            <p class="hint">
-                "Close the Xiaoxiang or JK app first: a BMS accepts one Bluetooth connection at a time."
-            </p>
-            <div class="row">
-                <button class="primary" on:click=scan disabled=move || ui.scanning.get()>
-                    {move || if ui.scanning.get() { "Scanning…" } else { "Scan for BMSes" }}
-                </button>
-                <label>
-                    "PIN (JBD, if it has one) "
-                    <input
-                        class="pin"
-                        maxlength="16"
-                        autocomplete="off"
-                        placeholder="none"
-                        prop:value=move || pin.get()
-                        on:input=move |ev| pin.set(event_target_value(&ev))
-                    />
-                </label>
-                <button on:click=forget>"Forget pairing"</button>
+        <section class="section">
+            <div class="section-head">
+                <h2>"Bluetooth pairing"</h2>
+                <p>"The board reads one BMS. Close the Xiaoxiang or JK phone app first: a BMS takes one Bluetooth connection at a time."</p>
             </div>
-            <p class="hint">"Without a PIN the board tries the factory PINs 123456, 123123 and 000000. JK BMSes need no PIN."</p>
-            {move || {
-                let list = ui.devices.get();
-                (!list.is_empty()).then(|| view! {
-                    <table>
-                        <thead><tr><th>"Name"</th><th>"Type"</th><th>"Signal"</th><th>"Address"</th><th></th></tr></thead>
-                        <tbody>
-                            {list.into_iter().map(|d| {
-                                let paired = ui.status.get().and_then(|s| s.paired).map(|(_, a)| a) == Some(d.addr);
-                                let dev = d.clone();
-                                view! {
-                                    <tr class:paired=paired>
-                                        <td>{if d.name.is_empty() { "(no name)".to_string() } else { d.name.clone() }}</td>
-                                        <td>{kind_label(d.kind)}</td>
-                                        <td>{format!("{} dBm", d.rssi)}</td>
-                                        <td class="mono">{DisplayAddr(d.addr).to_string()}</td>
-                                        <td>
-                                            <button
-                                                disabled=move || matches!(ui.pair.get(), PairUi::Busy(_))
-                                                on:click=move |_| pair_with(dev.clone())
-                                            >{if paired { "Pair again" } else { "Pair" }}</button>
-                                        </td>
-                                    </tr>
-                                }
-                            }).collect_view()}
-                        </tbody>
-                    </table>
-                })
-            }}
-            {move || (!ui.scanning.get() && ui.devices.get().is_empty() && ui.log.get().iter().any(|l| l.starts_with("SCAN count=0"))).then(|| view! {
-                <p>"No JBD or JK BMS found. Is it awake (some sleep until current flows) and in range?"</p>
-            })}
-            {move || match ui.pair.get() {
-                PairUi::None => ().into_any(),
-                PairUi::Busy(m) => view! { <p class="notice">{m}</p> }.into_any(),
-                PairUi::Done(m) => view! { <p class="ok">{m}</p> }.into_any(),
-                PairUi::Failed(m) => view! { <p class="error">{m}</p> }.into_any(),
-            }}
+            <div class="section-body">
+                <div class="row">
+                    <span class="row-label">"Paired with"</span>
+                    {move || match paired() {
+                        Some((kind, addr)) => view! {
+                            <span class="row-value">
+                                {kind_label(kind)} " " <span class="num">{DisplayAddr(addr).to_string()}</span>
+                                {ui.status.get().is_some_and(|s| s.pin).then_some(", PIN saved")}
+                            </span>
+                            <button class="btn quiet" on:click=forget>"Forget"</button>
+                        }.into_any(),
+                        None => view! { <span class="row-value muted-text">"Nothing yet"</span> }.into_any(),
+                    }}
+                </div>
+
+                <div class="toolbar">
+                    <button class="btn" on:click=scan disabled=move || ui.scanning.get()>
+                        {move || if ui.scanning.get() {
+                            view! { <span class="spinner"></span>"Scanning…" }.into_any()
+                        } else {
+                            view! { {icon("search")}"Scan for BMSes" }.into_any()
+                        }}
+                    </button>
+                    <label class="field inline">
+                        <span>"JBD PIN"</span>
+                        <input
+                            class="pin num"
+                            maxlength="16"
+                            autocomplete="off"
+                            placeholder="factory PINs"
+                            prop:value=move || pin.get()
+                            on:input=move |ev| pin.set(event_target_value(&ev))
+                        />
+                    </label>
+                </div>
+                <p class="hint">"Leave the PIN empty and the board tries 123456, 123123 and 000000. JK needs none."</p>
+
+                {move || {
+                    let list = ui.devices.get();
+                    (!list.is_empty()).then(|| view! {
+                        <table class="table">
+                            <thead><tr><th>"Name"</th><th>"Type"</th><th>"Signal"</th><th class="hide-sm">"Address"</th><th></th></tr></thead>
+                            <tbody>
+                                {list.into_iter().map(|d| {
+                                    let is_paired = paired().map(|(_, a)| a) == Some(d.addr);
+                                    let bars = signal_bars(d.rssi);
+                                    let dev = d.clone();
+                                    view! {
+                                        <tr class:current=is_paired>
+                                            <td>{if d.name.is_empty() { "Unnamed".to_string() } else { d.name.clone() }}</td>
+                                            <td>{kind_label(d.kind)}</td>
+                                            <td>
+                                                <span class="bars" aria-hidden="true">
+                                                    {(1..=4).map(|i| view! { <i class:on=i <= bars></i> }).collect_view()}
+                                                </span>
+                                                <span class="num muted-text">{format!(" {} dBm", d.rssi)}</span>
+                                            </td>
+                                            <td class="num hide-sm">{DisplayAddr(d.addr).to_string()}</td>
+                                            <td class="cell-action">
+                                                <button
+                                                    class="btn"
+                                                    disabled=move || matches!(ui.pair.get(), PairUi::Busy(_))
+                                                    on:click=move |_| pair_with(dev.clone())
+                                                >{if is_paired { "Pair again" } else { "Pair" }}</button>
+                                            </td>
+                                        </tr>
+                                    }
+                                }).collect_view()}
+                            </tbody>
+                        </table>
+                    })
+                }}
+                {move || (!ui.scanning.get() && ui.devices.get().is_empty() && ui.log.get().iter().any(|l| l.starts_with("SCAN count=0"))).then(|| view! {
+                    <p class="status warn">{icon("info")}"No JBD or JK BMS found. Is it awake (some sleep until current flows) and in range?"</p>
+                })}
+                {move || match ui.pair.get() {
+                    PairUi::None => ().into_any(),
+                    PairUi::Busy(m) => view! { <p class="status busy"><span class="spinner"></span>{m}</p> }.into_any(),
+                    PairUi::Done(m) => view! { <p class="status good">{icon("check")}{m}</p> }.into_any(),
+                    PairUi::Failed(m) => view! { <p class="status bad">{icon("alert")}{m}</p> }.into_any(),
+                }}
+            </div>
         </section>
     }
 }
@@ -529,50 +756,173 @@ fn fmt_milli(v: i64, unit: &str) -> String {
     format!("{:.2} {unit}", v as f64 / 1000.0)
 }
 
+/// Every cell in one chart: a column per cell, up or down from the pack's
+/// mean, with the lowest and highest labelled. Hover shows each cell's
+/// voltage; the table below the chart lists them all.
+fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
+    let Some((mean, half)) = cell_axis(cells) else {
+        return ().into_any();
+    };
+    let lo = cells.iter().copied().min().unwrap_or_default();
+    let hi = cells.iter().copied().max().unwrap_or_default();
+    let delta = hi - lo;
+    let lo_at = cells.iter().position(|&c| c == lo).unwrap_or_default();
+    let hi_at = cells.iter().position(|&c| c == hi).unwrap_or_default();
+    // Share of the plot's half-height a deviation covers, clamped to the plot.
+    let pct = |mv: u16| ((f64::from(mv) - mean) / f64::from(half) * 50.0).clamp(-50.0, 50.0);
+    let ticks = [
+        i32::from(half),
+        i32::from(half) / 2,
+        0,
+        -i32::from(half) / 2,
+        -i32::from(half),
+    ];
+    let tone = spread_tone(delta);
+    view! {
+        <div class="cells">
+            <div class="cells-head">
+                <h3>"Cells"</h3>
+                <p class="cells-summary">
+                    <span>{cells.len()} " in series"</span>
+                    <span>"mean " <b class="num">{format!("{:.3} V", mean / 1000.0)}</b></span>
+                    <span>"spread " <b class=format!("num spread {}", tone.class())>{format!("{delta} mV")}</b></span>
+                </p>
+            </div>
+            <div class="chart" role="img"
+                aria-label=format!("{} cells from {:.3} V to {:.3} V, spread {delta} mV", cells.len(), f64::from(lo) / 1000.0, f64::from(hi) / 1000.0)>
+                <div class="chart-axis" aria-hidden="true">
+                    {ticks.iter().map(|t| view! {
+                        <span style=format!("top:{}%", 50.0 - f64::from(*t) / f64::from(half) * 50.0)>
+                            {if *t == 0 { "mean".to_string() } else if *t == i32::from(half) { format!("{t:+} mV") } else { format!("{t:+}") }}
+                        </span>
+                    }).collect_view()}
+                </div>
+                <div class="chart-plot">
+                    {ticks.iter().map(|t| view! {
+                        <i class="grid" class:zero=*t == 0 style=format!("top:{}%", 50.0 - f64::from(*t) / f64::from(half) * 50.0)></i>
+                    }).collect_view()}
+                    <div class="cols" style=format!("--n:{}", cells.len())>
+                        {cells.iter().enumerate().map(|(i, &mv)| {
+                            let p = pct(mv);
+                            let (top, height) = if p >= 0.0 { (50.0 - p, p) } else { (50.0, -p) };
+                            let label = (i == lo_at || i == hi_at) && delta > 0;
+                            view! {
+                                <div class="col" tabindex="0" title=format!("Cell {}: {:.3} V ({:+.0} mV)", i + 1, f64::from(mv) / 1000.0, f64::from(mv) - mean)>
+                                    <i class="bar" class:down=p < 0.0 style=format!("top:{top:.2}%;height:max({height:.2}%, 1px)")></i>
+                                    {label.then(|| view! {
+                                        <span class="bar-label" class:below=p < 0.0
+                                            style={if p >= 0.0 { format!("bottom:{:.2}%", 50.0 + p) } else { format!("top:{:.2}%", 50.0 - p) }}>
+                                            {format!("{:.3}", f64::from(mv) / 1000.0)}
+                                        </span>
+                                    })}
+                                </div>
+                            }
+                        }).collect_view()}
+                    </div>
+                </div>
+                <div class="chart-x" class:dense={cells.len() > 12} aria-hidden="true" style=format!("--n:{}", cells.len())>
+                    {(1..=cells.len()).map(|i| view! { <span>{i}</span> }).collect_view()}
+                </div>
+            </div>
+            <details class="cells-table">
+                <summary>"Show as a table"</summary>
+                <table class="table compact">
+                    <thead><tr><th>"Cell"</th><th>"Voltage"</th><th>"From mean"</th></tr></thead>
+                    <tbody>
+                        {cells.iter().enumerate().map(|(i, &mv)| view! {
+                            <tr>
+                                <td class="num">{i + 1}</td>
+                                <td class="num">{format!("{:.3} V", f64::from(mv) / 1000.0)}</td>
+                                <td class="num">{format!("{:+.0} mV", f64::from(mv) - mean)}</td>
+                            </tr>
+                        }).collect_view()}
+                    </tbody>
+                </table>
+            </details>
+        </div>
+    }
+    .into_any()
+}
+
 #[component]
 fn LiveData(ui: Ui) -> impl IntoView {
+    let link = move || ui.status.get().map(|s| s.state);
+    let paired = move || ui.status.get().and_then(|s| s.paired);
     view! {
-        <section>
-            <h2>"Live data"</h2>
+        <section class="panel">
+            <div class="panel-head">
+                <h2>"Battery"</h2>
+                {move || link().map(|s| view! {
+                    <span class="conn">
+                        <i class=format!("dot {}", state_tone(s).class())></i>
+                        {state_label(s)}
+                        {paired().map(|(kind, addr)| view! {
+                            <span class="conn-sub">{kind_label(kind)} " " <span class="num">{DisplayAddr(addr).to_string()}</span></span>
+                        })}
+                    </span>
+                })}
+            </div>
             {move || match ui.data.get() {
-                None => view! { <p class="hint">"No data from the BMS yet."</p> }.into_any(),
+                None => match link() {
+                    Some(LinkState::Idle) => view! {
+                        <p class="empty">"No BMS paired. Scan below and pick yours; its live data then shows here."</p>
+                    }.into_any(),
+                    Some(LinkState::Locked) => view! {
+                        <p class="empty">"The BMS is password protected. Pair it again below with its PIN."</p>
+                    }.into_any(),
+                    _ => view! {
+                        <div class="skeleton" aria-label="Waiting for the BMS">
+                            <i style="width:9rem;height:3.5rem"></i>
+                            <i style="width:100%;height:6px"></i>
+                            <i style="width:70%"></i>
+                            <i style="width:100%;height:9rem"></i>
+                        </div>
+                    }.into_any(),
+                },
                 Some(s) => {
                     let watts = s.voltage_mv as f64 * s.current_ma as f64 / 1e6;
-                    let min = s.cell_mv.iter().min().copied();
-                    let max = s.cell_mv.iter().max().copied();
+                    let state = if s.is_charging() {
+                        "Charging"
+                    } else if s.is_discharging() {
+                        "Discharging"
+                    } else {
+                        "Idle"
+                    };
+                    let left = time_left(&s).map(|(to_full, m)| {
+                        format!("{} {}", fmt_minutes(m), if to_full { "to full" } else { "left" })
+                    });
+                    let temps = s.temperatures.iter().map(|t| format!("{:.1}", t.0 as f64 / 10.0)).collect::<Vec<_>>();
                     view! {
-                        <div class="tiles">
-                            <div class="tile"><span>"Charge"</span><b>{format!("{} %", s.soc_percent)}</b></div>
-                            <div class="tile"><span>"Voltage"</span><b>{fmt_milli(s.voltage_mv as i64, "V")}</b></div>
-                            <div class="tile"><span>"Current"</span><b>{fmt_milli(s.current_ma as i64, "A")}</b></div>
-                            <div class="tile"><span>"Power"</span><b>{format!("{watts:.0} W")}</b></div>
-                            <div class="tile"><span>"Remaining"</span><b>{format!("{:.1} / {:.1} Ah", s.remaining_mah as f64 / 1000.0, s.full_charge_mah as f64 / 1000.0)}</b></div>
-                            <div class="tile"><span>"Cycles"</span><b>{s.cycle_count}</b></div>
-                        </div>
-                        <p>
-                            "Charge FET " {if s.charge_fet_on { "on" } else { "off" }}
-                            ", discharge FET " {if s.discharge_fet_on { "on" } else { "off" }}
-                            {s.faults.any().then_some(", protection active")}
-                            "."
-                        </p>
-                        {(!s.cell_mv.is_empty()).then(|| view! {
-                            <p>
-                                {format!("{} cells", s.cell_mv.len())}
-                                {min.zip(max).map(|(a, b)| format!(", {a}–{b} mV (Δ {} mV)", b - a))}
-                            </p>
-                            <div class="cells">
-                                {s.cell_mv.iter().enumerate().map(|(i, mv)| {
-                                    let edge = Some(*mv) == min || Some(*mv) == max;
-                                    view! { <div class="cell" class:edge=edge><span>{i + 1}</span>{format!("{:.3}", *mv as f64 / 1000.0)}</div> }
-                                }).collect_view()}
+                        <div class="charge">
+                            <div class="charge-figure">
+                                <b>{s.soc_percent}<small>"%"</small></b>
+                                <span>{state}{left.map(|l| format!(", {l}"))}</span>
                             </div>
-                        })}
-                        {(!s.temperatures.is_empty()).then(|| view! {
-                            <p>
-                                "Temperatures: "
-                                {s.temperatures.iter().map(|t| format!("{:.1} °C", t.0 as f64 / 10.0)).collect::<Vec<_>>().join(", ")}
-                            </p>
-                        })}
+                            <div class=format!("meter {}", soc_tone(s.soc_percent).class())
+                                role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow=s.soc_percent>
+                                <i style=format!("width:{}%", s.soc_percent.min(100))></i>
+                            </div>
+                        </div>
+                        <dl class="readings">
+                            <div><dt>"Voltage"</dt><dd class="num">{fmt_milli(s.voltage_mv as i64, "V")}</dd></div>
+                            <div><dt>"Current"</dt><dd class="num">{fmt_milli(s.current_ma as i64, "A")}</dd></div>
+                            <div><dt>"Power"</dt><dd class="num">{format!("{:.0} W", watts.abs())}</dd></div>
+                            <div><dt>"Capacity"</dt><dd class="num">{format!("{:.1} of {:.1} Ah", s.remaining_mah as f64 / 1000.0, s.full_charge_mah as f64 / 1000.0)}</dd></div>
+                            <div><dt>"Temperature"</dt><dd class="num">{if temps.is_empty() { "–".to_string() } else { format!("{}\u{a0}°C", temps.join(" · ")) }}</dd></div>
+                            <div><dt>"Cycles"</dt><dd class="num">{s.cycle_count}</dd></div>
+                        </dl>
+                        <p class="switches">
+                            <span class={if s.charge_fet_on { "good" } else { "bad" }}>
+                                {icon(if s.charge_fet_on { "check" } else { "x" })}
+                                {if s.charge_fet_on { "Charging allowed" } else { "Charging blocked" }}
+                            </span>
+                            <span class={if s.discharge_fet_on { "good" } else { "bad" }}>
+                                {icon(if s.discharge_fet_on { "check" } else { "x" })}
+                                {if s.discharge_fet_on { "Discharging allowed" } else { "Discharging blocked" }}
+                            </span>
+                            {s.faults.any().then(|| view! { <span class="bad">{icon("alert")}"Protection active"</span> })}
+                        </p>
+                        {cell_chart(&s.cell_mv)}
                     }.into_any()
                 }
             }}
@@ -580,15 +930,25 @@ fn LiveData(ui: Ui) -> impl IntoView {
     }
 }
 
-fn bus_label(b: CanBus) -> &'static str {
+fn bus_state(b: CanBus) -> (Tone, &'static str, &'static str) {
     match b {
-        CanBus::Off => "switched off",
-        CanBus::Waiting => "waiting for BMS data",
-        CanBus::Ok => "sending, the bus acknowledges",
-        CanBus::NoAck => {
-            "nobody acknowledges: check the wiring, the 120 Ω termination and the bitrate"
-        }
-        CanBus::BusOff => "too many bus errors, recovering: check the wiring and the bitrate",
+        CanBus::Off => (Tone::Muted, "Off", "BMS data isn't sent on CAN."),
+        CanBus::Waiting => (
+            Tone::Busy,
+            "Waiting",
+            "Sending starts once the BMS delivers data.",
+        ),
+        CanBus::Ok => (Tone::Good, "Sending", "The bus acknowledges every frame."),
+        CanBus::NoAck => (
+            Tone::Warn,
+            "No acknowledgement",
+            "Nobody answers: check the wiring, the 120 Ω termination and the bitrate.",
+        ),
+        CanBus::BusOff => (
+            Tone::Bad,
+            "Bus off",
+            "Too many bus errors, recovering: check the wiring and the bitrate.",
+        ),
     }
 }
 
@@ -646,86 +1006,104 @@ fn CanPanel(ui: Ui) -> impl IntoView {
     let revert = move |_| draft.set(ui.can.get_untracked().map(|c| c.settings));
 
     view! {
-        <section>
-            <h2>"VESC CAN"</h2>
-            <p class="hint">
-                "The board shows up on the VESC's CAN bus as a VESC BMS, so the controller sees the pack's "
-                "voltages, current, temperatures and charge, and can limit current by them. Wire an SN65HVD230: "
-                "CTX to GPIO4, CRX to GPIO5, CANH and CANL to the VESC."
-            </p>
-            {move || match (draft.get(), ui.can.get()) {
-                (Some(d), Some(c)) => view! {
-                    <div class="grid">
-                        <label class="check">
-                            <input
-                                type="checkbox"
-                                prop:checked=d.enabled
-                                on:change=move |ev| { let on = event_target_checked(&ev); edit(&|s| s.enabled = on) }
-                            />
-                            " Send BMS data on CAN"
-                        </label>
-                        <label>
-                            "Node ID"
-                            <input
-                                type="number"
-                                min="0"
-                                max="254"
-                                prop:value=d.node_id.to_string()
-                                on:change=move |ev| {
-                                    if let Ok(id) = event_target_value(&ev).parse::<u8>() {
-                                        edit(&|s| s.node_id = id.min(254));
-                                    }
-                                }
-                            />
-                        </label>
-                        <label>
-                            "Bitrate"
-                            <select
-                                prop:value=d.kbps.to_string()
-                                on:change=move |ev| {
-                                    if let Ok(k) = event_target_value(&ev).parse::<u16>() {
-                                        edit(&|s| s.kbps = k);
-                                    }
-                                }
-                            >
-                                {vesc_can::BITRATES_KBPS.iter().map(|k| view! {
-                                    <option value=k.to_string() selected=*k == d.kbps>{format!("{k} kbit/s")}</option>
-                                }).collect_view()}
-                            </select>
-                        </label>
-                        <label>
-                            "Updates per second"
-                            <input
-                                type="number"
-                                min="1"
-                                max=CanSettings::MAX_RATE_HZ.to_string()
-                                prop:value=d.rate_hz.to_string()
-                                on:change=move |ev| {
-                                    if let Ok(hz) = event_target_value(&ev).parse::<u8>() {
-                                        edit(&|s| s.rate_hz = hz.clamp(1, CanSettings::MAX_RATE_HZ));
-                                    }
-                                }
-                            />
-                        </label>
-                    </div>
-                    <p class="hint">"VESC Tool uses 500 kbit/s unless you changed it. The node ID must differ from every VESC on the bus."</p>
-                    <div class="row">
-                        <button class="primary" on:click=save disabled=move || !changed() || saving.get()>
-                            {move || if saving.get() { "Saving…" } else { "Save" }}
-                        </button>
-                        <button on:click=revert disabled=move || !changed()>"Undo changes"</button>
-                    </div>
-                    <p>
-                        "Bus: " <b>{bus_label(c.bus)}</b>
-                        {(c.vescs > 0).then(|| format!(". {} VESC{} heard on the bus", c.vescs, if c.vescs == 1 { "" } else { "s" }))}
-                        "."
-                    </p>
-                    {c.id_conflict.then(|| view! {
-                        <p class="error">"Another device on the bus uses node ID " {c.settings.node_id} ". Pick a different one."</p>
-                    })}
-                }.into_any(),
-                _ => view! { <p class="hint">"Asking the board for its CAN settings…"</p> }.into_any(),
-            }}
+        <section class="section">
+            <div class="section-head">
+                <h2>"VESC over CAN"</h2>
+                <p>"The board joins the VESC's CAN bus as a VESC BMS, so the controller sees the pack and can limit current by it. Wire an SN65HVD230: CTX to GPIO4, CRX to GPIO5."</p>
+            </div>
+            <div class="section-body">
+                {move || match (draft.get(), ui.can.get()) {
+                    (Some(d), Some(c)) => {
+                        let (tone, title, detail) = bus_state(c.bus);
+                        view! {
+                            <div class="row">
+                                <span class="row-label">"Bus"</span>
+                                <span class="row-value">
+                                    <span class=format!("state {}", tone.class())><i class="dot"></i>{title}</span>
+                                    <span class="muted-text">" " {detail}</span>
+                                    {(c.vescs > 0).then(|| view! {
+                                        <span class="muted-text">{format!(" {} VESC{} heard.", c.vescs, if c.vescs == 1 { "" } else { "s" })}</span>
+                                    })}
+                                </span>
+                            </div>
+                            {c.id_conflict.then(|| view! {
+                                <p class="status bad">{icon("alert")}"Another device on the bus uses node ID " {c.settings.node_id} ". Pick a different one."</p>
+                            })}
+                            <label class="check">
+                                <input
+                                    type="checkbox"
+                                    class="switch"
+                                    prop:checked=d.enabled
+                                    on:change=move |ev| { let on = event_target_checked(&ev); edit(&|s| s.enabled = on) }
+                                />
+                                "Send BMS data on CAN"
+                            </label>
+                            <div class="fields">
+                                <label class="field">
+                                    <span>"Node ID"</span>
+                                    <input
+                                        type="number"
+                                        class="num"
+                                        min="0"
+                                        max="254"
+                                        prop:value=d.node_id.to_string()
+                                        on:change=move |ev| {
+                                            if let Ok(id) = event_target_value(&ev).parse::<u8>() {
+                                                edit(&|s| s.node_id = id.min(254));
+                                            }
+                                        }
+                                    />
+                                    <small>"Unique on the bus"</small>
+                                </label>
+                                <label class="field">
+                                    <span>"Bitrate"</span>
+                                    <select
+                                        prop:value=d.kbps.to_string()
+                                        on:change=move |ev| {
+                                            if let Ok(k) = event_target_value(&ev).parse::<u16>() {
+                                                edit(&|s| s.kbps = k);
+                                            }
+                                        }
+                                    >
+                                        {vesc_can::BITRATES_KBPS.iter().map(|k| view! {
+                                            <option value=k.to_string() selected=*k == d.kbps>{format!("{k} kbit/s")}</option>
+                                        }).collect_view()}
+                                    </select>
+                                    <small>"VESC Tool default: 500"</small>
+                                </label>
+                                <label class="field">
+                                    <span>"Updates per second"</span>
+                                    <input
+                                        type="number"
+                                        class="num"
+                                        min="1"
+                                        max=CanSettings::MAX_RATE_HZ.to_string()
+                                        prop:value=d.rate_hz.to_string()
+                                        on:change=move |ev| {
+                                            if let Ok(hz) = event_target_value(&ev).parse::<u8>() {
+                                                edit(&|s| s.rate_hz = hz.clamp(1, CanSettings::MAX_RATE_HZ));
+                                            }
+                                        }
+                                    />
+                                    <small>{format!("1 to {}", CanSettings::MAX_RATE_HZ)}</small>
+                                </label>
+                            </div>
+                            <div class="actions">
+                                <button class="btn primary" on:click=save disabled=move || !changed() || saving.get()>
+                                    {move || if saving.get() { "Saving…" } else { "Save" }}
+                                </button>
+                                <button class="btn quiet" on:click=revert disabled=move || !changed()>"Undo changes"</button>
+                                {move || changed().then(|| view! { <span class="unsaved">"Unsaved changes"</span> })}
+                            </div>
+                        }.into_any()
+                    }
+                    _ => view! {
+                        <div class="skeleton" aria-label="Reading the CAN settings">
+                            <i style="width:60%"></i><i style="width:40%"></i><i style="width:100%;height:2.4rem"></i>
+                        </div>
+                    }.into_any(),
+                }}
+            </div>
         </section>
     }
 }
@@ -748,6 +1126,8 @@ fn default_release(releases: &[Release]) -> Option<&Release> {
 #[component]
 fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl IntoView {
     let state = RwSignal::new(FwUi::Idle);
+    // Share of the image written, 0..=1, while writing.
+    let progress = RwSignal::new(None::<f64>);
     let tag = RwSignal::new(String::new());
     let board = RwSignal::new(String::new());
 
@@ -809,6 +1189,7 @@ fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl Into
                     return;
                 }
             };
+            progress.set(None);
             state.set(FwUi::Busy(format!("Downloading {}…", release.tag)));
             let bytes = match fetch_bytes(&entry.path).await {
                 Ok(b) => b,
@@ -816,13 +1197,11 @@ fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl Into
             };
             state.set(FwUi::Busy("Connecting to the chip…".into()));
             let on_progress = Closure::<dyn FnMut(f64, f64)>::new(move |done: f64, total: f64| {
-                let pct = if total > 0.0 {
-                    done / total * 100.0
-                } else {
-                    0.0
-                };
+                let share = if total > 0.0 { done / total } else { 0.0 };
+                progress.set(Some(share.clamp(0.0, 1.0)));
                 state.set(FwUi::Busy(format!(
-                    "Writing… {pct:.0} %. Keep the board plugged in."
+                    "Writing {:.0} %. Keep the board plugged in.",
+                    share * 100.0
                 )));
             });
             let on_log = Closure::<dyn FnMut(String)>::new(move |l: String| {
@@ -830,7 +1209,9 @@ fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl Into
                     .update(|log| log.push(format!("esptool: {}", l.trim_end())));
             });
             let array = js_sys::Uint8Array::from(bytes.as_slice());
-            match flash_image(&port, &array, entry.offset, &on_progress, &on_log).await {
+            let result = flash_image(&port, &array, entry.offset, &on_progress, &on_log).await;
+            progress.set(None);
+            match result {
                 Ok(_) => {
                     state.set(FwUi::Done(format!(
                         "BabelBMS {} installed. The board restarts; reconnecting…",
@@ -856,74 +1237,97 @@ fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl Into
     };
 
     view! {
-        <section>
-            <h2>"Firmware"</h2>
-            {move || match index.get() {
-                None => view! { <p>"Loading releases…"</p> }.into_any(),
-                Some(Err(e)) => view! { <p class="error">"Couldn't load the release list: " {e}</p> }.into_any(),
-                Some(Ok(i)) if i.releases.is_empty() => view! { <p>"No releases yet."</p> }.into_any(),
-                Some(Ok(i)) => view! {
-                    {move || match (board_version(), latest()) {
-                        (Some(b), Some(l)) if b == l => view! { <p class="ok">"The board runs the latest release, " {l} "."</p> }.into_any(),
-                        (Some(b), Some(l)) => view! { <p>"The board runs " {b} "; the latest release is " <b>{l}</b> "."</p> }.into_any(),
-                        _ => ().into_any(),
-                    }}
-                    <div class="row">
-                        <label>
-                            "Version "
-                            <select prop:value=move || tag.get() on:change=move |ev| tag.set(event_target_value(&ev))>
-                                {i.releases.iter().map(|r| view! {
-                                    <option value=r.tag.clone()>
-                                        {format!("{}{}{}", r.tag, if r.prerelease { " (pre-release)" } else { "" },
-                                            r.published_at.get(..10).map(|d| format!(", {d}")).unwrap_or_default())}
-                                    </option>
-                                }).collect_view()}
-                            </select>
-                        </label>
-                        <label>
-                            "Board "
-                            <select prop:value=move || board.get() on:change=move |ev| board.set(event_target_value(&ev))>
-                                {move || release().map(|r| r.targets.into_iter().map(|t| view! {
-                                    <option value=t.target.clone() title=t.description.clone()>{t.target.clone()}</option>
-                                }).collect_view())}
-                            </select>
-                        </label>
-                        <a href=move || release().map(|r| r.url).unwrap_or_default() target="_blank">"Release notes"</a>
-                        " · "
-                        <a href=format!("https://github.com/{}", i.repo) target="_blank">"Source"</a>
+        <section class="section">
+            <div class="section-head">
+                <h2>"Firmware"</h2>
+                <p>"Installs over USB. Pairing and settings stay on the board."</p>
+            </div>
+            <div class="section-body">
+                {move || match index.get() {
+                    None => view! {
+                        <div class="skeleton" aria-label="Loading releases"><i style="width:50%"></i><i style="width:100%;height:2.4rem"></i></div>
+                    }.into_any(),
+                    Some(Err(e)) => view! { <p class="status bad">{icon("alert")}"Couldn't load the release list: " {e}</p> }.into_any(),
+                    Some(Ok(i)) if i.releases.is_empty() => view! {
+                        <p class="empty">"No firmware released yet. A board you build yourself installs with "<code>"cargo xtask flash"</code>"."</p>
+                    }.into_any(),
+                    Some(Ok(i)) => view! {
+                        {move || board_version().map(|b| view! {
+                            <div class="row">
+                                <span class="row-label">"On the board"</span>
+                                <span class="row-value num">{b.clone()}</span>
+                                {match latest() {
+                                    Some(l) if l == b => view! { <span class="state good">{icon("check")}"Latest"</span> }.into_any(),
+                                    Some(l) => view! { <span class="state warn">{format!("{l} available")}</span> }.into_any(),
+                                    None => ().into_any(),
+                                }}
+                            </div>
+                        })}
+                        <div class="fields">
+                            <label class="field">
+                                <span>"Version"</span>
+                                <select prop:value=move || tag.get() on:change=move |ev| tag.set(event_target_value(&ev))>
+                                    {i.releases.iter().map(|r| view! {
+                                        <option value=r.tag.clone()>
+                                            {format!("{}{}{}", r.tag, if r.prerelease { " (pre-release)" } else { "" },
+                                                r.published_at.get(..10).map(|d| format!(", {d}")).unwrap_or_default())}
+                                        </option>
+                                    }).collect_view()}
+                                </select>
+                                <a class="small-link" href=move || release().map(|r| r.url).unwrap_or_default() target="_blank" rel="noopener">
+                                    "Release notes" {icon("external")}
+                                </a>
+                            </label>
+                            <label class="field">
+                                <span>"Board"</span>
+                                <select prop:value=move || board.get() on:change=move |ev| board.set(event_target_value(&ev))>
+                                    {move || release().map(|r| r.targets.into_iter().map(|t| view! {
+                                        <option value=t.target.clone() title=t.description.clone()>{t.target.clone()}</option>
+                                    }).collect_view())}
+                                </select>
+                            </label>
+                        </div>
+                    }.into_any(),
+                }}
+                {move || if !serial_available() {
+                    view! { <p class="status bad">{icon("alert")}"Installing needs Chrome or Edge on a computer."</p> }.into_any()
+                } else if matches!(ui.conn.get(), Conn::Connected { .. }) && state.get() == FwUi::Idle {
+                    view! {
+                        <div class="actions">
+                            <button class="btn primary" on:click=to_download_mode>{icon("download")}"Update this board"</button>
+                            <span class="hint">"The board restarts into its download mode, then you pick it once more."</span>
+                        </div>
+                    }.into_any()
+                } else {
+                    view! {
+                        {move || (state.get() == FwUi::WaitPort).then(|| view! {
+                            <p class="status busy">{icon("info")}"The board restarted into its download mode. Click Install, then pick “USB JTAG/serial debug unit”."</p>
+                        })}
+                        <div class="actions">
+                            <button class="btn primary" on:click=install disabled=move || matches!(state.get(), FwUi::Busy(_))>
+                                {icon("download")}"Install"
+                            </button>
+                            {move || (state.get() == FwUi::Idle).then(|| view! {
+                                <span class="hint">
+                                    "New board, or it doesn't answer? Hold BOOT while you plug it in, release it, "
+                                    "then click Install and pick “USB JTAG/serial debug unit”."
+                                </span>
+                            })}
+                        </div>
+                    }.into_any()
+                }}
+                {move || progress.get().map(|p| view! {
+                    <div class="meter good progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{:.0}", p * 100.0)>
+                        <i style=format!("width:{:.1}%", p * 100.0)></i>
                     </div>
-                }.into_any(),
-            }}
-            {move || if !serial_available() {
-                view! { <p class="error">"Installing needs Chrome or Edge on a computer."</p> }.into_any()
-            } else if matches!(ui.conn.get(), Conn::Connected { .. }) && state.get() == FwUi::Idle {
-                view! {
-                    <p>
-                        <button on:click=to_download_mode>"Update this board…"</button>
-                        <span class="hint">" The board restarts into its download mode; then you pick it once more."</span>
-                    </p>
-                }.into_any()
-            } else {
-                view! {
-                    {move || (state.get() == FwUi::WaitPort).then(|| view! {
-                        <p class="notice">"The board restarted into its download mode. Install, then pick “USB JTAG/serial debug unit”:"</p>
-                    })}
-                    {move || (state.get() == FwUi::Idle).then(|| view! {
-                        <p class="hint">
-                            "New board, or it doesn't answer: hold its BOOT button while you plug it in (or press RESET while holding BOOT), "
-                            "release BOOT, then install and pick “USB JTAG/serial debug unit”."
-                        </p>
-                    })}
-                    <button class="primary" on:click=install disabled=move || matches!(state.get(), FwUi::Busy(_))>"Install…"</button>
-                    <p class="hint">"Settings and pairing stay on the board."</p>
-                }.into_any()
-            }}
-            {move || match state.get() {
-                FwUi::Busy(m) => view! { <p class="notice">{m}</p> }.into_any(),
-                FwUi::Done(m) => view! { <p class="ok">{m}</p> }.into_any(),
-                FwUi::Failed(m) => view! { <p class="error">{m}</p> }.into_any(),
-                FwUi::Idle | FwUi::WaitPort => ().into_any(),
-            }}
+                })}
+                {move || match state.get() {
+                    FwUi::Busy(m) => view! { <p class="status busy"><span class="spinner"></span>{m}</p> }.into_any(),
+                    FwUi::Done(m) => view! { <p class="status good">{icon("check")}{m}</p> }.into_any(),
+                    FwUi::Failed(m) => view! { <p class="status bad">{icon("alert")}{m}</p> }.into_any(),
+                    FwUi::Idle | FwUi::WaitPort => ().into_any(),
+                }}
+            </div>
         </section>
     }
 }
@@ -955,6 +1359,48 @@ mod tests {
             Some("v0.1.0-rc.1")
         );
         assert!(default_release(&[]).is_none());
+    }
+
+    fn state(ma: i32, rem: u32, full: u32) -> BatteryState {
+        BatteryState {
+            current_ma: ma,
+            remaining_mah: rem,
+            full_charge_mah: full,
+            ..BatteryState::default()
+        }
+    }
+
+    #[test]
+    fn estimates_time_to_empty_and_full() {
+        // 50 Ah left at 10 A out: 5 h.
+        assert_eq!(
+            time_left(&state(-10_000, 50_000, 100_000)),
+            Some((false, 300))
+        );
+        // 25 Ah to go at 20 A in: 75 min.
+        assert_eq!(time_left(&state(20_000, 75_000, 100_000)), Some((true, 75)));
+        // Idle, sensor noise and absurdly long estimates show nothing.
+        assert_eq!(time_left(&state(0, 50_000, 100_000)), None);
+        assert_eq!(time_left(&state(-40, 50_000, 100_000)), None);
+        assert_eq!(time_left(&state(-100, 100_000, 100_000)), None);
+        // Remaining above full (a BMS glitch) doesn't underflow.
+        assert_eq!(time_left(&state(5_000, 120_000, 100_000)), Some((true, 0)));
+        assert_eq!(fmt_minutes(75), "1 h 15 min");
+        assert_eq!(fmt_minutes(120), "2 h");
+        assert_eq!(fmt_minutes(9), "9 min");
+    }
+
+    #[test]
+    fn scales_the_cell_chart_to_a_round_step() {
+        assert_eq!(cell_axis(&[]), None);
+        // Balanced: 3 mV around the mean still gets the 10 mV floor.
+        assert_eq!(cell_axis(&[3300, 3306]), Some((3303.0, 10)));
+        // 28 mV spread around 3312 mV: worst deviation 14 mV, so 20 mV.
+        let (mean, half) = cell_axis(&[3298, 3326, 3312]).unwrap();
+        assert!((mean - 3312.0).abs() < 1e-9);
+        assert_eq!(half, 20);
+        // A dead cell far off the rest.
+        assert_eq!(cell_axis(&[3300, 3300, 3300, 2500]).unwrap().1, 1000);
     }
 
     #[test]
