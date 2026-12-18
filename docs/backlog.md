@@ -6,6 +6,11 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 
 - **OPS-1 Commit `mise.lock` (S).** Run `mise install` with network access and commit the lock file so CI and hooks use checksummed tools.
 
+## Bluetooth
+
+- **BLE-1 Phone app passthrough over the wired UART link (M).** The stand-in (`firmware/esp32/src/ble/relay.rs`) runs only while the board reaches the BMS over Bluetooth. JBD's UART protocol is the one its app speaks over Bluetooth, so a UART-wired JBD could get a stand-in too, giving its app a wireless link it never had.
+- **BLE-2 Copy the BMS's manufacturer data into the stand-in's advertisement (S).** Apps that pick devices by manufacturer data rather than service UUID or name (possibly JK's) won't list the stand-in. The board would keep the BMS's advertisement from discovery and reuse that field, if real apps turn out to need it.
+
 ## Computer (USB HID)
 
 - **HID-2 Accessory battery on macOS (M).** macOS types a HID power device whose top-level usage is `0x84:0x06` Peripheral Device as an accessory battery, not a UPS: no "on UPS power" alert, and no UPS shutdown either (which Macs with their own battery skip anyway). Windows' `hidbatt` only takes the UPS collection, so this would be a second descriptor behind a setting. Check how macOS shows it before offering it.

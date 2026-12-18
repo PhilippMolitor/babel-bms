@@ -12,7 +12,7 @@
 //!
 //! | Line | Does |
 //! |---|---|
-//! | `HELLO` | → `HELLO version=.. link=ble\|uart board=esp32s3-supermini logs=1 hid=1` (`link`: the link in use; `logs=1`: it knows `LOG`; `hid=0`: no USB battery, no `HID`) |
+//! | `HELLO` | → `HELLO version=.. link=ble\|uart board=esp32s3-supermini logs=1 hid=1 relay=1` (`link`: the link in use; `logs=1`: it knows `LOG`; `hid=0`: no USB battery, no `HID`; `relay=1`: it knows `RELAY`) |
 //! | `STATUS` | → `STATUS ..` (also sent on every change) |
 //! | `SCAN secs=8` | scan for BMSes: one `DEV ..` per BMS, then `SCAN count=N` |
 //! | `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456` | connect, unlock, read once; on success save → `PAIR ok=1 ..` or `PAIR ok=0 reason=..` |
@@ -26,6 +26,8 @@
 //! | `LINK via=uart proto=daly` | change and save either; takes effect at once → `LINK ..` (also sent to every link) |
 //! | `HID` | → `HID on=0\|1 when=always\|low\|never warn=20 shut=5 active=0\|1`: the battery the computer sees (`active`: shown since start-up; `on` applies at the next one) |
 //! | `HID on=1 when=low warn=20 shut=5` | change and save any of those; `when` and the levels apply at once, `on` restarts the board → `HID ..` |
+//! | `RELAY` | → `RELAY on=0\|1 name=.. custom=0\|1 pin=none\|bms\|own adv=0\|1 app=0\|1`: the Bluetooth passthrough for phone apps: its name, whether the name was set, where a JBD app's PIN comes from, whether it advertises now and whether an app is connected |
+//! | `RELAY on=1 name=Pack pin=123456` | change and save any of those (empty `name` = default, empty `pin` = the BMS's own); applies at once → `RELAY ..` |
 //! | `WIFI` | → `WIFI name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
 //! | `WIFI name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `WIFI ..` |
 //!
@@ -35,6 +37,7 @@
 //! Errors come back as `ERR msg=..`.
 #![no_std]
 
+pub use bms_ble::relay::{Name as RelayName, PinSource, RelayPin, RelaySettings};
 pub use bms_uart::{LinkSettings, Protocol as UartProtocol};
 use heapless::String;
 pub use hid_power::{OnBattery, Settings as HidSettings};
@@ -72,10 +75,12 @@ pub mod log;
 mod reply;
 
 pub use codec::{DisplayAddr, decode, kind_str, parse_addr, parse_kind};
-pub use command::{CanUpdate, Command, HidUpdate, LinkUpdate, WifiUpdate};
+pub use command::{CanUpdate, Command, HidUpdate, LinkUpdate, RelayUpdate, WifiUpdate};
 pub use line_reader::LineReader;
 pub use log::{Level, LogLine, LogRing, MsgWriter};
-pub use reply::{CanBus, CanStatus, HidStatus, LinkState, PairError, Reply, Status, WifiStatus};
+pub use reply::{
+    CanBus, CanStatus, HidStatus, LinkState, PairError, RelayStatus, Reply, Status, WifiStatus,
+};
 
 #[cfg(test)]
 mod tests {
@@ -246,6 +251,47 @@ mod tests {
     }
 
     #[test]
+    fn relay() {
+        roundtrip_cmd(Command::Relay(RelayUpdate::default()));
+        roundtrip_cmd(Command::Relay(RelayUpdate {
+            enabled: Some(false),
+            name: Some("JK-Pack 2".try_into().unwrap()),
+            pin: Some("12%456".try_into().unwrap()),
+        }));
+        assert_eq!(
+            Command::parse("RELAY name= pin="),
+            Ok(Command::Relay(RelayUpdate {
+                enabled: None,
+                name: Some(RelayName::new()),
+                pin: Some(RelayPin::new()),
+            }))
+        );
+        assert_eq!(Command::parse("RELAY pin=12345"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("RELAY on=2"), Err(Error::BadArgument));
+        assert_eq!(
+            Command::parse(&std::format!("RELAY name={}", "n".repeat(21))),
+            Err(Error::BadArgument)
+        );
+        let saved = RelaySettings::default();
+        let changed = RelayUpdate {
+            pin: Some("654321".try_into().unwrap()),
+            ..Default::default()
+        }
+        .apply(&saved);
+        assert_eq!(changed.pin, "654321");
+        assert_eq!(changed.name, saved.name);
+        assert!(changed.enabled);
+        roundtrip_reply(Reply::Relay(RelayStatus {
+            enabled: true,
+            name: "BabelBMS 1A2B".try_into().unwrap(),
+            custom: false,
+            pin: PinSource::Bms,
+            advertising: true,
+            app: false,
+        }));
+    }
+
+    #[test]
     fn wifi() {
         roundtrip_cmd(Command::Wifi(WifiUpdate::default()));
         roundtrip_cmd(Command::Wifi(WifiUpdate {
@@ -286,6 +332,7 @@ mod tests {
                 logs: false,
                 // Nor `hid=`: every board then had the USB battery.
                 hid: true,
+                relay: false,
             })
         );
     }
@@ -298,6 +345,7 @@ mod tests {
             board: Name::try_from("esp32s3-devkitc").unwrap(),
             logs: true,
             hid: true,
+            relay: false,
         });
         roundtrip_reply(Reply::Hello {
             version: Name::try_from("v0.4.0").unwrap(),
@@ -305,6 +353,7 @@ mod tests {
             board: Name::try_from("esp32c3-supermini").unwrap(),
             logs: true,
             hid: false,
+            relay: true,
         });
         roundtrip_reply(Reply::Log(LogLine {
             ms: 123_456,

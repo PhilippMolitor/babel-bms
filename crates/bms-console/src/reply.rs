@@ -13,7 +13,8 @@ use crate::codec::{
 use crate::command::{parse_via, via_str};
 use crate::log::{Level, LogLine};
 use crate::{
-    CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, UartProtocol, WifiName,
+    CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, PinSource, RelayName,
+    UartProtocol, WifiName,
 };
 
 /// The hotspot's settings and state, as in a `WIFI` line.
@@ -28,6 +29,23 @@ pub struct WifiStatus {
     pub custom: bool,
     /// The hotspot is on right now.
     pub on: bool,
+}
+
+/// The Bluetooth passthrough's settings and state, as in a `RELAY` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct RelayStatus {
+    pub enabled: bool,
+    /// The name it advertises (the default one unless `custom`).
+    pub name: RelayName,
+    /// The name was set in the app.
+    pub custom: bool,
+    /// Where the PIN a phone app must give comes from.
+    pub pin: PinSource,
+    /// It advertises right now (on, and the BMS is connected over Bluetooth).
+    pub advertising: bool,
+    /// A phone app is connected.
+    pub app: bool,
 }
 
 /// The computer-side settings, as in a `HID` line.
@@ -204,6 +222,9 @@ pub enum Reply {
         /// Boards without USB device support (ESP32-C3) don't; firmware
         /// older than this field always did.
         hid: bool,
+        /// The board answers `RELAY` (the Bluetooth passthrough); older
+        /// firmware doesn't.
+        relay: bool,
     },
     Status(Status),
     /// A BMS seen during `SCAN`.
@@ -228,6 +249,7 @@ pub enum Reply {
     Wifi(WifiStatus),
     Link(LinkSettings),
     Hid(HidStatus),
+    Relay(RelayStatus),
     /// A firmware log line (after `LOG on=1`).
     Log(LogLine),
     Ok,
@@ -253,6 +275,7 @@ impl Reply {
                 board,
                 logs,
                 hid,
+                relay,
             } => {
                 w.write_str("HELLO version=")?;
                 encode_into(w, version)?;
@@ -260,7 +283,11 @@ impl Reply {
                 encode_into(w, link)?;
                 w.write_str(" board=")?;
                 encode_into(w, board)?;
-                write!(w, " logs={} hid={}", *logs as u8, *hid as u8)
+                write!(
+                    w,
+                    " logs={} hid={} relay={}",
+                    *logs as u8, *hid as u8, *relay as u8
+                )
             }
             Self::Status(s) => {
                 write!(w, "STATUS state={}", s.state.as_str())?;
@@ -338,6 +365,18 @@ impl Reply {
                 h.settings.shutdown_percent,
                 h.active as u8
             ),
+            Self::Relay(r) => {
+                write!(w, "RELAY on={} name=", r.enabled as u8)?;
+                encode_into(w, &r.name)?;
+                write!(
+                    w,
+                    " custom={} pin={} adv={} app={}",
+                    r.custom as u8,
+                    r.pin.as_str(),
+                    r.advertising as u8,
+                    r.app as u8
+                )
+            }
             Self::Log(l) => {
                 write!(w, "LOG t={} lvl={} msg=", l.ms, l.level.as_str())?;
                 encode_into(w, &l.msg)
@@ -366,6 +405,7 @@ impl Reply {
                 logs: arg(l, "logs").and_then(parse_bool).unwrap_or(false),
                 // Older firmware ran only on boards with the USB battery.
                 hid: arg(l, "hid").and_then(parse_bool).unwrap_or(true),
+                relay: arg(l, "relay").and_then(parse_bool).unwrap_or(false),
             },
             "STATUS" => Self::Status(Status {
                 state: LinkState::parse(arg(l, "state")?)?,
@@ -410,6 +450,14 @@ impl Reply {
                 secured: parse_bool(arg(l, "secured")?)?,
                 custom: parse_bool(arg(l, "custom")?)?,
                 on: parse_bool(arg(l, "on")?)?,
+            }),
+            "RELAY" => Self::Relay(RelayStatus {
+                enabled: parse_bool(arg(l, "on")?)?,
+                name: decode(arg(l, "name")?)?,
+                custom: parse_bool(arg(l, "custom")?)?,
+                pin: PinSource::parse(arg(l, "pin")?)?,
+                advertising: parse_bool(arg(l, "adv")?)?,
+                app: parse_bool(arg(l, "app")?)?,
             }),
             "LINK" => Self::Link(LinkSettings {
                 wired: parse_via(arg(l, "via")?)?,

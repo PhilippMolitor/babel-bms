@@ -14,6 +14,7 @@ use crate::firmware::{Firmware, Index};
 use crate::link::LinkPanel;
 use crate::logs::DeviceLog;
 use crate::pairing::Pairing;
+use crate::relay::RelayPanel;
 use crate::state::{Conn, Ui};
 use crate::view::icon;
 
@@ -188,6 +189,9 @@ pub(crate) fn Settings(
                     </Show>
                     <Show when=move || !wired.get()>
                         <Pairing ui=ui />
+                    </Show>
+                    <Show when=move || !wired.get() && ui.relay.with(Option::is_some)>
+                        <RelayPanel ui=ui />
                     </Show>
                 }.into_any())}
                 {panel(Tab::Computer, view! { <ComputerPanel ui=ui /> }.into_any())}

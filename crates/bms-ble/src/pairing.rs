@@ -77,7 +77,7 @@ impl Pairing {
 }
 
 /// CRC-16/CCITT-FALSE.
-fn crc16(data: &[u8]) -> u16 {
+pub(crate) fn crc16(data: &[u8]) -> u16 {
     let mut crc: u16 = 0xFFFF;
     for &b in data {
         crc ^= (b as u16) << 8;

@@ -57,7 +57,7 @@ pub(crate) fn Pairing(ui: Ui) -> impl IntoView {
         <section class="section">
             <div class="section-head">
                 <h2>"Bluetooth pairing"</h2>
-                <p>"The board reads one BMS. Close the BMS phone app first: a BMS takes one Bluetooth connection at a time."</p>
+                <p>"The board reads one BMS. Close the BMS phone app first: a BMS takes one Bluetooth connection at a time. Once paired, the app reaches the BMS through the board (below)."</p>
             </div>
             <div class="section-body">
                 <div class="row">

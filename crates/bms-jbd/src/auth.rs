@@ -19,7 +19,9 @@
 //! the `0x77` end byte, and always fit in one notification.
 //!
 //! [`Unlock`] is a sans-IO state machine: the caller writes the frames it
-//! returns and feeds every notification back in.
+//! returns and feeds every notification back in. [`Server`] is the other
+//! side, for a board that stands in for a JBD module: it answers a phone
+//! app's handshake itself and says when the app may read.
 
 use heapless::Vec;
 
@@ -106,6 +108,118 @@ pub fn parse(data: &[u8]) -> Option<Reply> {
         cmd: data[2],
         value: data[4],
     })
+}
+
+/// Splits a written auth frame into its command and data. Data frames
+/// (`DD ..`), corrupt and truncated frames give `None`.
+pub fn parse_request(data: &[u8]) -> Option<(u8, &[u8])> {
+    if data.get(..2)? != START {
+        return None;
+    }
+    let cmd = *data.get(2)?;
+    let len = usize::from(*data.get(3)?);
+    let end = 4 + len;
+    let body = data.get(4..end)?;
+    if sum8(data.get(2..end)?) != *data.get(end)? {
+        return None;
+    }
+    Some((cmd, body))
+}
+
+/// The user password an app sent (`CMD_PASSWORD` data) with `random`.
+fn decrypt(mac: &[u8; 6], data: &[u8], random: u8) -> Option<[u8; PIN_LEN]> {
+    let data: &[u8; PIN_LEN] = data.try_into().ok()?;
+    let mut out = [0u8; PIN_LEN];
+    for ((o, &d), &m) in out.iter_mut().zip(data).zip(mac) {
+        *o = d.wrapping_sub(random) ^ m;
+    }
+    Some(out)
+}
+
+/// What to do with a frame a phone app wrote, from [`Server::on_write`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// Pass it on to the BMS.
+    Forward,
+    /// Don't pass it on; notify the app with this answer instead.
+    Answer(AuthFrame),
+    /// Don't pass it on, and say nothing (as a locked module does).
+    Drop,
+}
+
+/// Answers a phone app's unlock handshake on behalf of a JBD module, so a
+/// board in the middle can ask for its own PIN.
+///
+/// With no PIN, the app is told there is no password and may read at
+/// once. With one, reads are dropped until the app sends the right PIN,
+/// encrypted with `mac` (the address the app connected to, display order)
+/// and the random byte [`Server`] handed out. Wrong PINs are refused and
+/// the app may try again with a new random byte.
+///
+/// The fixed root password step is answered once the user PIN was right:
+/// it holds no secret, and older apps skip it.
+#[derive(Debug, Clone)]
+pub struct Server {
+    mac: [u8; 6],
+    pin: Option<[u8; PIN_LEN]>,
+    random: Option<u8>,
+    open: bool,
+}
+
+impl Server {
+    pub fn new(mac: [u8; 6], pin: Option<[u8; PIN_LEN]>) -> Self {
+        Self {
+            mac,
+            pin,
+            random: None,
+            open: pin.is_none(),
+        }
+    }
+
+    /// The app may read and write the BMS.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Judges one frame the app wrote. `random` is a fresh random byte,
+    /// used if the app asks for one.
+    pub fn on_write(&mut self, data: &[u8], random: u8) -> Verdict {
+        let Some((cmd, body)) = parse_request(data) else {
+            // Not a well-formed auth frame: a request for the BMS.
+            return if self.open {
+                Verdict::Forward
+            } else {
+                Verdict::Drop
+            };
+        };
+        let value = match cmd {
+            CMD_APP_KEY if self.pin.is_some() => 0x00,
+            CMD_APP_KEY => 0x02,
+            CMD_RANDOM => {
+                self.random = Some(random);
+                random
+            }
+            CMD_PASSWORD => {
+                // Each random byte is good for one try.
+                let random = self.random.take();
+                let sent = random.and_then(|r| decrypt(&self.mac, body, r));
+                match self.pin {
+                    None => 0x00,
+                    Some(pin) if sent == Some(pin) => {
+                        self.open = true;
+                        0x00
+                    }
+                    Some(_) => 0x01,
+                }
+            }
+            CMD_ROOT_PASSWORD => {
+                self.random = None;
+                if self.open { 0x00 } else { 0x01 }
+            }
+            _ => return Verdict::Drop,
+        };
+        Verdict::Answer(frame(cmd, &[value]))
+    }
 }
 
 /// Result of an unlock attempt.
@@ -306,6 +420,86 @@ mod tests {
         assert_eq!(
             u.on_reply(reply(CMD_APP_KEY, 1)),
             Step::Done(Outcome::Failed)
+        );
+    }
+
+    /// Runs a client [`Unlock`] against a [`Server`], as the phone app and
+    /// the board would.
+    fn handshake(server: &mut Server, mac: [u8; 6], pin: &[u8; 6]) -> Outcome {
+        let (mut client, mut out) = Unlock::start(mac, *pin);
+        let mut random = 0x40u8;
+        loop {
+            random = random.wrapping_add(0x33);
+            let Verdict::Answer(answer) = server.on_write(&out, random) else {
+                panic!("auth frame not answered");
+            };
+            match client.on_reply(parse(&answer).unwrap()) {
+                Step::Send(f) => out = f,
+                Step::Done(o) => return o,
+                Step::Ignore => panic!("answer ignored"),
+            }
+        }
+    }
+
+    const READ: [u8; 7] = [0xDD, 0xA5, 0x03, 0x00, 0xFF, 0xFD, 0x77];
+
+    #[test]
+    fn server_without_pin_lets_reads_through() {
+        let mut s = Server::new(MAC, None);
+        assert!(s.is_open());
+        assert_eq!(s.on_write(&READ, 1), Verdict::Forward);
+        assert_eq!(handshake(&mut s, MAC, b"999999"), Outcome::NoPassword);
+    }
+
+    #[test]
+    fn server_holds_reads_until_the_right_pin() {
+        let mut s = Server::new(MAC, Some(*b"246810"));
+        assert_eq!(s.on_write(&READ, 1), Verdict::Drop);
+        assert_eq!(handshake(&mut s, MAC, b"123456"), Outcome::WrongPin);
+        assert!(!s.is_open());
+        assert_eq!(s.on_write(&READ, 1), Verdict::Drop);
+        // The PIN encrypted for another address is wrong too.
+        let other = [0xA4, 0xC1, 0x37, 0x12, 0x34, 0x57];
+        assert_eq!(handshake(&mut s, other, b"246810"), Outcome::WrongPin);
+        assert_eq!(handshake(&mut s, MAC, b"246810"), Outcome::Unlocked);
+        assert!(s.is_open());
+        assert_eq!(s.on_write(&READ, 1), Verdict::Forward);
+    }
+
+    #[test]
+    fn server_needs_a_fresh_random_for_each_try() {
+        let mut s = Server::new(MAC, Some(*b"246810"));
+        // A password without asking for a random byte first is refused,
+        // even if it would match random 0.
+        let guess = password(&MAC, b"246810", 0);
+        assert_eq!(
+            s.on_write(&guess, 0),
+            Verdict::Answer(frame(CMD_PASSWORD, &[1]))
+        );
+        assert_eq!(
+            s.on_write(&get_random(), 9),
+            Verdict::Answer(frame(CMD_RANDOM, &[9]))
+        );
+        assert_eq!(
+            s.on_write(&password(&MAC, b"246810", 9), 0),
+            Verdict::Answer(frame(CMD_PASSWORD, &[0]))
+        );
+        assert!(s.is_open());
+    }
+
+    #[test]
+    fn server_drops_junk_while_locked() {
+        let mut s = Server::new(MAC, Some(*b"246810"));
+        assert_eq!(s.on_write(&[], 1), Verdict::Drop);
+        assert_eq!(s.on_write(&[0xFF, 0xAA, 0x18], 1), Verdict::Drop);
+        let mut f = get_random();
+        let n = f.len();
+        f[n - 1] ^= 1;
+        assert_eq!(s.on_write(&f, 1), Verdict::Drop);
+        assert_eq!(s.on_write(&frame(0x42, &[1]), 1), Verdict::Drop);
+        assert_eq!(
+            parse_request(&frame(0x42, &[1, 2])),
+            Some((0x42, &[1u8, 2][..]))
         );
     }
 

@@ -1,7 +1,8 @@
 //! The flash: settings, the quick-reset counter, and the partitions the
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
-//! Settings (the paired BMS, the CAN, hotspot, link and battery settings) live in the `nvs` data
+//! Settings (the paired BMS, the CAN, hotspot, link, battery and Bluetooth
+//! passthrough settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
 //! from offset 0 up to the end of the `web` partition, and updates over WiFi
@@ -11,6 +12,7 @@
 
 use crate::log::{info, warn};
 use bms_ble::Pairing;
+use bms_ble::relay::RelaySettings;
 use bms_uart::LinkSettings;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
@@ -57,6 +59,8 @@ enum Record {
         allow(dead_code, reason = "no USB battery on the ESP32-C3")
     )]
     Hid = 5,
+    /// The Bluetooth passthrough for phone apps (`bms_ble::relay`).
+    Relay = 6,
 }
 
 /// A flash operation failed (logged where it happened).
@@ -72,7 +76,7 @@ impl Storage {
                 .as_ref()
                 .and_then(|table| table.find_partition(PartitionType::Data(t)).ok().flatten())
         };
-        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 6 * SECTOR);
+        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 7 * SECTOR);
         let web = find(DataPartitionSubType::Spiffs);
         match &nvs {
             Some(p) => info!("settings in nvs at 0x{:X}", p.offset()),
@@ -328,6 +332,23 @@ impl Storage {
         let ok = self.write(Record::Hid, &s.to_bytes());
         if ok {
             info!("battery settings saved");
+        }
+        ok
+    }
+
+    pub fn load_relay(&mut self) -> RelaySettings {
+        self.read::<{ RelaySettings::LEN }>(Record::Relay)
+            .and_then(|b| RelaySettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_relay(&mut self, s: &RelaySettings) -> bool {
+        if self.load_relay() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Relay, &s.to_bytes());
+        if ok {
+            info!("passthrough settings saved");
         }
         ok
     }

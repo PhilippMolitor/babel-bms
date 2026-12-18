@@ -127,6 +127,7 @@ fn handle(line: &str, sink: Sink) {
                 board: name(crate::board::NAME),
                 logs: true,
                 hid: crate::board::HID,
+                relay: true,
             },
         ),
         Command::Status => reply_to(sink, Reply::Status(status())),
@@ -163,6 +164,11 @@ fn handle(line: &str, sink: Sink) {
         // `HELLO` says `hid=0`, so the app doesn't ask.
         #[cfg(not(feature = "esp32s3"))]
         Command::Hid(_) => reply_to(sink, Reply::error("this board has no USB battery")),
+        Command::Relay(update) => {
+            if crate::ble::relay::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
         Command::Link(update) => {
             if crate::link::command(update).is_err() {
                 reply_to(sink, Reply::error("busy"));
