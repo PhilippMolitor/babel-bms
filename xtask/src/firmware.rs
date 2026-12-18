@@ -163,8 +163,10 @@ pub fn build(repo: &Path, board: &Board) -> anyhow::Result<PathBuf> {
 /// the end of the `web` partition, so a USB install also erases `otadata`
 /// (the board boots the first app slot) and leaves the settings at the end
 /// of flash alone.
-pub fn image(repo: &Path, board: &Board, out: &Path) -> anyhow::Result<()> {
-    let bundle = crate::web::bundle(repo)?;
+///
+/// With no `bundle`, the image stops after the app: the release builds
+/// boards and the web app in separate jobs and joins them in `dist`.
+pub fn image(repo: &Path, board: &Board, out: &Path, bundle: Option<&[u8]>) -> anyhow::Result<()> {
     let elf = build(repo, board)?;
     Cmd::new("espflash", repo)
         .args(["save-image", "--chip", CHIP, "--merge", "--skip-padding"])
@@ -176,10 +178,36 @@ pub fn image(repo: &Path, board: &Board, out: &Path) -> anyhow::Result<()> {
         ])
         .args([elf.as_os_str(), out.as_os_str()])
         .run()?;
+    check_table(&fs::read(out).with_context(|| format!("{}", out.display()))?)?;
+    match bundle {
+        Some(bundle) => add_web(repo, out, out, bundle),
+        None => Ok(()),
+    }
+}
 
+/// Writes `app` (a merged image without the web app) with the web app
+/// bundle placed in the `web` partition to `out`.
+fn add_web(repo: &Path, app: &Path, out: &Path, bundle: &[u8]) -> anyhow::Result<()> {
     let (web_offset, web_len) = partition(repo, "web")?;
-    let mut merged = fs::read(out).with_context(|| format!("{}", out.display()))?;
-    check_table(&merged)?;
+    let merged = fs::read(app).with_context(|| format!("{}", app.display()))?;
+    let merged = with_web(merged, bundle, web_offset, web_len)?;
+    fs::write(out, &merged).with_context(|| format!("{}", out.display()))?;
+    eprintln!(
+        "{}: {} bytes, web app {} bytes at 0x{web_offset:X}",
+        out.display(),
+        merged.len(),
+        bundle.len()
+    );
+    Ok(())
+}
+
+/// `merged` padded with erased flash up to `web_offset`, then `bundle`.
+fn with_web(
+    mut merged: Vec<u8>,
+    bundle: &[u8],
+    web_offset: u32,
+    web_len: u32,
+) -> anyhow::Result<Vec<u8>> {
     if merged.len() > web_offset as usize {
         bail!(
             "the merged image ({} bytes) runs into the web partition at 0x{web_offset:X}",
@@ -193,15 +221,8 @@ pub fn image(repo: &Path, board: &Board, out: &Path) -> anyhow::Result<()> {
         );
     }
     merged.resize(web_offset as usize, 0xFF);
-    merged.extend_from_slice(&bundle);
-    fs::write(out, &merged).with_context(|| format!("{}", out.display()))?;
-    eprintln!(
-        "{}: {} bytes, web app {} bytes at 0x{web_offset:X}",
-        out.display(),
-        merged.len(),
-        bundle.len()
-    );
-    Ok(())
+    merged.extend_from_slice(bundle);
+    Ok(merged)
 }
 
 /// Offset and size of a partition in `partitions.csv`.
@@ -259,10 +280,33 @@ pub fn flash(repo: &Path, board: &Board) -> anyhow::Result<()> {
 /// `index.json` is the firmware list the web app reads (`tools/web`,
 /// `firmware/index.json`): the Pages build downloads the latest release's
 /// files into that folder as they are, so nothing rewrites them.
-pub fn dist(repo: &Path, out: &Path) -> anyhow::Result<()> {
+///
+/// The web app is built once for all boards. `prebuilt` joins what the
+/// release's parallel jobs built instead: the bundle file from `web-bundle`
+/// and a folder of `image --no-web` files named as in the release.
+pub fn dist(repo: &Path, out: &Path, prebuilt: Option<(&Path, &Path)>) -> anyhow::Result<()> {
     fs::create_dir_all(out).with_context(|| format!("{}", out.display()))?;
-    for b in BOARDS {
-        image(repo, b, &out.join(image_name(b)))?;
+    match prebuilt {
+        None => {
+            let bundle = crate::web::bundle(repo)?;
+            for b in BOARDS {
+                image(repo, b, &out.join(image_name(b)), Some(&bundle))?;
+            }
+        }
+        Some((bundle, images)) => {
+            let bundle = fs::read(bundle).with_context(|| format!("{}", bundle.display()))?;
+            for b in BOARDS {
+                let app = images.join(image_name(b));
+                if !app.exists() {
+                    bail!(
+                        "no image for board {} in {}: does the release build every board?",
+                        b.name,
+                        images.display()
+                    );
+                }
+                add_web(repo, &app, &out.join(image_name(b)), &bundle)?;
+            }
+        }
     }
     // Same fallback as the firmware's build.rs, so the list names the
     // version the images report.
@@ -398,6 +442,33 @@ mod tests {
                 b.feature
             );
         }
+    }
+
+    #[test]
+    fn release_builds_every_board() {
+        // release.yml builds each board in its own job from a fixed list;
+        // `dist` refuses a missing image, but catch it before a release.
+        let release = include_str!("../../.github/workflows/release.yml");
+        let line = release
+            .lines()
+            .find(|l| l.trim_start().starts_with("board: ["))
+            .expect("release.yml has a board matrix");
+        let listed: Vec<&str> = line
+            .split_once('[')
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .map(|(list, _)| list.split(',').map(str::trim).collect())
+            .unwrap_or_default();
+        let boards: Vec<&str> = BOARDS.iter().map(|b| b.name).collect();
+        assert_eq!(listed, boards, "release.yml's board matrix");
+    }
+
+    #[test]
+    fn web_app_goes_at_the_web_partition() {
+        let merged = with_web(vec![1, 2], &[7, 8], 4, 3).unwrap();
+        assert_eq!(merged, [1, 2, 0xFF, 0xFF, 7, 8]);
+        // An app that reaches into the web partition, a bundle that doesn't fit.
+        assert!(with_web(vec![1; 5], &[7], 4, 3).is_err());
+        assert!(with_web(vec![1], &[7; 4], 4, 3).is_err());
     }
 
     #[test]
