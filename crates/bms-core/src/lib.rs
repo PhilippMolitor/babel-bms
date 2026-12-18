@@ -1,7 +1,8 @@
 //! Hardware-independent battery state model.
 //!
-//! BMS protocol crates (`bms-jbd`, later `bms-jk`) fill a [`BatteryState`];
-//! the HID layer (`hid-power`) turns it into reports. Nothing here touches
+//! BMS protocol crates (`bms-jbd`, `bms-jk`, `bms-daly`, `bms-ant`) fill a
+//! [`BatteryState`]; the outputs read it: `hid-power` turns it into USB HID
+//! reports and `vesc-can` into VESC BMS frames. Nothing here touches
 //! hardware, so it builds and tests on the host.
 #![no_std]
 
