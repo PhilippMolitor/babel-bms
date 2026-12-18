@@ -30,9 +30,14 @@ use wasm_bindgen_futures::JsFuture;
 /// Written by `cargo xtask dist` for each release; the Pages build serves the
 /// latest release's copy (`.github/workflows/pages.yml`).
 const INDEX_URL: &str = "firmware/index.json";
-/// Where the Pages site lives: the release list in on-board mode, when the
-/// phone or laptop also has internet.
-const PAGES_URL: &str = "https://philippmolitor.github.io/babel-bms/";
+/// Where the setup site lives: the release list in on-board mode, when the
+/// phone or laptop also has internet. The Pages and release builds set
+/// `BABEL_BMS_PAGES_URL` to the site's address as GitHub Pages reports it (a
+/// custom domain included); other builds use the default.
+const PAGES_URL: &str = match option_env!("BABEL_BMS_PAGES_URL") {
+    Some(url) => url,
+    None => "https://babel-bms.molitor.dev/",
+};
 
 mod onboard;
 

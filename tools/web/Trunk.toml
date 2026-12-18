@@ -1,5 +1,6 @@
 [build]
 target = "index.html"
 dist = "dist"
-# GitHub Pages serves the site from /<repo>/; relative URLs work anywhere.
+# Relative URLs work anywhere: on the custom domain, under GitHub Pages'
+# /<repo>/ path, and from the board.
 public_url = "./"

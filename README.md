@@ -23,7 +23,7 @@ There is nothing to configure by hand. The board finds your BMS, pairs once and 
 
 ## Get started
 
-1. **Install the firmware.** Open the [setup app](https://philippmolitor.github.io/babel-bms/) in Chrome or Edge. Hold the board's **BOOT** button while you plug it in, then click **Install** and pick "USB JTAG/serial debug unit". No other tools needed.
+1. **Install the firmware.** Open the [setup app](https://babel-bms.molitor.dev/) in Chrome or Edge. Hold the board's **BOOT** button while you plug it in, then click **Install** and pick "USB JTAG/serial debug unit". No other tools needed.
 2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), then plug the board in. It picks the closest BMS that answers and remembers it. To choose a specific one or enter a JBD PIN, use the setup app.
 3. **Done.** Your computer now shows a battery. The board reconnects by itself on every start.
 
@@ -31,7 +31,7 @@ The LED tells you what the board is doing: blue while it looks for a BMS, yellow
 
 ## The setup app
 
-The [setup app](https://philippmolitor.github.io/babel-bms/) works in Chrome or Edge with the board on USB. With it you can:
+The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the board on USB. With it you can:
 
 - pick a BMS and enter its PIN,
 - watch live data: charge, voltage, current, every cell and every temperature,

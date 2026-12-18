@@ -19,7 +19,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/hid-power` | HID Power Device report descriptor and reports | `no_std`, host-tested |
 | `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state, CAN settings | `no_std`, host-tested against a port of VESC's decoder |
 | `firmware/esp32s3` | Embassy firmware: BLE central, USB HID + serial, TWAI, WiFi hotspot + web server | own workspace, `esp` toolchain |
-| `tools/web` | Leptos setup app on GitHub Pages and on the board | own workspace, wasm, Trunk |
+| `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
 | `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
 
 ## Building
@@ -69,4 +69,6 @@ The board shows up as a USB serial port ("BabelBMS Battery") next to the battery
 
 Pushing a tag `vX.Y.Z` builds every board's image (`cargo xtask dist`, with the tag as the firmware version), attaches `babel-bms-<board>.bin` and `index.json` (the firmware list the setup app reads) to a GitHub Release, then starts the Pages workflow on `main`. That build downloads the latest stable release's files into the site as they are (browsers can't download release assets from another site) and redeploys the setup app. Pre-releases (`vX.Y.Z-rc.N`) stay on GitHub and are not offered on the site.
 
-One-time setup: **Settings → Pages → Source: GitHub Actions**.
+One-time setup: **Settings → Pages → Source: GitHub Actions**, and the custom domain `babel-bms.molitor.dev` under **Settings → Pages → Custom domain**.
+
+The on-board page fetches the release list from the setup site, so the web app needs the site's address at build time (`BABEL_BMS_PAGES_URL`, read in `tools/web/src/main.rs`). The Pages and release workflows set it with `.github/scripts/pages-url.sh`: the `PAGES_URL` Actions variable if one is set (**Settings → Secrets and variables → Actions → Variables**), otherwise the address GitHub Pages reports for the repository, which follows the custom domain. Local builds use the default, `https://babel-bms.molitor.dev/`.
