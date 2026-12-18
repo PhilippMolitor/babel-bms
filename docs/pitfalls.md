@@ -12,6 +12,10 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 - **espflash picks its own partition table offset.** Unless told, espflash 4 put the table at `0xC000` (just below `otadata` at `0xD000`), while the bootloader and the firmware read it at `0x8000`. Boards flashed from such an image (release v0.0.2 included) restart forever with `flash_parts: partition 0 invalid magic number 0xffff`. xtask passes `--partition-table-offset 0x8000` and `cargo xtask image` refuses an image without a table there.
 - **The board's own USB is not the ROM's.** BabelBMS runs USB through the OTG peripheral (VID `0x1209`). Download mode is the ROM's USB-Serial-JTAG (VID `0x303A`, PID `0x1001`), a different device: the browser needs a second port pick, from a click.
 - **The ROM has more than one USB face.** After a restart into download mode from firmware that ran USB-OTG itself (CircuitPython, Arduino, TinyUSB), the ROM comes up on USB-OTG as `303A:0002`, not `303A:1001`. Web Serial lists only ports matching a filter, so a missing ID leaves the picker empty with no hint why. The web app's IDs live in `tools/web/src/usb.rs`; "Connect board" lists download-mode boards too and points to Install, and Install can show every serial port.
+- **The ESP32-C3's console and its download mode look the same.** The C3 has no USB device controller: BabelBMS talks over the chip's USB-Serial-JTAG port, `303A:1001`, exactly like the ROM download mode. The web app opens such a port, sends `HELLO` and calls it download mode only if no `HELLO` comes back.
+- **USB-Serial-JTAG resets the chip on RTS.** RTS without DTR resets the ESP32-C3 (that is how esptool resets it). The web app sets both lines in one call.
+- **USB-Serial-JTAG has no DTR to tell whether anyone listens.** With no host reading, a write waits forever. The C3 console gives each line 100 ms, then stops the `DATA` and log streams until the app asks again.
+- **The ESP32-C3 has no atomic read-modify-write** (`riscv32imc`, no A extension): `fetch_add`, `swap` and `compare_exchange` don't exist on its atomics. Use `load`/`store`, or a critical section.
 
 ## Computer (USB HID)
 
@@ -22,9 +26,9 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 
 ## Toolchain
 
-- **Firmware cargo calls inherit the host toolchain.** `cargo xtask` runs under rustup with `RUSTUP_TOOLCHAIN` set, which overrides the firmware's `rust-toolchain.toml` (`esp`). xtask removes it, and `CARGO`, `RUSTC`, `RUSTDOC`, before calling cargo in `firmware/esp32s3`.
+- **Firmware cargo calls inherit the host toolchain.** `cargo xtask` runs under rustup with `RUSTUP_TOOLCHAIN` set, which overrides the firmware's `rust-toolchain.toml` (`esp`). xtask removes it, and `CARGO`, `RUSTC`, `RUSTDOC`, before calling cargo in `firmware/esp32`.
 - **espup asks the GitHub API for releases** and hits the anonymous rate limit on shared runners. Set `GITHUB_TOKEN` (CI does). Behind a proxy that blocks the API, install `esp-rs/rust-build` and `espressif/crosstool-NG` release assets by hand and write `~/export-esp.sh`.
-- **DRAM is tight.** The reclaimed heap after the bootloader is smaller than it looks: 72 KiB overflowed `dram2_seg`. The firmware uses 64 KiB reclaimed plus 16 KiB regular heap. Statics come out of the main stack too: the 40-line log ring (`log.rs`) costs about 7 KiB of it.
+- **DRAM is tight.** The reclaimed heap after the bootloader is smaller than it looks: 72 KiB overflowed `dram2_seg`. The firmware uses 64 KiB reclaimed plus 72 KiB regular heap. The ESP32-C3 has less RAM than the S3: its build leaves about 62 KiB for the main stack (the S3 about 69 KiB), and whether WiFi, Bluetooth and the web server fit its heap together is not yet tried on hardware. Statics come out of the main stack too: the 40-line log ring (`log.rs`) costs about 7 KiB of it.
 
 ## CAN and VESC
 

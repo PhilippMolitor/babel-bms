@@ -2,7 +2,7 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directories: ["/", "/tools/web", "/firmware/esp32s3"]
+    directories: ["/", "/tools/web", "/firmware/esp32"]
     schedule:
       interval: weekly
     cooldown:

@@ -10,8 +10,9 @@
 //   itself on its WiFi hotspot (any browser, phones included).
 
 // The USB IDs to look for come from the Rust side (`src/usb.rs`) as JSON
-// lists of Web Serial filters: the board running BabelBMS, and the board in
-// its ROM download mode.
+// lists of Web Serial filters: the board running BabelBMS, the board in its
+// ROM download mode, and the ID both share on the ESP32-C3 (asked HELLO to
+// tell which it is).
 
 function matches(port, filters) {
   const i = port.getInfo();
@@ -24,12 +25,18 @@ export function serialAvailable() {
   return typeof navigator !== "undefined" && !!navigator.serial;
 }
 
+// How long a port with the shared ID has to answer HELLO.
+const HELLO_WAIT_MS = 1500;
+
 export class SerialLink {
-  constructor(onLine, onClose, appFilters, downloadFilters) {
+  constructor(onLine, onClose, appFilters, downloadFilters, sharedFilters) {
     this.onLine = onLine;
     this.onClose = onClose;
     this.appFilters = JSON.parse(appFilters);
     this.downloadFilters = JSON.parse(downloadFilters);
+    this.sharedFilters = JSON.parse(sharedFilters);
+    // Set while asking a port with the shared ID for HELLO.
+    this.onHello = null;
     this.port = null;
     this.writer = null;
   }
@@ -42,7 +49,10 @@ export class SerialLink {
     let port = null;
     if (reuse) {
       const known = await navigator.serial.getPorts();
-      port = known.find((p) => matches(p, this.appFilters)) || null;
+      port =
+        known.find((p) => matches(p, this.appFilters)) ||
+        known.find((p) => matches(p, this.sharedFilters)) ||
+        null;
       if (!port) return false;
     } else {
       // The download mode is listed too: a board waiting there would
@@ -50,14 +60,31 @@ export class SerialLink {
       port = await navigator.serial.requestPort({
         filters: [...this.appFilters, ...this.downloadFilters],
       });
-      if (!matches(port, this.appFilters)) return "download";
+      if (!matches(port, this.appFilters) && !matches(port, this.sharedFilters)) {
+        return "download";
+      }
     }
     await port.open({ baudRate: 115200 });
+    // Both lines at once: on USB-Serial-JTAG, RTS without DTR resets the chip.
     await port.setSignals({ dataTerminalReady: true, requestToSend: true });
     this.port = port;
     this.writer = port.writable.getWriter();
     this.readLoop();
-    return true;
+    if (matches(port, this.appFilters)) return true;
+    // The shared ID: an ESP32-C3 running BabelBMS answers HELLO, the ROM
+    // download mode doesn't.
+    const hello = new Promise((resolve) => {
+      this.onHello = resolve;
+      setTimeout(() => resolve(false), HELLO_WAIT_MS);
+    });
+    try {
+      await this.send("HELLO\n");
+    } catch (_) {}
+    const answered = await hello;
+    this.onHello = null;
+    if (answered) return true;
+    await this.close();
+    return reuse ? false : "download";
   }
 
   async readLoop() {
@@ -76,6 +103,7 @@ export class SerialLink {
             while ((i = buf.indexOf("\n")) >= 0) {
               const line = buf.slice(0, i).replace(/\r$/, "");
               buf = buf.slice(i + 1);
+              if (line.startsWith("HELLO ") && this.onHello) this.onHello(true);
               if (line) this.onLine(line);
             }
           }
@@ -161,10 +189,10 @@ export class WsLink {
 }
 
 // The link for how this page was opened.
-export function makeLink(onboard, onLine, onClose, appFilters, downloadFilters) {
+export function makeLink(onboard, onLine, onClose, appFilters, downloadFilters, sharedFilters) {
   return onboard
     ? new WsLink(onLine, onClose)
-    : new SerialLink(onLine, onClose, appFilters, downloadFilters);
+    : new SerialLink(onLine, onClose, appFilters, downloadFilters, sharedFilters);
 }
 
 // The board's `/api/info` when it serves this page itself, else null.
@@ -210,6 +238,15 @@ export async function pickRomPort(filters) {
   return await navigator.serial.requestPort(f.length ? { filters: f } : {});
 }
 
+// The chip an image is built for, from the chip id in its first image
+// header (byte 12; the merged image starts with the bootloader's header).
+const IMAGE_CHIPS = { 5: "ESP32-C3", 9: "ESP32-S3" };
+
+function imageChip(bytes) {
+  if (bytes.length < 16 || bytes[0] !== 0xe9) return null;
+  return IMAGE_CHIPS[bytes[12] | (bytes[13] << 8)] ?? null;
+}
+
 // Writes `bytes` at `offset` with esptool-js, then restarts the board.
 // onProgress(written, total) and onLog(text) report along the way.
 export async function flashImage(port, bytes, offset, onProgress, onLog) {
@@ -230,8 +267,13 @@ export async function flashImage(port, bytes, offset, onProgress, onLog) {
   const loader = new ESPLoader({ transport, baudrate: 921600, terminal });
   try {
     const chip = await loader.main("default_reset");
-    if (!chip.startsWith("ESP32-S3")) {
-      throw new Error(`That chip is an ${chip}, not an ESP32-S3.`);
+    // An image for another chip would leave the board unable to boot.
+    const want = offset === 0 ? imageChip(bytes) : null;
+    if (!want) {
+      throw new Error("That file is not a BabelBMS image for a chip this app knows.");
+    }
+    if (!chip.startsWith(want)) {
+      throw new Error(`That chip is an ${chip}, but this image is for an ${want}. Pick the board you have.`);
     }
     await loader.writeFlash({
       fileArray: [{ data: bytes, address: offset }],

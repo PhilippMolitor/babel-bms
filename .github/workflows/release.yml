@@ -68,7 +68,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       matrix:
-        board: [esp32s3-supermini, esp32s3-devkitc]
+        board: [esp32s3-supermini, esp32s3-devkitc, esp32c3-supermini]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +84,7 @@ jobs:
         with:
           workspaces: |
             . -> target
-            firmware/esp32s3 -> target
+            firmware/esp32 -> target
           save-if: false
       - name: Build the image
         env:

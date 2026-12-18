@@ -10,7 +10,7 @@
 #
 # then unplug and plug the board back in.
 
-# pid.codes test IDs, as in firmware/esp32s3/src/main.rs (USB_VID, USB_PID).
+# pid.codes test IDs, as in firmware/esp32/src/main.rs (USB_VID, USB_PID).
 usb:v1209p0001*
  UPOWER_BATTERY_TYPE=ups
  UPOWER_VENDOR=BabelBMS

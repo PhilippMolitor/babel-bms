@@ -1,9 +1,10 @@
 //! BabelBMS firmware for ESP32-S3 boards (the SuperMini and the
-//! ESP32-S3-DevKitC-1, see `board.rs`).
+//! ESP32-S3-DevKitC-1) and the ESP32-C3 SuperMini, see `board.rs`.
 //!
 //! Reads a JBD, JK, Daly or ANT BMS over Bluetooth (or a JBD or older Daly
 //! BMS over a wired, isolated UART: `uart.rs`) and
-//! - presents it to the computer as a USB HID Power Device (battery), and
+//! - presents it to the computer as a USB HID Power Device (battery; the
+//!   ESP32-S3 only, the ESP32-C3 has no USB device controller), and
 //! - emulates a VESC BMS on the CAN bus for VESC motor controllers
 //!   (TWAI + SN65HVD230 transceiver, `can.rs`).
 //!
@@ -11,7 +12,8 @@
 //! closest one it recognises, checks that it answers, and remembers it in flash. Later
 //! boots connect straight to that BMS. Holding BOOT for 3 s forgets it.
 //!
-//! A USB serial port next to the battery takes setup commands from the web
+//! A USB serial port (next to the battery; the ESP32-C3's own
+//! USB-Serial-JTAG port) takes setup commands from the web
 //! app: scan for BMSes, pair with a PIN, show live data, CAN settings,
 //! firmware updates (see `console.rs`).
 //!
@@ -19,18 +21,18 @@
 //! served by the board itself, firmware updates included (`wifi.rs`,
 //! `web.rs`).
 //!
-//! Pins (both boards, except the LED):
+//! Pins (every board, except the LED, BOOT, USB and log; see `board.rs`):
 //!
 //! | Pin | Use |
 //! |---|---|
-//! | GPIO19 / GPIO20 | USB D- / D+ (the SuperMini's USB-C port, the DevKitC-1's port marked USB) |
+//! | GPIO19 / GPIO20 | USB D- / D+ (the S3 SuperMini's USB-C port, the DevKitC-1's port marked USB; GPIO18 / GPIO19 on the ESP32-C3) |
 //! | GPIO4 | CAN TX → SN65HVD230 D (TXD) |
 //! | GPIO5 | CAN RX ← SN65HVD230 R (RXD) |
 //! | GPIO6 | BMS UART TX → isolator → BMS RX (wired link only) |
 //! | GPIO7 | BMS UART RX ← isolator ← BMS TX (wired link only) |
-//! | GPIO48 (SuperMini), GPIO38 (DevKitC-1) | WS2812 status LED |
-//! | GPIO0 | BOOT button: hold 3 s to forget the BMS |
-//! | GPIO43 | UART0 TX: debug log (defmt, 115200 baud; the DevKitC-1's port marked UART) |
+//! | GPIO48 (S3 SuperMini), GPIO38 (DevKitC-1), GPIO8 (C3 SuperMini) | Status LED |
+//! | GPIO0 (GPIO9 on the ESP32-C3) | BOOT button: hold 3 s to forget the BMS |
+//! | GPIO43 (GPIO21 on the ESP32-C3) | UART0 TX: debug log (defmt, 115200 baud; the DevKitC-1's port marked UART) |
 #![no_std]
 #![no_main]
 // picoserve names its router type through `impl Trait` in an associated type.
@@ -45,6 +47,7 @@ mod board;
 mod boot;
 mod can;
 mod console;
+#[cfg(feature = "esp32s3")]
 mod hid;
 mod led;
 mod link;
@@ -63,26 +66,23 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant};
-use embassy_usb::class::cdc_acm::device::{CdcAcmClass, State as CdcState};
-use embassy_usb::class::hid::device::{Config as HidConfig, HidWriter, State};
-use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::usb::otg::Usb;
-use esp_hal::usb::otg::embassy_usb_device::{Config as UsbConfig, Driver};
 use esp_println as _;
-use static_cell::StaticCell;
 
 extern crate alloc;
 
 // The app descriptor the ESP-IDF second-stage bootloader expects.
 esp_bootloader_esp_idf::esp_app_desc!();
 
-pub type UsbDriver = Driver<'static>;
+#[cfg(feature = "esp32s3")]
+pub type UsbDriver = esp_hal::usb::otg::embassy_usb_device::Driver<'static>;
 
 /// pid.codes open-source VID with its test PID; replace before distributing.
+#[cfg(feature = "esp32s3")]
 const USB_VID: u16 = 0x1209;
+#[cfg(feature = "esp32s3")]
 const USB_PID: u16 = 0x0001;
 
 /// Without fresh BMS data for this long, the battery is reported as absent.
@@ -140,10 +140,13 @@ async fn main(spawner: Spawner) -> ! {
     let hotspot = onboard_web::boots::hotspot(quick_boots);
     info!("quick boots before this one: {}", quick_boots);
 
+    #[cfg(feature = "esp32s3")]
     spawner.spawn(
         led::led_task(p.RMT, p.RMT_CH0, board::led_pin!(p).into()).unwrap_or_else(spawn_failed),
     );
-    spawner.spawn(led::button_task(p.GPIO0).unwrap_or_else(spawn_failed));
+    #[cfg(feature = "esp32c3")]
+    spawner.spawn(led::led_task(board::led_pin!(p).into()).unwrap_or_else(spawn_failed));
+    spawner.spawn(led::button_task(board::button_pin!(p).into()).unwrap_or_else(spawn_failed));
     let controller = ble::init(p.BT);
     spawner.spawn(link::settings_task().unwrap_or_else(spawn_failed));
     spawner.spawn(ble::ble_task(controller).unwrap_or_else(spawn_failed));
@@ -155,12 +158,57 @@ async fn main(spawner: Spawner) -> ! {
         wifi::start(&spawner, p.WIFI).await;
     }
 
-    // --- USB: HID battery + setup serial port ---
+    #[cfg(feature = "esp32c3")]
+    usb(spawner, p.USB_DEVICE, p.GPIO19, p.GPIO18).await;
+    #[cfg(feature = "esp32s3")]
+    usb(spawner, p.USB_FS, p.GPIO20, p.GPIO19).await
+}
+
+/// USB on the ESP32-C3: the setup console on USB-Serial-JTAG, no battery.
+#[cfg(feature = "esp32c3")]
+async fn usb(
+    spawner: Spawner,
+    device: esp_hal::peripherals::USB_DEVICE<'static>,
+    dp: esp_hal::peripherals::GPIO19<'static>,
+    dm: esp_hal::peripherals::GPIO18<'static>,
+) -> ! {
+    use esp_hal::usb::usb_serial_jtag::{Config, UsbSerialJtag};
+
+    match UsbSerialJtag::new(device, dp, dm, Config::default()) {
+        Ok(port) => {
+            spawner.spawn(console::console_task(port.into_async()).unwrap_or_else(spawn_failed))
+        }
+        Err(e) => warn!("USB-Serial-JTAG: {}, no setup over USB", e),
+    }
+    loop {
+        embassy_time::Timer::after_secs(3600).await;
+    }
+}
+
+/// USB on the ESP32-S3: the HID battery and the setup serial port.
+#[cfg(feature = "esp32s3")]
+#[allow(
+    clippy::large_stack_frames,
+    reason = "sets up the USB descriptors once"
+)]
+async fn usb(
+    spawner: Spawner,
+    usb_fs: esp_hal::peripherals::USB_FS<'static>,
+    dp: esp_hal::peripherals::GPIO20<'static>,
+    dm: esp_hal::peripherals::GPIO19<'static>,
+) -> ! {
+    use embassy_usb::class::cdc_acm::device::{CdcAcmClass, State as CdcState};
+    use embassy_usb::class::hid::device::{Config as HidConfig, HidWriter, State};
+    use embassy_usb::class::hid::{HidBootProtocol, HidSubclass};
+    use esp_hal::usb::otg::Usb;
+    use esp_hal::usb::otg::embassy_usb_device::{Config as UsbConfig, Driver};
+    use static_cell::StaticCell;
+
     // The descriptor depends on whether the battery is switched on.
     let report_descriptor = hid::load().await;
     spawner.spawn(hid::settings_task().unwrap_or_else(spawn_failed));
     static EP_OUT: StaticCell<[u8; 1024]> = StaticCell::new();
-    let usb = Usb::new_fs(p.USB_FS, p.GPIO20, p.GPIO19);
+    let usb = Usb::new_fs(usb_fs, dp, dm);
     let driver = Driver::new(usb, EP_OUT.init([0; 1024]), UsbConfig::default());
 
     let mut config = embassy_usb::Config::new(USB_VID, USB_PID);

@@ -63,6 +63,7 @@ dependencies = [
  "bms-jk",
  "bms-uart",
  "bt-hci",
+ "critical-section",
  "defmt 1.2.0",
  "edge-dhcp",
  "edge-nal",
@@ -1163,7 +1164,9 @@ dependencies = [
  "esp-hal",
  "esp-metadata-generated",
  "esp-sync",
+ "esp-wifi-sys-esp32c3",
  "esp-wifi-sys-esp32s3",
+ "esp32c3",
  "esp32s3",
 ]
 
@@ -1219,6 +1222,7 @@ dependencies = [
  "esp-wifi-sys-esp32s2",
  "esp-wifi-sys-esp32s3",
  "esp-wifi-sys-esp32s31",
+ "esp32c3",
  "esp32s3",
  "ieee802154",
  "instability",
@@ -1260,6 +1264,7 @@ checksum = "42cdf84a2235074b9a03b9effd92d86f71cd6585991d96694f6f2b6f937a6d0b"
 dependencies = [
  "document-features",
  "esp-metadata-generated",
+ "esp32c3",
  "esp32s3",
 ]
 

@@ -27,8 +27,10 @@ pub const TABLE_OFFSET: u32 = 0x8000;
 pub const TABLE_LEN: usize = 0xC00;
 /// The app image's first byte.
 pub const IMAGE_MAGIC: u8 = 0xE9;
-/// `chip_id` in an app image's extended header.
+/// `chip_id` in an app image's extended header, for the ESP32-S3.
 pub const CHIP_ID_ESP32S3: u16 = 9;
+/// `chip_id` for the ESP32-C3.
+pub const CHIP_ID_ESP32C3: u16 = 5;
 /// Seed of the app image's XOR checksum.
 const CHECKSUM_SEED: u8 = 0xEF;
 const IMAGE_HEADER_LEN: usize = 24;
@@ -47,6 +49,10 @@ pub struct Layout {
     pub app_len: u32,
     pub web_offset: u32,
     pub web_len: u32,
+    /// The board's chip ([`CHIP_ID_ESP32S3`], [`CHIP_ID_ESP32C3`]). Every
+    /// board shares one partition table, so this is what keeps an image for
+    /// another chip off the board.
+    pub chip_id: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +62,7 @@ pub enum Error {
     NotAnImage,
     /// The image's partition table differs from the board's.
     LayoutChanged,
-    /// The app isn't an ESP32-S3 image.
+    /// The app is built for another chip than the board's.
     WrongChip,
     /// The app image header or segments make no sense.
     BadApp,
@@ -79,7 +85,7 @@ impl Error {
         match self {
             Error::NotAnImage => "not a BabelBMS firmware image",
             Error::LayoutChanged => "this image changes the flash layout: install it over USB",
-            Error::WrongChip => "this image is not for the ESP32-S3",
+            Error::WrongChip => "this image is for another chip: pick the build for this board",
             Error::BadApp => "the app in this image is damaged",
             Error::AppTooLarge => "the app is larger than its flash slot",
             Error::WebTooLarge => "the web app is larger than its flash partition",
@@ -130,6 +136,7 @@ struct AppParser {
     /// Total image length, once known.
     len: Option<u32>,
     max_len: u32,
+    chip_id: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +153,7 @@ enum AppState {
 }
 
 impl AppParser {
-    fn new(max_len: u32) -> Self {
+    fn new(max_len: u32, chip_id: u16) -> Self {
         Self {
             pos: 0,
             header: [0; IMAGE_HEADER_LEN],
@@ -158,6 +165,7 @@ impl AppParser {
             state: AppState::Header,
             len: None,
             max_len,
+            chip_id,
         }
     }
 
@@ -194,7 +202,7 @@ impl AppParser {
                     if h[0] != IMAGE_MAGIC {
                         return Err(Error::BadApp);
                     }
-                    if u16::from_le_bytes([h[12], h[13]]) != CHIP_ID_ESP32S3 {
+                    if u16::from_le_bytes([h[12], h[13]]) != self.chip_id {
                         return Err(Error::WrongChip);
                     }
                     self.segments_left = h[1];
@@ -300,7 +308,7 @@ impl Updater {
             layout,
             next: 0,
             table: Crc32::new(),
-            app: AppParser::new(layout.app_len),
+            app: AppParser::new(layout.app_len, layout.chip_id),
             web: None,
             web_len: None,
             web_seen: false,
@@ -420,6 +428,7 @@ mod tests {
             app_len: SLOT,
             web_offset: WEB,
             web_len: WEB_LEN,
+            chip_id: CHIP_ID_ESP32S3,
         }
     }
 
@@ -471,7 +480,12 @@ mod tests {
 
     /// Feeds `image` like the board does; returns the actions and the result.
     fn run(image: &[u8]) -> (Vec<Action>, Result<Summary, Error>) {
-        let mut u = Updater::new(layout());
+        run_on(layout(), image)
+    }
+
+    /// [`run`] on a board with this layout.
+    fn run_on(layout: Layout, image: &[u8]) -> (Vec<Action>, Result<Summary, Error>) {
+        let mut u = Updater::new(layout);
         let mut actions = Vec::new();
         for (i, chunk) in image.chunks(SECTOR).enumerate() {
             let mut s = [0xFF; SECTOR];
@@ -565,6 +579,22 @@ mod tests {
         let mut a = app(&[&[1; 100]], false);
         a[12] = 5; // ESP32-C3
         assert_eq!(run(&merged(&a, None)).1, Err(Error::WrongChip));
+    }
+
+    #[test]
+    fn an_esp32c3_takes_only_its_own_images() {
+        let c3 = Layout {
+            chip_id: CHIP_ID_ESP32C3,
+            ..layout()
+        };
+        let s3_app = app(&[&[1; 100]], false);
+        assert_eq!(run_on(c3, &merged(&s3_app, None)).1, Err(Error::WrongChip));
+        let mut c3_app = s3_app.clone();
+        c3_app[12..14].copy_from_slice(&CHIP_ID_ESP32C3.to_le_bytes());
+        assert_eq!(
+            run_on(c3, &merged(&c3_app, None)).1.map(|s| s.app_len),
+            Ok(c3_app.len() as u32)
+        );
     }
 
     #[test]

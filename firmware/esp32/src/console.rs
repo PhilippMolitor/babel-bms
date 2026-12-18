@@ -1,7 +1,8 @@
 //! Setup console: the `bms-console` line protocol, on two links.
 //!
-//! - USB: a serial port (CDC ACM) next to the HID battery, for the setup web
-//!   app over Web Serial ([`console_task`]).
+//! - USB: a serial port (CDC ACM) next to the HID battery on the ESP32-S3,
+//!   the chip's USB-Serial-JTAG port on the ESP32-C3, for the setup web app
+//!   over Web Serial ([`console_task`]).
 //! - WiFi: a WebSocket on the hotspot's web server, for the same app served
 //!   by the board (`web.rs`, through a [`Session`]).
 //!
@@ -24,14 +25,11 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
+#[cfg(feature = "esp32c3")]
+use embassy_time::with_timeout;
 use embassy_time::{Duration, Ticker, Timer};
-use embassy_usb::class::cdc_acm::device::{CdcAcmClass, Sender};
 
-use crate::UsbDriver;
 use crate::log::info;
-
-/// Full-speed bulk packet size of the serial port.
-const MAX_PACKET: u16 = 64;
 
 /// Firmware version (the release tag in release builds).
 pub const VERSION: &str = env!("BABEL_BMS_VERSION");
@@ -128,6 +126,7 @@ fn handle(line: &str, sink: Sink) {
                 }),
                 board: name(crate::board::NAME),
                 logs: true,
+                hid: crate::board::HID,
             },
         ),
         Command::Status => reply_to(sink, Reply::Status(status())),
@@ -155,11 +154,15 @@ fn handle(line: &str, sink: Sink) {
                 reply_to(sink, Reply::error("busy"));
             }
         }
+        #[cfg(feature = "esp32s3")]
         Command::Hid(update) => {
             if crate::hid::command(update).is_err() {
                 reply_to(sink, Reply::error("busy"));
             }
         }
+        // `HELLO` says `hid=0`, so the app doesn't ask.
+        #[cfg(not(feature = "esp32s3"))]
+        Command::Hid(_) => reply_to(sink, Reply::error("this board has no USB battery")),
         Command::Link(update) => {
             if crate::link::command(update).is_err() {
                 reply_to(sink, Reply::error("busy"));
@@ -185,7 +188,12 @@ impl Session {
     /// Opens the link for a new client. A new WiFi client ends the last one.
     pub fn open(sink: Sink) -> Self {
         let id = match sink {
-            Sink::Wifi => WIFI_SESSION.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
+            // No `fetch_add`: the ESP32-C3 has no atomic read-modify-write.
+            Sink::Wifi => critical_section::with(|_| {
+                let id = WIFI_SESSION.load(Ordering::Relaxed).wrapping_add(1);
+                WIFI_SESSION.store(id, Ordering::Relaxed);
+                id
+            }),
             Sink::Usb => 0,
         };
         OUT[sink as usize].clear();
@@ -293,61 +301,150 @@ impl Drop for Session {
     }
 }
 
-async fn write_line(tx: &mut Sender<'static, UsbDriver>, line: &[u8]) {
-    let n = MAX_PACKET as usize;
-    for chunk in line.chunks(n) {
-        if tx.write_packet(chunk).await.is_err() {
-            return;
+/// The USB link on the ESP32-S3: a CDC ACM serial port next to the battery.
+#[cfg(feature = "esp32s3")]
+mod usb {
+    use super::*;
+    use embassy_usb::class::cdc_acm::device::{CdcAcmClass, Sender};
+
+    use crate::UsbDriver;
+
+    /// Full-speed bulk packet size of the serial port.
+    const MAX_PACKET: u16 = 64;
+
+    async fn write_line(tx: &mut Sender<'static, UsbDriver>, line: &[u8]) {
+        let n = MAX_PACKET as usize;
+        for chunk in line.chunks(n) {
+            if tx.write_packet(chunk).await.is_err() {
+                return;
+            }
+        }
+        // A transfer that ends on a full packet needs a zero-length packet.
+        if line.len().is_multiple_of(n) {
+            let _ = tx.write_packet(&[]).await;
         }
     }
-    // A transfer that ends on a full packet needs a zero-length packet.
-    if line.len().is_multiple_of(n) {
-        let _ = tx.write_packet(&[]).await;
+
+    #[embassy_executor::task]
+    pub async fn console_task(class: CdcAcmClass<'static, UsbDriver>) -> ! {
+        let (mut tx, mut rx) = class.split();
+        let mut session = Session::open(Sink::Usb);
+
+        let read = async {
+            let mut buf = [0u8; MAX_PACKET as usize];
+            let mut lines = LineReader::new();
+            loop {
+                rx.wait_connection().await;
+                info!("console: USB serial up");
+                while let Ok(n) = rx.read_packet(&mut buf).await {
+                    lines.push(&buf[..n], |l| match l {
+                        Ok(l) => handle(l, Sink::Usb),
+                        Err(e) => reply_to(Sink::Usb, Reply::error(e.as_str())),
+                    });
+                }
+            }
+        };
+
+        let write = async {
+            loop {
+                let Some(line) = session.next_line().await else {
+                    continue;
+                };
+                // Nobody has the port open: drop the line rather than block.
+                if tx.dtr() {
+                    write_line(&mut tx, line.as_bytes()).await;
+                } else {
+                    session.pause();
+                }
+            }
+        };
+
+        let reboot = async {
+            BOOTLOADER.wait().await;
+            info!("console: restarting into download mode");
+            // Let the OK reach the host.
+            Timer::after_millis(200).await;
+            crate::boot::restart_into_download_mode()
+        };
+
+        join3(read, write, reboot).await;
+        unreachable!()
     }
 }
+#[cfg(feature = "esp32s3")]
+pub use usb::console_task;
 
-#[embassy_executor::task]
-pub async fn console_task(class: CdcAcmClass<'static, UsbDriver>) -> ! {
-    let (mut tx, mut rx) = class.split();
-    let mut session = Session::open(Sink::Usb);
+/// The USB link on the ESP32-C3: the chip's own USB-Serial-JTAG port, the
+/// same port its ROM serves download mode on.
+#[cfg(feature = "esp32c3")]
+mod jtag {
+    use super::*;
+    use esp_hal::Async;
+    use esp_hal::usb::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagTx};
 
-    let read = async {
-        let mut buf = [0u8; MAX_PACKET as usize];
-        let mut lines = LineReader::new();
-        loop {
-            rx.wait_connection().await;
-            info!("console: USB serial up");
-            while let Ok(n) = rx.read_packet(&mut buf).await {
-                lines.push(&buf[..n], |l| match l {
+    /// The port's FIFO size.
+    const MAX_PACKET: usize = 64;
+    /// How long the host may take to read a packet. The port has no DTR:
+    /// a host that doesn't read for this long counts as not listening.
+    const HOST_TIMEOUT: Duration = Duration::from_millis(100);
+
+    /// Writes a line; `false` when the host didn't take it in time.
+    async fn write_line(tx: &mut UsbSerialJtagTx<'static, Async>, mut line: &[u8]) -> bool {
+        while !line.is_empty() {
+            match with_timeout(HOST_TIMEOUT, tx.write_async(line)).await {
+                Ok(Ok(n)) if n > 0 => line = line.get(n..).unwrap_or_default(),
+                _ => return false,
+            }
+        }
+        matches!(
+            with_timeout(HOST_TIMEOUT, tx.flush_async()).await,
+            Ok(Ok(()))
+        )
+    }
+
+    #[embassy_executor::task]
+    pub async fn console_task(port: UsbSerialJtag<'static, Async>) -> ! {
+        let (mut rx, mut tx) = port.split();
+        let mut session = Session::open(Sink::Usb);
+
+        let read = async {
+            let mut buf = [0u8; MAX_PACKET];
+            let mut lines = LineReader::new();
+            loop {
+                let Ok(n) = rx.read_async(&mut buf).await else {
+                    continue;
+                };
+                lines.push(buf.get(..n).unwrap_or_default(), |l| match l {
                     Ok(l) => handle(l, Sink::Usb),
                     Err(e) => reply_to(Sink::Usb, Reply::error(e.as_str())),
                 });
             }
-        }
-    };
+        };
 
-    let write = async {
-        loop {
-            let Some(line) = session.next_line().await else {
-                continue;
-            };
-            // Nobody has the port open: drop the line rather than block.
-            if tx.dtr() {
-                write_line(&mut tx, line.as_bytes()).await;
-            } else {
-                session.pause();
+        let write = async {
+            loop {
+                let Some(line) = session.next_line().await else {
+                    continue;
+                };
+                // Nobody reads the port: stop the line streams rather than
+                // wait for each line in turn. The app asks again on connect.
+                if !write_line(&mut tx, line.as_bytes()).await {
+                    session.pause();
+                }
             }
-        }
-    };
+        };
 
-    let reboot = async {
-        BOOTLOADER.wait().await;
-        info!("console: restarting into download mode");
-        // Let the OK reach the host.
-        Timer::after_millis(200).await;
-        crate::boot::restart_into_download_mode()
-    };
+        let reboot = async {
+            BOOTLOADER.wait().await;
+            info!("console: restarting into download mode");
+            // Let the OK reach the host.
+            Timer::after_millis(200).await;
+            crate::boot::restart_into_download_mode()
+        };
 
-    join3(read, write, reboot).await;
-    unreachable!()
+        join3(read, write, reboot).await;
+        unreachable!()
+    }
 }
+#[cfg(feature = "esp32c3")]
+pub use jtag::console_task;

@@ -178,7 +178,7 @@ The parser must accept any length ≥ the fixed part and ignore unknown trailing
   app), then `123456`, `123123`, `000000`, and saves the one that works with
   the pairing (record v2). **[verify]** on hardware.
 - **Finding the BMS automatically** (implemented in `crates/bms-ble` and
-  `firmware/esp32s3/src/ble/`, for every supported BMS alike):
+  `firmware/esp32/src/ble/`, for every supported BMS alike):
   1. Scan for 8 s. A device with `0xFFE0` plus JK's manufacturer ID
      (`0x0B65` / `0x4B4A`) or a `JK…` name is a JK; `0xFFE0` plus an
      `ANT-BLE…` / `ANT@BLE…` name is an ANT; a `DL-…` name, or a Daly
@@ -274,7 +274,7 @@ fixed when the device enumerates. On boot:
 - **Phil's setup is exactly this case: the pack powers the PC.** So the wired UART
   link is **isolated-only**: the docs and the setup app say so wherever it is
   offered.
-- Implemented (`crates/bms-uart`, `firmware/esp32s3/src/uart.rs`): UART1 on
+- Implemented (`crates/bms-uart`, `firmware/esp32/src/uart.rs`): UART1 on
   GPIO6 (TX) / GPIO7 (RX), 9600 8N1, chosen at run time in the setup app
   (`LINK via=uart proto=jbd|daly`, saved in nvs sector 4). JBD uses the same
   frames as BLE (no PIN on UART). Daly uses the older `A5` protocol (`0x90`

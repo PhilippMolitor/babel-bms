@@ -4,9 +4,13 @@
 //! under IDs missing here is invisible: the picker stays empty. The board has
 //! two faces:
 //! - running BabelBMS: its own USB device (`APP`);
-//! - in the ESP32-S3 ROM download mode, where firmware gets installed
-//!   (`DOWNLOAD`). Which USB device the ROM shows depends on how it got there,
-//!   so every one of them is listed.
+//! - in the ROM download mode, where firmware gets installed (`DOWNLOAD`).
+//!   Which USB device the ROM shows depends on how it got there, so every
+//!   one of them is listed.
+//!
+//! The ESP32-C3 has no USB device of its own: running BabelBMS, it shows
+//! the same USB-Serial-JTAG port as the ROM download mode (`SHARED`). The
+//! page tells the two apart by asking `HELLO`, which only BabelBMS answers.
 
 use serde::Serialize;
 
@@ -27,6 +31,10 @@ const fn id(vendor: u16, product: u16) -> UsbId {
 
 /// The board while BabelBMS runs (pid.codes test IDs for now).
 pub(crate) const APP: [UsbId; 1] = [id(0x1209, 0x0001)];
+
+/// The chip's own USB-Serial-JTAG port: the ROM download mode on any board,
+/// and an ESP32-C3 running BabelBMS (its setup console).
+pub(crate) const SHARED: [UsbId; 1] = [id(0x303a, 0x1001)];
 
 /// The board in the ROM download mode, or a USB-UART bridge in front of it.
 pub(crate) const DOWNLOAD: [UsbId; 7] = [
@@ -67,6 +75,13 @@ mod tests {
     fn app_and_download_ids_do_not_overlap() {
         // The page tells a running board from one in download mode by its ID.
         assert!(APP.iter().all(|a| !DOWNLOAD.contains(a)));
+    }
+
+    #[test]
+    fn the_esp32c3_console_is_a_download_mode_id() {
+        // Picking an ESP32-C3 running BabelBMS must be possible (the picker
+        // lists DOWNLOAD), and the page then asks it HELLO.
+        assert!(SHARED.iter().all(|s| DOWNLOAD.contains(s)));
     }
 
     #[test]
