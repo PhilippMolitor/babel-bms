@@ -29,6 +29,7 @@ mod live;
 mod logs;
 mod onboard;
 mod pairing;
+mod relay;
 mod settings;
 mod state;
 mod usb;
@@ -65,6 +66,7 @@ fn App() -> impl IntoView {
         wifi: RwSignal::new(None),
         link: RwSignal::new(None),
         hid: RwSignal::new(None),
+        relay: RwSignal::new(None),
         restarting: RwSignal::new(false),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),

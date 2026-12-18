@@ -26,7 +26,7 @@ There is nothing to configure by hand. The board finds your BMS, pairs once and 
 ## Get started
 
 1. **Install the firmware.** Open the [setup app](https://babel-bms.molitor.dev/) in Chrome or Edge. Hold the board's **BOOT** button while you plug it in, then click **Install** and pick "USB JTAG/serial debug unit". No other tools needed.
-2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), then plug the board in. It picks the closest BMS that answers and remembers it. To choose a specific one or enter a JBD PIN, use the setup app.
+2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), then plug the board in. It picks the closest BMS that answers and remembers it. To choose a specific one or enter a JBD PIN, use the setup app. Afterwards the phone app reaches the BMS through the board (see below).
 3. **Done.** Your computer now shows a battery. The board reconnects by itself on every start.
 
 The LED tells you what the board is doing: blue while it looks for a BMS, yellow while it connects, green when data is flowing. The full list is in [wiring](docs/wiring.md#status-led).
@@ -36,6 +36,7 @@ The LED tells you what the board is doing: blue while it looks for a BMS, yellow
 The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the board on USB. With it you can:
 
 - pick a BMS and enter its PIN, or switch to the wired UART link,
+- name the Bluetooth stand-in phone apps connect to, and set its PIN,
 - choose how the computer sees the pack (see below),
 - watch live data: charge, voltage, current, every cell and every temperature,
 - switch charging and discharging off and on (JBD, JK, Daly and ANT, over Bluetooth or UART). Discharging off cuts the pack's output, the computer's power too if the pack runs it, so the app asks first,
@@ -60,6 +61,7 @@ The warning level (default 20 %) and the shutdown level (default 5 %) are set th
 
 - **Switching to another BMS:** hold **BOOT** for 3 seconds, or pick it in the setup app.
 - **If the BMS goes away,** the computer shows the battery as missing (on external power) after 30 seconds and the VESC stops getting data after 5 seconds. The board never makes up values, and it keeps trying to reconnect.
+- **Your BMS phone app still works.** The board holds the BMS's only Bluetooth connection, so it offers the app a stand-in with the same service under its own name (**BabelBMS-xxxx** unless you rename it in the setup app's BMS tab). Connect the app there and it reads and changes the BMS through the board. A JBD app asks for a PIN: by default the one that unlocks the BMS, or one you set. Some apps list only names they know (such as `JK-…` or `DL-…`); give the stand-in such a name if yours doesn't find it. This works while the board reaches the BMS over Bluetooth, not over the wired UART.
 - **Locked JBD modules** are unlocked with the PIN you set in the app, or with the common factory PINs. JK, Daly and ANT need no PIN.
 - **VESC defaults:** node ID 10, 500 kbit/s, 10 updates per second.
 

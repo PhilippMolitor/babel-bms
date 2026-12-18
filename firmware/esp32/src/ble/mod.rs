@@ -20,6 +20,9 @@
 //! pairing (the one given in the app), then the JBD factory PINs. The PIN
 //! that works is saved with the pairing.
 //!
+//! While a Bluetooth session to the BMS runs, the board also stands in for
+//! the BMS towards phone apps (`relay`), passing their traffic through.
+//!
 //! The protocol parsing lives in the host-tested crates `bms-jbd`, `bms-jk`,
 //! `bms-daly`, `bms-ant` and `bms-ble`; these modules only move bytes.
 //! `session` runs one connection, and `jbd`, `jk`, `daly` and `ant` each
@@ -29,6 +32,7 @@ mod ant;
 mod daly;
 mod jbd;
 mod jk;
+pub mod relay;
 mod session;
 
 use core::cell::RefCell;
@@ -38,7 +42,7 @@ use bms_ble::{Addr, Candidates, Pairing};
 use bms_console::{Command, DisplayAddr, LinkState, PairError, Reply, kind_str};
 use bt_hci::controller::ExternalController;
 use bt_hci::param::{AddrKind, BdAddr, LeAdvEventKind, LeAdvReportsIter};
-use embassy_futures::join::join;
+use embassy_futures::join::join3;
 use embassy_futures::select::{Either4, select4};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -68,9 +72,10 @@ const VERIFY_TIMEOUT: Duration = Duration::from_secs(45);
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
-const CONNECTIONS_MAX: usize = 1;
-/// Signal + ATT.
-const L2CAP_CHANNELS_MAX: usize = 2;
+/// The BMS, and a phone app on the stand-in (`relay`).
+const CONNECTIONS_MAX: usize = 2;
+/// Signal + ATT, per connection.
+const L2CAP_CHANNELS_MAX: usize = 4;
 /// HCI commands in flight towards the controller.
 const HCI_SLOTS: usize = 2;
 
@@ -219,7 +224,7 @@ pub async fn ble_task(controller: Controller) -> ! {
         }
     };
 
-    join(runner_loop, app).await;
+    join3(runner_loop, app, relay::run(stack)).await;
     unreachable!()
 }
 
@@ -365,7 +370,8 @@ impl App {
             | Command::Wifi(_)
             | Command::Link(_)
             | Command::Hid(_)
-            | Command::Fet(_) => {}
+            | Command::Fet(_)
+            | Command::Relay(_) => {}
         }
     }
 
