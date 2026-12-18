@@ -35,7 +35,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 board that reads
 | `cargo xtask ci` | `check` plus nextest, web tests, doctests, the `no_std` build, cargo-deny, cargo-shear and the firmware release build. Pre-push and CI run it |
 | `cargo xtask build` / `flash` | Firmware release build; build and flash over USB with espflash (board in download mode) |
 | `cargo xtask image [--board <b>] [--out <f>]` | One merged image to write at offset 0, as the web app does |
-| `cargo xtask dist [--out <dir>]` | Every board's image and `targets.json`, as for a release |
+| `cargo xtask dist [--out <dir>]` | Every board's image and `index.json` (the web app's firmware list), as for a release |
 | `cargo xtask boards` | The boards a release ships images for |
 | `cargo xtask commit-msg <file>` / `commits <range>` | The commit convention for one message (hook) or a range (CI on pull requests) |
 | `cd tools/web && trunk serve` | The web app on http://localhost:8080 |

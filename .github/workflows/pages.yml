@@ -1,5 +1,5 @@
 # Builds the web app (tools/web) with Trunk and publishes it, together with the
-# firmware images of every GitHub Release, to GitHub Pages.
+# firmware images of the latest GitHub Release, to GitHub Pages.
 # One-time setup: Settings > Pages > Source: "GitHub Actions".
 name: pages
 
@@ -42,10 +42,21 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tools/web -> target
-      - name: Mirror firmware from GitHub Releases
+      # `cargo xtask dist` wrote the release's index.json in the web app's
+      # format, so its files are served as they are. Pre-releases are left out.
+      - name: Add the latest release's firmware
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/web/scripts/mirror_releases.py tools/web/public/firmware
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh api "repos/$GH_REPO/releases?per_page=100" \
+            -q 'map(select(.draft or .prerelease | not))[0].tag_name // empty')
+          if [ -z "$tag" ]; then
+            echo "No release yet: the web app offers no firmware."
+            exit 0
+          fi
+          gh release download "$tag" --dir tools/web/public/firmware --clobber \
+            --pattern 'babel-bms-*.bin' --pattern index.json
       - name: Build
         working-directory: tools/web
         run: trunk build --release

@@ -160,22 +160,81 @@ pub fn flash(repo: &Path) -> anyhow::Result<()> {
         .run()
 }
 
-/// Every board's image and `targets.json` into `out`, for a release.
+/// Every board's image and `index.json` into `out`, for a release.
+///
+/// `index.json` is the firmware list the web app reads (`tools/web`,
+/// `firmware/index.json`): the Pages build downloads the latest release's
+/// files into that folder as they are, so nothing rewrites them.
 pub fn dist(repo: &Path, out: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(out).with_context(|| format!("{}", out.display()))?;
-    let mut entries = Vec::new();
     for b in BOARDS {
-        let file = format!("{BIN}-{}.bin", b.name);
-        image(repo, b, &out.join(&file))?;
-        entries.push(format!(
-            "  {{\"target\": \"{}\", \"file\": \"{file}\", \"description\": \"{}\", \"chip\": \"{CHIP}\", \"offset\": 0}}",
-            b.name, b.description
-        ));
+        image(repo, b, &out.join(image_name(b)))?;
     }
-    let json = format!("[\n{}\n]\n", entries.join(",\n"));
-    fs::write(out.join("targets.json"), json).context("targets.json")?;
+    // Same fallback as the firmware's build.rs, so the list names the
+    // version the images report.
+    let version = env::var("BABEL_BMS_VERSION")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| format!("v{}", env!("CARGO_PKG_VERSION")));
+    // Set in GitHub Actions; a local dist has no release page to link.
+    let repo_name = env::var("GITHUB_REPOSITORY").unwrap_or_default();
+    let server = env::var("GITHUB_SERVER_URL").unwrap_or_else(|_| "https://github.com".into());
+    let json = index_json(&repo_name, &server, &version, BOARDS);
+    fs::write(out.join("index.json"), json).context("index.json")?;
     eprintln!("wrote {}", out.display());
     Ok(())
+}
+
+fn image_name(b: &Board) -> String {
+    format!("{BIN}-{}.bin", b.name)
+}
+
+/// The web app's firmware list for one release (`Index` in `tools/web`).
+/// Image paths are relative to the page, which serves them from `firmware/`.
+fn index_json(repo: &str, server: &str, version: &str, boards: &[Board]) -> String {
+    let url = if repo.is_empty() {
+        String::new()
+    } else {
+        format!("{server}/{repo}/releases/tag/{version}")
+    };
+    // Tags like v0.2.0-rc.1 are published as pre-releases (release.yml).
+    let prerelease = version.contains('-');
+    let targets: Vec<String> = boards
+        .iter()
+        .map(|b| {
+            format!(
+                "    {{\"target\": {}, \"description\": {}, \"chip\": {}, \"offset\": 0, \"path\": {}}}",
+                json_str(b.name),
+                json_str(b.description),
+                json_str(CHIP),
+                json_str(&format!("firmware/{}", image_name(b))),
+            )
+        })
+        .collect();
+    format!(
+        "{{\"repo\": {}, \"releases\": [{{\n  \"tag\": {}, \"prerelease\": {prerelease}, \"url\": {}, \"targets\": [\n{}\n  ]\n}}]}}\n",
+        json_str(repo),
+        json_str(version),
+        json_str(&url),
+        targets.join(",\n"),
+    )
+}
+
+/// A JSON string literal. The version comes from the environment, so quote it
+/// properly rather than trust it.
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Installs the Xtensa Rust toolchain and linker with espup.
@@ -189,4 +248,41 @@ pub fn setup(repo: &Path) -> anyhow::Result<()> {
             ESP_TOOLCHAIN,
         ])
         .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOARD: Board = Board {
+        name: "esp32s3-supermini",
+        description: "SuperMini",
+        flash_size: "4mb",
+    };
+
+    #[test]
+    fn index_lists_every_board_under_firmware() {
+        let json = index_json("o/babel-bms", "https://github.com", "v0.2.0", &[BOARD]);
+        assert_eq!(
+            json,
+            r#"{"repo": "o/babel-bms", "releases": [{
+  "tag": "v0.2.0", "prerelease": false, "url": "https://github.com/o/babel-bms/releases/tag/v0.2.0", "targets": [
+    {"target": "esp32s3-supermini", "description": "SuperMini", "chip": "esp32s3", "offset": 0, "path": "firmware/babel-bms-esp32s3-supermini.bin"}
+  ]
+}]}
+"#
+        );
+    }
+
+    #[test]
+    fn index_marks_rc_tags_and_local_builds() {
+        let json = index_json("", "https://github.com", "v0.3.0-rc.1", &[BOARD]);
+        assert!(json.contains(r#""prerelease": true"#));
+        assert!(json.contains(r#""url": """#));
+    }
+
+    #[test]
+    fn json_strings_are_escaped() {
+        assert_eq!(json_str("a\"b\\c\n"), r#""a\"b\\c\u000a""#);
+    }
 }
