@@ -14,7 +14,11 @@ There is nothing to configure by hand. The board finds your BMS, pairs once and 
 ## What you need
 
 - An **ESP32-S3 SuperMini** board (4 MB flash).
-- A **JBD** BMS (also sold as Xiaoxiang or Jiabaida) with its Bluetooth module, or a **JK** (Jikong) BMS on firmware 10.x or newer, including the PB series.
+- A BMS with Bluetooth, one of:
+  - **JBD** (also sold as Xiaoxiang or Jiabaida) with its Bluetooth module,
+  - **JK** (Jikong) on firmware 10.x or newer, including the PB series,
+  - **Daly** smart BMS with its Bluetooth module,
+  - **ANT** BMS from 2021 on (shows up as `ANT-BLE…`).
 - For a VESC: an **SN65HVD230** CAN transceiver board. See [wiring](docs/wiring.md).
 
 ## Get started
@@ -40,7 +44,7 @@ The [setup app](https://philippmolitor.github.io/babel-bms/) works in Chrome or 
 
 - **Switching to another BMS:** hold **BOOT** for 3 seconds, or pick it in the setup app.
 - **If the BMS goes away,** the computer shows the battery as missing after 30 seconds and the VESC stops getting data after 5 seconds. The board never makes up values, and it keeps trying to reconnect.
-- **Locked JBD modules** are unlocked with the PIN you set in the app, or with the common factory PINs. JK needs no PIN.
+- **Locked JBD modules** are unlocked with the PIN you set in the app, or with the common factory PINs. JK, Daly and ANT need no PIN.
 - **VESC defaults:** node ID 10, 500 kbit/s, 10 updates per second.
 
 ## More
