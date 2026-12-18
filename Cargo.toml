@@ -19,6 +19,7 @@ bms-console = { path = "crates/bms-console" }
 bms-jbd = { path = "crates/bms-jbd" }
 bms-jk = { path = "crates/bms-jk" }
 hid-power = { path = "crates/hid-power" }
+vesc-can = { path = "crates/vesc-can" }
 
 defmt = "1.0"
 heapless = "0.9"

@@ -18,7 +18,9 @@
 //! | `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456` | connect, unlock, read once; on success save → `PAIR ok=1 ..` or `PAIR ok=0 reason=..` |
 //! | `FORGET` | drop the pairing and stop pairing automatically until the next `PAIR` or reboot |
 //! | `WATCH on=1` | send `DATA ..` lines with every reading (`on=0` stops) |
-//! | `BOOTLOADER` | restart into the UF2 bootloader (for a firmware update) |
+//! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
+//! | `CAN` | → `CAN ..`: VESC BMS emulation settings and bus state |
+//! | `CAN on=1 id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..` |
 //!
 //! Errors come back as `ERR msg=..`.
 #![no_std]
@@ -28,6 +30,7 @@ use core::fmt::{self, Write};
 use bms_ble::{Addr, BmsKind, Pin};
 use bms_core::{BatteryState, DeciCelsius};
 use heapless::{String, Vec};
+pub use vesc_can::Settings as CanSettings;
 
 /// Longest line either side sends (a `DATA` line with 32 cells fits).
 pub const MAX_LINE: usize = 512;
@@ -179,6 +182,35 @@ pub enum Command {
     Forget,
     Watch(bool),
     Bootloader,
+    /// `CAN` alone reads the CAN settings; with arguments it changes them.
+    Can(CanUpdate),
+}
+
+/// Changes to the CAN settings; `None` keeps a setting as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct CanUpdate {
+    pub enabled: Option<bool>,
+    pub node_id: Option<u8>,
+    pub kbps: Option<u16>,
+    pub rate_hz: Option<u8>,
+}
+
+impl CanUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `settings` with these changes, if the result is valid.
+    pub fn apply(&self, settings: CanSettings) -> Option<CanSettings> {
+        let s = CanSettings {
+            enabled: self.enabled.unwrap_or(settings.enabled),
+            node_id: self.node_id.unwrap_or(settings.node_id),
+            kbps: self.kbps.unwrap_or(settings.kbps),
+            rate_hz: self.rate_hz.unwrap_or(settings.rate_hz),
+        };
+        s.is_valid().then_some(s)
+    }
 }
 
 impl Command {
@@ -223,6 +255,25 @@ impl Command {
                     .ok_or(Error::BadArgument)?,
             ),
             "BOOTLOADER" => Self::Bootloader,
+            "CAN" => {
+                fn num<T: core::str::FromStr>(l: &str, k: &str) -> Result<Option<T>, Error> {
+                    arg(l, k)
+                        .map(|v| v.parse().map_err(|_| Error::BadArgument))
+                        .transpose()
+                }
+                let u = CanUpdate {
+                    enabled: arg(l, "on")
+                        .map(|v| parse_bool(v).ok_or(Error::BadArgument))
+                        .transpose()?,
+                    node_id: num(l, "id")?,
+                    kbps: num(l, "kbps")?,
+                    rate_hz: num(l, "hz")?,
+                };
+                if u.apply(CanSettings::default()).is_none() {
+                    return Err(Error::BadArgument);
+                }
+                Self::Can(u)
+            }
             _ => return Err(Error::UnknownCommand),
         })
     }
@@ -249,8 +300,71 @@ impl Command {
             Self::Forget => w.write_str("FORGET"),
             Self::Watch(on) => write!(w, "WATCH on={}", *on as u8),
             Self::Bootloader => w.write_str("BOOTLOADER"),
+            Self::Can(u) => {
+                w.write_str("CAN")?;
+                if let Some(v) = u.enabled {
+                    write!(w, " on={}", v as u8)?;
+                }
+                if let Some(v) = u.node_id {
+                    write!(w, " id={v}")?;
+                }
+                if let Some(v) = u.kbps {
+                    write!(w, " kbps={v}")?;
+                }
+                if let Some(v) = u.rate_hz {
+                    write!(w, " hz={v}")?;
+                }
+                Ok(())
+            }
         })
     }
+}
+
+/// What the CAN side is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum CanBus {
+    /// Emulation switched off in the settings.
+    Off,
+    /// On, but no BMS data to send yet.
+    Waiting,
+    /// Telemetry goes out and is acknowledged.
+    Ok,
+    /// Frames aren't acknowledged: nothing else on the bus, wrong bitrate,
+    /// or the transceiver isn't wired up.
+    NoAck,
+    /// Too many errors: the controller went bus-off and is recovering.
+    BusOff,
+}
+
+impl CanBus {
+    const ALL: [Self; 5] = [Self::Off, Self::Waiting, Self::Ok, Self::NoAck, Self::BusOff];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Waiting => "waiting",
+            Self::Ok => "ok",
+            Self::NoAck => "no-ack",
+            Self::BusOff => "bus-off",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+}
+
+/// Settings and state of the VESC BMS emulation, as in a `CAN` line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct CanStatus {
+    pub settings: CanSettings,
+    pub bus: CanBus,
+    /// Another device on the bus sends with our node ID.
+    pub id_conflict: bool,
+    /// VESC controllers heard on the bus (node IDs that sent a status).
+    pub vescs: u8,
 }
 
 // --- replies ---------------------------------------------------------------
@@ -381,6 +495,7 @@ pub enum Reply {
     },
     PairFailed(PairError),
     Data(BatteryState),
+    Can(CanStatus),
     Ok,
     Err(Name),
 }
@@ -445,6 +560,17 @@ impl Reply {
             ),
             Self::PairFailed(e) => write!(w, "PAIR ok=0 reason={}", e.as_str()),
             Self::Data(s) => write_data(w, s),
+            Self::Can(c) => write!(
+                w,
+                "CAN on={} id={} kbps={} hz={} bus={} conflict={} vescs={}",
+                c.settings.enabled as u8,
+                c.settings.node_id,
+                c.settings.kbps,
+                c.settings.rate_hz,
+                c.bus.as_str(),
+                c.id_conflict as u8,
+                c.vescs
+            ),
             Self::Ok => w.write_str("OK"),
             Self::Err(m) => {
                 w.write_str("ERR msg=")?;
@@ -492,6 +618,17 @@ impl Reply {
             }
             "PAIR" => Self::PairFailed(PairError::parse(arg(l, "reason")?)?),
             "DATA" => Self::Data(parse_data(l)?),
+            "CAN" => Self::Can(CanStatus {
+                settings: CanSettings {
+                    enabled: parse_bool(arg(l, "on")?)?,
+                    node_id: arg(l, "id")?.parse().ok()?,
+                    kbps: arg(l, "kbps")?.parse().ok()?,
+                    rate_hz: arg(l, "hz")?.parse().ok()?,
+                },
+                bus: CanBus::parse(arg(l, "bus")?)?,
+                id_conflict: parse_bool(arg(l, "conflict")?)?,
+                vescs: arg(l, "vescs")?.parse().ok()?,
+            }),
             "OK" => Self::Ok,
             "ERR" => Self::Err(decode(arg(l, "msg").unwrap_or(""))?),
             _ => return None,
@@ -641,6 +778,21 @@ mod tests {
         roundtrip_cmd(Command::Forget);
         roundtrip_cmd(Command::Watch(true));
         roundtrip_cmd(Command::Bootloader);
+        roundtrip_cmd(Command::Can(CanUpdate::default()));
+        roundtrip_cmd(Command::Can(CanUpdate {
+            enabled: Some(false),
+            node_id: Some(42),
+            kbps: Some(250),
+            rate_hz: Some(20),
+        }));
+        roundtrip_cmd(Command::Can(CanUpdate {
+            node_id: Some(3),
+            ..Default::default()
+        }));
+        assert_eq!(Command::parse("CAN kbps=300"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("CAN id=255"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("CAN hz=0"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("CAN on=x"), Err(Error::BadArgument));
         roundtrip_cmd(Command::Pair {
             kind: BmsKind::Jbd,
             addr: A,
@@ -702,6 +854,12 @@ mod tests {
         roundtrip_reply(Reply::PairFailed(PairError::WrongPin));
         roundtrip_reply(Reply::Ok);
         roundtrip_reply(Reply::error("unknown command"));
+        roundtrip_reply(Reply::Can(CanStatus {
+            settings: CanSettings::default(),
+            bus: CanBus::NoAck,
+            id_conflict: true,
+            vescs: 2,
+        }));
     }
 
     #[test]

@@ -433,6 +433,10 @@ impl CellInfo {
         state.faults = self.faults();
         state.cell_mv.clone_from(&self.cell_mv);
         state.temperatures.clone_from(&self.temperatures);
+        state.balancing = self.balancing;
+        // JK only says whether it balances, not which cell.
+        state.balancing_cells = 0;
+        state.soh_percent = Some(self.soh_percent.min(100));
     }
 }
 

@@ -93,6 +93,13 @@ pub struct BatteryState {
     /// Per-cell voltages in millivolts, if the BMS reported them.
     pub cell_mv: Vec<u16, MAX_CELLS>,
     pub temperatures: Vec<DeciCelsius, MAX_TEMPS>,
+    /// True while the BMS is balancing any cell.
+    pub balancing: bool,
+    /// One bit per cell (bit 0 = cell 1) that is being balanced, if the BMS
+    /// reports it per cell. Zero when unknown, even while `balancing` is set.
+    pub balancing_cells: u64,
+    /// State of health as reported by the BMS, 0..=100, if it reports one.
+    pub soh_percent: Option<u8>,
 }
 
 /// Currents smaller than this (in mA) count as idle, to ignore sensor noise.
@@ -138,6 +145,28 @@ impl BatteryState {
     /// Highest temperature probe reading.
     pub fn max_temperature(&self) -> Option<DeciCelsius> {
         self.temperatures.iter().copied().max()
+    }
+
+    /// State of health in percent: the BMS's own figure, else full-charge
+    /// capacity against design capacity, else 100.
+    pub fn soh(&self) -> u8 {
+        if let Some(soh) = self.soh_percent {
+            return soh.min(100);
+        }
+        if self.design_mah == 0 {
+            return 100;
+        }
+        (self.full_charge_mah as u64 * 100 / self.design_mah as u64).min(100) as u8
+    }
+
+    /// Lowest cell voltage in millivolts.
+    pub fn min_cell_mv(&self) -> Option<u16> {
+        self.cell_mv.iter().copied().min()
+    }
+
+    /// Highest cell voltage in millivolts.
+    pub fn max_cell_mv(&self) -> Option<u16> {
+        self.cell_mv.iter().copied().max()
     }
 
     /// Spread between the highest and lowest cell, in millivolts.
@@ -207,5 +236,20 @@ mod tests {
         let mut s = pack();
         s.cell_mv.extend_from_slice(&[3300, 3312, 3295]).unwrap();
         assert_eq!(s.cell_delta_mv(), Some(17));
+        assert_eq!(s.min_cell_mv(), Some(3295));
+        assert_eq!(s.max_cell_mv(), Some(3312));
+    }
+
+    #[test]
+    fn soh() {
+        let mut s = pack();
+        assert_eq!(s.soh(), 100);
+        s.full_charge_mah = 90_000;
+        assert_eq!(s.soh(), 90);
+        s.soh_percent = Some(87);
+        assert_eq!(s.soh(), 87);
+        s.design_mah = 0;
+        s.soh_percent = None;
+        assert_eq!(s.soh(), 100);
     }
 }

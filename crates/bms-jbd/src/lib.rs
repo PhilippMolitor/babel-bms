@@ -245,6 +245,8 @@ impl BasicInfo {
         state.discharge_fet_on = self.discharge_fet_on;
         state.faults = self.faults();
         state.temperatures.clone_from(&self.temperatures);
+        state.balancing = self.balancing != 0;
+        state.balancing_cells = self.balancing as u64;
     }
 }
 
