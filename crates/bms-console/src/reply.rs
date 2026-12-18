@@ -1,0 +1,432 @@
+//! Replies, board to app.
+
+use core::fmt::{self, Write};
+
+use bms_ble::{Addr, BmsKind};
+use bms_core::{BatteryState, DeciCelsius};
+use heapless::Vec;
+
+use crate::codec::{
+    DisplayAddr, arg, args, decode, encode_into, kind_str, line, parse_addr, parse_bool,
+    parse_kind, word,
+};
+use crate::{CanSettings, Line, Name, WifiName};
+
+/// The hotspot's settings and state, as in a `WIFI` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct WifiStatus {
+    /// The name it uses (the default one unless `custom`).
+    pub name: WifiName,
+    /// It has a password (WPA2); else it is open.
+    pub secured: bool,
+    /// The name was set in the app.
+    pub custom: bool,
+    /// The hotspot is on right now.
+    pub on: bool,
+}
+
+/// What the CAN side is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum CanBus {
+    /// Emulation switched off in the settings.
+    Off,
+    /// On, but no BMS data to send yet.
+    Waiting,
+    /// Telemetry goes out and is acknowledged.
+    Ok,
+    /// Frames aren't acknowledged: nothing else on the bus, wrong bitrate,
+    /// or the transceiver isn't wired up.
+    NoAck,
+    /// Too many errors: the controller went bus-off and is recovering.
+    BusOff,
+}
+
+impl CanBus {
+    const ALL: [Self; 5] = [
+        Self::Off,
+        Self::Waiting,
+        Self::Ok,
+        Self::NoAck,
+        Self::BusOff,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Waiting => "waiting",
+            Self::Ok => "ok",
+            Self::NoAck => "no-ack",
+            Self::BusOff => "bus-off",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+}
+
+/// Settings and state of the VESC BMS emulation, as in a `CAN` line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct CanStatus {
+    pub settings: CanSettings,
+    pub bus: CanBus,
+    /// Another device on the bus sends with our node ID.
+    pub id_conflict: bool,
+    /// VESC controllers heard on the bus (node IDs that sent a status).
+    pub vescs: u8,
+}
+
+/// What the board's Bluetooth side is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum LinkState {
+    /// Not paired and not looking (after `FORGET`).
+    Idle,
+    /// Looking for a BMS to pair with automatically.
+    Discovering,
+    /// Scanning for the app (`SCAN`).
+    Scanning,
+    /// Trying a BMS for the app (`PAIR`).
+    Pairing,
+    Connecting,
+    Connected,
+    /// The paired BMS is password protected and no PIN worked.
+    Locked,
+    /// Wired UART build.
+    Uart,
+}
+
+impl LinkState {
+    const ALL: [Self; 8] = [
+        Self::Idle,
+        Self::Discovering,
+        Self::Scanning,
+        Self::Pairing,
+        Self::Connecting,
+        Self::Connected,
+        Self::Locked,
+        Self::Uart,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Discovering => "discovering",
+            Self::Scanning => "scanning",
+            Self::Pairing => "pairing",
+            Self::Connecting => "connecting",
+            Self::Connected => "connected",
+            Self::Locked => "locked",
+            Self::Uart => "uart",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+}
+
+/// The board's state, as in a `STATUS` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Status {
+    pub state: LinkState,
+    pub paired: Option<(BmsKind, Addr)>,
+    /// A PIN is saved with the pairing.
+    pub pin: bool,
+}
+
+/// Why a `PAIR` failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum PairError {
+    /// Couldn't connect (out of range, or another device is connected).
+    Connect,
+    /// The device lacks the BMS's Bluetooth service.
+    NotABms,
+    /// Connected, but no valid data came back.
+    NoData,
+    /// Password protected, and neither the given PIN nor the factory PINs worked.
+    WrongPin,
+    /// A Bluetooth error, or it took too long.
+    Failed,
+}
+
+impl PairError {
+    const ALL: [Self; 5] = [
+        Self::Connect,
+        Self::NotABms,
+        Self::NoData,
+        Self::WrongPin,
+        Self::Failed,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Connect => "connect",
+            Self::NotABms => "not-a-bms",
+            Self::NoData => "no-data",
+            Self::WrongPin => "wrong-pin",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Reply {
+    Hello {
+        version: Name,
+        link: Name,
+    },
+    Status(Status),
+    /// A BMS seen during `SCAN`.
+    Device {
+        kind: BmsKind,
+        addr: Addr,
+        rssi: i8,
+        name: Name,
+    },
+    ScanDone {
+        count: u8,
+    },
+    Paired {
+        kind: BmsKind,
+        addr: Addr,
+        /// The BMS needed a PIN (now saved).
+        pin: bool,
+    },
+    PairFailed(PairError),
+    Data(BatteryState),
+    Can(CanStatus),
+    Wifi(WifiStatus),
+    Ok,
+    Err(Name),
+}
+
+impl Reply {
+    pub fn error(msg: &str) -> Self {
+        let mut n = Name::new();
+        for c in msg.chars() {
+            if n.push(c).is_err() {
+                break;
+            }
+        }
+        Self::Err(n)
+    }
+
+    pub fn to_line(&self) -> Line {
+        line(|w| match self {
+            Self::Hello { version, link } => {
+                w.write_str("HELLO version=")?;
+                encode_into(w, version)?;
+                w.write_str(" link=")?;
+                encode_into(w, link)
+            }
+            Self::Status(s) => {
+                write!(w, "STATUS state={}", s.state.as_str())?;
+                match s.paired {
+                    Some((kind, addr)) => write!(
+                        w,
+                        " kind={} addr={} rnd={} pin={}",
+                        kind_str(kind),
+                        DisplayAddr(addr),
+                        addr.random as u8,
+                        s.pin as u8
+                    ),
+                    None => w.write_str(" kind=none"),
+                }
+            }
+            Self::Device {
+                kind,
+                addr,
+                rssi,
+                name,
+            } => {
+                write!(
+                    w,
+                    "DEV kind={} addr={} rnd={} rssi={} name=",
+                    kind_str(*kind),
+                    DisplayAddr(*addr),
+                    addr.random as u8,
+                    rssi
+                )?;
+                encode_into(w, name)
+            }
+            Self::ScanDone { count } => write!(w, "SCAN count={count}"),
+            Self::Paired { kind, addr, pin } => write!(
+                w,
+                "PAIR ok=1 kind={} addr={} rnd={} pin={}",
+                kind_str(*kind),
+                DisplayAddr(*addr),
+                addr.random as u8,
+                *pin as u8
+            ),
+            Self::PairFailed(e) => write!(w, "PAIR ok=0 reason={}", e.as_str()),
+            Self::Data(s) => write_data(w, s),
+            Self::Can(c) => write!(
+                w,
+                "CAN on={} id={} kbps={} hz={} bus={} conflict={} vescs={}",
+                c.settings.enabled as u8,
+                c.settings.node_id,
+                c.settings.kbps,
+                c.settings.rate_hz,
+                c.bus.as_str(),
+                c.id_conflict as u8,
+                c.vescs
+            ),
+            Self::Wifi(s) => {
+                w.write_str("WIFI name=")?;
+                encode_into(w, &s.name)?;
+                write!(
+                    w,
+                    " secured={} custom={} on={}",
+                    s.secured as u8, s.custom as u8, s.on as u8
+                )
+            }
+            Self::Ok => w.write_str("OK"),
+            Self::Err(m) => {
+                w.write_str("ERR msg=")?;
+                encode_into(w, m)
+            }
+        })
+    }
+
+    pub fn parse(l: &str) -> Option<Self> {
+        let l = l.trim();
+        let kind_addr = |l: &str| -> Option<(BmsKind, Addr)> {
+            let kind = parse_kind(arg(l, "kind")?)?;
+            let random = parse_bool(arg(l, "rnd")?)?;
+            Some((kind, parse_addr(arg(l, "addr")?, random)?))
+        };
+        Some(match word(l) {
+            "HELLO" => Self::Hello {
+                version: decode(arg(l, "version")?)?,
+                link: decode(arg(l, "link")?)?,
+            },
+            "STATUS" => Self::Status(Status {
+                state: LinkState::parse(arg(l, "state")?)?,
+                paired: kind_addr(l),
+                pin: arg(l, "pin").and_then(parse_bool).unwrap_or(false),
+            }),
+            "DEV" => {
+                let (kind, addr) = kind_addr(l)?;
+                Self::Device {
+                    kind,
+                    addr,
+                    rssi: arg(l, "rssi")?.parse().ok()?,
+                    name: decode(arg(l, "name").unwrap_or(""))?,
+                }
+            }
+            "SCAN" => Self::ScanDone {
+                count: arg(l, "count")?.parse().ok()?,
+            },
+            "PAIR" if arg(l, "ok") == Some("1") => {
+                let (kind, addr) = kind_addr(l)?;
+                Self::Paired {
+                    kind,
+                    addr,
+                    pin: parse_bool(arg(l, "pin")?)?,
+                }
+            }
+            "PAIR" => Self::PairFailed(PairError::parse(arg(l, "reason")?)?),
+            "DATA" => Self::Data(parse_data(l)?),
+            "CAN" => Self::Can(CanStatus {
+                settings: CanSettings {
+                    enabled: parse_bool(arg(l, "on")?)?,
+                    node_id: arg(l, "id")?.parse().ok()?,
+                    kbps: arg(l, "kbps")?.parse().ok()?,
+                    rate_hz: arg(l, "hz")?.parse().ok()?,
+                },
+                bus: CanBus::parse(arg(l, "bus")?)?,
+                id_conflict: parse_bool(arg(l, "conflict")?)?,
+                vescs: arg(l, "vescs")?.parse().ok()?,
+            }),
+            "WIFI" => Self::Wifi(WifiStatus {
+                name: decode(arg(l, "name")?)?,
+                secured: parse_bool(arg(l, "secured")?)?,
+                custom: parse_bool(arg(l, "custom")?)?,
+                on: parse_bool(arg(l, "on")?)?,
+            }),
+            "OK" => Self::Ok,
+            "ERR" => Self::Err(decode(arg(l, "msg").unwrap_or(""))?),
+            _ => return None,
+        })
+    }
+}
+
+pub(crate) fn write_list<W: Write, T: fmt::Display>(
+    w: &mut W,
+    key: &str,
+    items: impl Iterator<Item = T>,
+) -> fmt::Result {
+    write!(w, " {key}=")?;
+    for (i, v) in items.enumerate() {
+        if i > 0 {
+            w.write_char(',')?;
+        }
+        write!(w, "{v}")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn write_data<W: Write>(w: &mut W, s: &BatteryState) -> fmt::Result {
+    write!(
+        w,
+        "DATA mv={} ma={} soc={} rem={} full={} design={} cycles={} chg={} dsg={} fault={}",
+        s.voltage_mv,
+        s.current_ma,
+        s.soc_percent,
+        s.remaining_mah,
+        s.full_charge_mah,
+        s.design_mah,
+        s.cycle_count,
+        s.charge_fet_on as u8,
+        s.discharge_fet_on as u8,
+        s.faults.any() as u8
+    )?;
+    write_list(w, "cells", s.cell_mv.iter())?;
+    write_list(w, "temps", s.temperatures.iter().map(|t| t.0))
+}
+
+pub(crate) fn parse_list<T: core::str::FromStr, const N: usize>(v: &str) -> Option<Vec<T, N>> {
+    let mut out = Vec::new();
+    for p in v.split(',').filter(|p| !p.is_empty()) {
+        out.push(p.parse().ok()?).ok()?;
+    }
+    Some(out)
+}
+
+pub(crate) fn parse_data(l: &str) -> Option<BatteryState> {
+    let mut s = BatteryState::default();
+    for (k, v) in args(l) {
+        let n = || v.parse::<u32>().ok();
+        match k {
+            "mv" => s.voltage_mv = n()?,
+            "ma" => s.current_ma = v.parse().ok()?,
+            "soc" => s.soc_percent = v.parse().ok()?,
+            "rem" => s.remaining_mah = n()?,
+            "full" => s.full_charge_mah = n()?,
+            "design" => s.design_mah = n()?,
+            "cycles" => s.cycle_count = v.parse().ok()?,
+            "chg" => s.charge_fet_on = parse_bool(v)?,
+            "dsg" => s.discharge_fet_on = parse_bool(v)?,
+            // The app only needs to know whether any fault is set.
+            "fault" => s.faults.frontend_error = parse_bool(v)?,
+            "cells" => s.cell_mv = parse_list(v)?,
+            "temps" => {
+                let t: Vec<i16, { bms_core::MAX_TEMPS }> = parse_list(v)?;
+                s.temperatures = t.into_iter().map(DeciCelsius).collect();
+            }
+            _ => {}
+        }
+    }
+    Some(s)
+}

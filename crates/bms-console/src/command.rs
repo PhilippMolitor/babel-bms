@@ -1,0 +1,213 @@
+//! Commands, app to board.
+
+use core::fmt::Write;
+
+use bms_ble::{Addr, BmsKind, Pin};
+
+use crate::codec::{
+    DisplayAddr, arg, decode, encode_into, kind_str, line, parse_addr, parse_bool, parse_kind, word,
+};
+use crate::{CanSettings, Error, Line, WifiName, WifiPass};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Command {
+    Hello,
+    Status,
+    Scan {
+        secs: u8,
+    },
+    Pair {
+        kind: BmsKind,
+        addr: Addr,
+        pin: Option<Pin>,
+    },
+    Forget,
+    Watch(bool),
+    Bootloader,
+    /// `CAN` alone reads the CAN settings; with arguments it changes them.
+    Can(CanUpdate),
+    /// `WIFI` alone reads the hotspot settings; with arguments it changes them.
+    Wifi(WifiUpdate),
+}
+
+/// Changes to the hotspot settings; `None` keeps a setting as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct WifiUpdate {
+    /// Empty: back to the default name.
+    pub name: Option<WifiName>,
+    /// Empty: an open network.
+    pub pass: Option<WifiPass>,
+}
+
+impl WifiUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Changes to the CAN settings; `None` keeps a setting as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct CanUpdate {
+    pub enabled: Option<bool>,
+    pub node_id: Option<u8>,
+    pub kbps: Option<u16>,
+    pub rate_hz: Option<u8>,
+}
+
+impl CanUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `settings` with these changes, if the result is valid.
+    pub fn apply(&self, settings: CanSettings) -> Option<CanSettings> {
+        let s = CanSettings {
+            enabled: self.enabled.unwrap_or(settings.enabled),
+            node_id: self.node_id.unwrap_or(settings.node_id),
+            kbps: self.kbps.unwrap_or(settings.kbps),
+            rate_hz: self.rate_hz.unwrap_or(settings.rate_hz),
+        };
+        s.is_valid().then_some(s)
+    }
+}
+
+impl Command {
+    pub const DEFAULT_SCAN_SECS: u8 = 8;
+    pub const MAX_SCAN_SECS: u8 = 30;
+
+    pub fn parse(l: &str) -> Result<Self, Error> {
+        let l = l.trim();
+        Ok(match word(l) {
+            "HELLO" => Self::Hello,
+            "STATUS" => Self::Status,
+            "SCAN" => Self::Scan {
+                secs: match arg(l, "secs") {
+                    None => Self::DEFAULT_SCAN_SECS,
+                    Some(s) => s
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|s| (1..=Self::MAX_SCAN_SECS).contains(s))
+                        .ok_or(Error::BadArgument)?,
+                },
+            },
+            "PAIR" => {
+                let kind = arg(l, "kind")
+                    .and_then(parse_kind)
+                    .ok_or(Error::BadArgument)?;
+                let random = arg(l, "rnd")
+                    .and_then(parse_bool)
+                    .ok_or(Error::BadArgument)?;
+                let addr = arg(l, "addr")
+                    .and_then(|a| parse_addr(a, random))
+                    .ok_or(Error::BadArgument)?;
+                let pin = match arg(l, "pin") {
+                    None | Some("") => None,
+                    Some(p) => Some(decode(p).ok_or(Error::BadArgument)?),
+                };
+                Self::Pair { kind, addr, pin }
+            }
+            "FORGET" => Self::Forget,
+            "WATCH" => Self::Watch(
+                arg(l, "on")
+                    .and_then(parse_bool)
+                    .ok_or(Error::BadArgument)?,
+            ),
+            "BOOTLOADER" => Self::Bootloader,
+            "CAN" => {
+                fn num<T: core::str::FromStr>(l: &str, k: &str) -> Result<Option<T>, Error> {
+                    arg(l, k)
+                        .map(|v| v.parse().map_err(|_| Error::BadArgument))
+                        .transpose()
+                }
+                let u = CanUpdate {
+                    enabled: arg(l, "on")
+                        .map(|v| parse_bool(v).ok_or(Error::BadArgument))
+                        .transpose()?,
+                    node_id: num(l, "id")?,
+                    kbps: num(l, "kbps")?,
+                    rate_hz: num(l, "hz")?,
+                };
+                if u.apply(CanSettings::default()).is_none() {
+                    return Err(Error::BadArgument);
+                }
+                Self::Can(u)
+            }
+            "WIFI" => {
+                let name = match arg(l, "name") {
+                    None => None,
+                    Some(v) => Some(
+                        decode::<{ onboard_web::wifi::MAX_NAME }>(v)
+                            .filter(|n| onboard_web::wifi::valid_name(n))
+                            .ok_or(Error::BadArgument)?,
+                    ),
+                };
+                let pass = match arg(l, "pass") {
+                    None => None,
+                    Some(v) => Some(
+                        decode::<{ onboard_web::wifi::MAX_PASS }>(v)
+                            .filter(|p| onboard_web::wifi::valid_pass(p))
+                            .ok_or(Error::BadArgument)?,
+                    ),
+                };
+                Self::Wifi(WifiUpdate { name, pass })
+            }
+            _ => return Err(Error::UnknownCommand),
+        })
+    }
+
+    pub fn to_line(&self) -> Line {
+        line(|w| match self {
+            Self::Hello => w.write_str("HELLO"),
+            Self::Status => w.write_str("STATUS"),
+            Self::Scan { secs } => write!(w, "SCAN secs={secs}"),
+            Self::Pair { kind, addr, pin } => {
+                write!(
+                    w,
+                    "PAIR kind={} addr={} rnd={}",
+                    kind_str(*kind),
+                    DisplayAddr(*addr),
+                    addr.random as u8
+                )?;
+                if let Some(p) = pin {
+                    w.write_str(" pin=")?;
+                    encode_into(w, p)?;
+                }
+                Ok(())
+            }
+            Self::Forget => w.write_str("FORGET"),
+            Self::Watch(on) => write!(w, "WATCH on={}", *on as u8),
+            Self::Bootloader => w.write_str("BOOTLOADER"),
+            Self::Can(u) => {
+                w.write_str("CAN")?;
+                if let Some(v) = u.enabled {
+                    write!(w, " on={}", v as u8)?;
+                }
+                if let Some(v) = u.node_id {
+                    write!(w, " id={v}")?;
+                }
+                if let Some(v) = u.kbps {
+                    write!(w, " kbps={v}")?;
+                }
+                if let Some(v) = u.rate_hz {
+                    write!(w, " hz={v}")?;
+                }
+                Ok(())
+            }
+            Self::Wifi(u) => {
+                w.write_str("WIFI")?;
+                if let Some(n) = &u.name {
+                    w.write_str(" name=")?;
+                    encode_into(w, n)?;
+                }
+                if let Some(p) = &u.pass {
+                    w.write_str(" pass=")?;
+                    encode_into(w, p)?;
+                }
+                Ok(())
+            }
+        })
+    }
+}
