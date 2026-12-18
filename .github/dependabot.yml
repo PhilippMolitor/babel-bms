@@ -1,0 +1,24 @@
+# Subjects stay "Bump x from a to b": no prefix, as the commit convention wants (AGENTS.md).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories: ["/", "/tools/web", "/firmware/esp32s3"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 2
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 2
+    groups:
+      actions:
+        patterns: ["*"]

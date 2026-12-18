@@ -1,9 +1,9 @@
 [package]
 name = "bms-ble"
-description = "no_std BLE discovery and pairing logic: finds JBD and JK BMSes in advertisements"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+description = "no_std BLE discovery and pairing logic: finds JBD and JK BMSes in advertisements"
 repository.workspace = true
 publish.workspace = true
 

@@ -1,0 +1,13 @@
+# Tests may unwrap: a failed unwrap is a failed test with a clear location.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
+
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "in xtask spawn through `cmd::Cmd`, which echoes the command and reports failures in one place" },
+]
+
+doc-valid-idents = ["BabelBMS", "VESC", "JBD", "BLE", "TWAI", "ESP32", "TrouBLE", "WebSerial", ".."]

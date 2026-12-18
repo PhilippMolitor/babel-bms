@@ -1,104 +1,79 @@
-name: CI
+# The same gate as the pre-push hook (`cargo xtask ci`): host crates, web app and firmware.
+name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# Superseded PR runs are cancelled; runs on main never are, so every main commit gets a result.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
+  CARGO_INCREMENTAL: "0" # incremental artifacts only bloat the cache in CI
+  CARGO_NET_RETRY: "10"
   CARGO_TERM_COLOR: always
-  # Not RUSTFLAGS: it would override the firmware's linker flags.
 
 jobs:
-  host:
-    name: Host crates (fmt, clippy, test)
+  # The commit-msg hook checks commits as they are made; this catches any made without hooks.
+  commits:
+    name: commit convention
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the whole branch, back to where it left the base
 
-  no-std:
-    name: Core crates build for Cortex-M
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - name: Build without defmt
-        run: cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p bms-console -p hid-power
-      - name: Build with defmt
-        run: >
-          cargo build --target thumbv7em-none-eabihf -p bms-core -p bms-jbd -p bms-jk -p bms-ble -p bms-console -p hid-power
-          --features bms-core/defmt,bms-jbd/defmt,bms-jk/defmt,bms-ble/defmt,hid-power/defmt
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          cache: true
 
-  firmware-nrf52840:
-    name: Firmware (nRF52840)
+      - name: cargo xtask commits
+        env:
+          BASE: ${{ github.base_ref }} # through env, never spliced into the script
+        run: cargo xtask commits "origin/$BASE..HEAD"
+
+  gate:
+    name: gate
     runs-on: ubuntu-latest
-    env:
-      # Keep libclang and the clang that bindgen asks for include paths on the
-      # same version, or the builtin headers don't match.
-      LIBCLANG_PATH: /usr/lib/llvm-18/lib
-      CLANG_PATH: /usr/lib/llvm-18/bin/clang
-      # Bare-metal target: use clang's own stdint.h, never the host libc's.
-      BINDGEN_EXTRA_CLANG_ARGS: -ffreestanding
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Tools come from mise.toml (+ mise.lock), the same pins as local hooks.
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          cache: true
+
+      # The Xtensa Rust toolchain and linker for the firmware (espup, through xtask).
+      - name: cargo xtask setup
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # espup asks the GitHub API for releases
+        run: cargo xtask setup
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             . -> target
-            firmware/nrf52840 -> target
-      # nrf-sdc-sys / nrf-mpsl-sys run bindgen, which needs libclang with
-      # its builtin headers (stdint.h for the bare-metal target).
-      - name: Install libclang
-        run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-18-dev
-      - name: Show clang setup
-        run: |
-          ls /usr/lib/llvm-18/lib/clang/*/include/stdint.h
-          echo '#include <stdint.h>' | /usr/lib/llvm-18/bin/clang -x c -E -v --target=thumbv7em-none-eabihf - 2>&1 | grep -A4 'search starts'
-      - name: fmt
-        working-directory: firmware/nrf52840
-        run: cargo fmt --check
-      - name: clippy
-        working-directory: firmware/nrf52840
-        run: cargo clippy --release -- -D warnings
-      - name: clippy (wired UART build)
-        working-directory: firmware/nrf52840
-        run: cargo clippy --release --no-default-features --features uart -- -D warnings
-      - name: Build and package UF2
-        run: cargo xtask uf2
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bms-hid-nrf52840
-          path: |
-            firmware/nrf52840/target/thumbv7em-none-eabihf/release/bms-hid-nrf52840
-            firmware/nrf52840/target/thumbv7em-none-eabihf/release/bms-hid-nrf52840.uf2
-      - name: Build the S140 v7 layout
-        run: cargo xtask uf2 --target nrf52840-s140v7 --out /tmp/v7.uf2
+            tools/web -> target
+            firmware/esp32s3 -> target
+          # Only main writes the cache, so a PR can never poison it; PRs restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
 
-  setup-app:
-    name: Setup web app (fmt, clippy, test, Trunk build)
-    runs-on: ubuntu-latest
-    env:
-      TRUNK_VERSION: v0.21.14
-    defaults:
-      run:
-        working-directory: tools/setup-app
-    steps:
-      - uses: actions/checkout@v5
-      - run: rustup show active-toolchain || rustup toolchain install
-      - run: rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: tools/setup-app -> target
-      - run: cargo fmt --check
-      - run: cargo clippy --release -- -D warnings
-      - run: cargo test --target x86_64-unknown-linux-gnu
-      - name: Install Trunk
-        run: curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar xz -C /usr/local/bin trunk
-      - run: trunk build --release
+      - name: cargo xtask ci
+        run: cargo xtask ci
+
+      - name: Web app build
+        working-directory: tools/web
+        run: trunk build --release

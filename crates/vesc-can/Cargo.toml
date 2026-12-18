@@ -1,9 +1,9 @@
 [package]
 name = "vesc-can"
-description = "no_std VESC CAN encoder: presents any BMS as a VESC BMS to VESC motor controllers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+description = "no_std VESC CAN encoder: presents any BMS as a VESC BMS to VESC motor controllers"
 repository.workspace = true
 publish.workspace = true
 

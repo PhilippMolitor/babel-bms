@@ -1,7 +1,6 @@
-name: Release
-
 # Push a tag like v0.2.0 (or v0.2.0-rc1 for a pre-release) to build every
-# board target, publish them on a GitHub Release and refresh the web tool.
+# board's image, publish them on a GitHub Release and refresh the web app.
+name: release
 
 on:
   push:
@@ -19,25 +18,28 @@ jobs:
   firmware:
     name: Build and publish firmware
     runs-on: ubuntu-latest
-    env:
-      # See ci.yml: bindgen for the nRF SoftDevice Controller.
-      LIBCLANG_PATH: /usr/lib/llvm-18/lib
-      CLANG_PATH: /usr/lib/llvm-18/bin/clang
-      BINDGEN_EXTRA_CLANG_ARGS: -ffreestanding
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          cache: true
+      - name: cargo xtask setup
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo xtask setup
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             . -> target
-            firmware/nrf52840 -> target
-      - name: Install libclang
-        run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-18-dev
-      - name: Build every target
+            firmware/esp32s3 -> target
+          save-if: false
+      - name: Build every board's image
         env:
-          # Reported to the setup app, which compares it with the releases.
-          BMS_HID_VERSION: ${{ github.ref_name }}
+          # Reported to the web app, which compares it with the releases.
+          BABEL_BMS_VERSION: ${{ github.ref_name }}
         run: cargo xtask dist --out dist
       - name: Publish the release
         env:
@@ -54,7 +56,7 @@ jobs:
       # The github-pages environment only deploys from main, and a release
       # made with the workflow token triggers no workflows, so start the
       # Pages build on main explicitly. It mirrors the new release files.
-      - name: Refresh the setup app
+      - name: Refresh the web app
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --ref main

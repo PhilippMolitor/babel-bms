@@ -1,9 +1,9 @@
 [package]
 name = "bms-jbd"
-description = "no_std codec for the JBD / Xiaoxiang BMS serial and BLE protocol"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+description = "no_std codec for the JBD / Xiaoxiang BMS serial and BLE protocol"
 repository.workspace = true
 publish.workspace = true
 

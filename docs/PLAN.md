@@ -1,4 +1,4 @@
-# bms-hid: project plan
+# BabelBMS: project plan
 
 Firmware, written in Rust, that reads a battery management system (BMS) and shows
 up on a computer over USB as an HID **Power Device**. Windows, macOS and Linux then
@@ -7,7 +7,16 @@ charging state, estimate remaining time, and run their own low-battery actions.
 
 - **First BMS:** JBD (Jiabaida / "Xiaoxiang" app), read over BLE, with UART as the second option.
 - **Later:** JK BMS (BLE).
-- **MCU:** nRF52840 (decided 2026-12-17).
+- **MCU:** ESP32-S3, SuperMini board first (changed 2026-12-18; was nRF52840).
+- **Second output:** VESC BMS emulation on CAN (TWAI + SN65HVD230), added 2026-12-18.
+
+> **Update 2026-12-18.** VESC BMS emulation needs a CAN controller, which the
+> nRF52840 lacks. Phil chose the ESP32-S3 (native TWAI, USB OTG and BLE) over
+> adding an MCP2515, and nRF52840 support was removed. Sections below that talk
+> about the nRF52840, UF2, SoftDevices or `nrf-sdc` are history; the current
+> state is in `README.md`, `AGENTS.md` and `docs/wiring.md`. Flashing is now
+> through the ESP32-S3 ROM download mode (esptool-js in the web app), and the
+> BLE stack is TrouBLE on `esp-radio`.
 
 Status: draft. Sections marked **[verify]** are assumptions to check on real
 hardware or a real OS before we rely on them.
@@ -311,7 +320,7 @@ We write our own descriptor in `hid-power`. We don't copy those LGPL/MIT sources
 > - report 3: feature report with capacity mode, limits and cycles
 >
 > It also includes `AbsoluteStateOfCharge` (`85:65`). M1 tests that layout on all
-> three OSes first. If Windows `hidbatt` or macOS mis-reads values, switch to the
+> three OSes first. If Windows `hidbatt` or macOS misreads values, switch to the
 > one-value-per-report layout below. Drop `85:65` if Linux shows a duplicate
 > peripheral battery (§5.1).
 

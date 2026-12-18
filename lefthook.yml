@@ -1,0 +1,22 @@
+# Installed by `mise install` (postinstall hook). Commands run through `mise exec` so hooks find
+# the pinned tools even when the shell that runs git has no mise activation.
+pre-commit:
+  piped: true
+  jobs:
+    - name: fix
+      run: mise exec -- cargo xtask fix
+      # Re-stage only files that were already staged; unstaged work is never swept in.
+      stage_fixed: true
+    - name: check
+      run: mise exec -- cargo xtask check
+
+# The commit convention (AGENTS.md, Commits): subject, body, no agent attribution.
+commit-msg:
+  jobs:
+    - name: convention
+      run: mise exec -- cargo xtask commit-msg {1}
+
+pre-push:
+  jobs:
+    - name: ci
+      run: mise exec -- cargo xtask ci

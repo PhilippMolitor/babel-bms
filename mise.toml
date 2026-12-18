@@ -1,0 +1,22 @@
+# Every tool this repo needs. `mise install` is the only setup step: it
+# installs the tools, then the postinstall hook installs the git hooks.
+# Rust for the host crates and the web app is pinned in rust-toolchain.toml;
+# the firmware's Xtensa toolchain comes from espup (`cargo xtask setup`).
+
+[tools]
+"github:nextest-rs/nextest" = { version = "0.9.154", version_prefix = "cargo-nextest-" }
+"github:Boshen/cargo-shear" = "1.14.1"  # unused dependencies
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"  # advisories, licenses, sources
+"aqua:rhysd/actionlint" = "1.7.12"  # lints .github/workflows in `cargo xtask check`
+"github:esp-rs/espup" = "0.19.0"  # installs the Xtensa Rust toolchain for the ESP32-S3
+"github:esp-rs/espflash" = "4.7.0"  # flashes the board and builds the merged release image
+"github:trunk-rs/trunk" = "0.22.2"  # builds the web app (tools/web)
+lefthook = "2.3.3"
+tombi = "1.12.0"  # TOML format and lint
+typos = "1.53.0"
+
+[settings]
+lockfile = true
+
+[hooks]
+postinstall = "lefthook install"

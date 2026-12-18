@@ -1,9 +1,9 @@
 [package]
 name = "hid-power"
-description = "USB HID Power Device (battery) report descriptor and report encoding"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+description = "USB HID Power Device (battery) report descriptor and report encoding"
 repository.workspace = true
 publish.workspace = true
 

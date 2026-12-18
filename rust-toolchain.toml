@@ -1,4 +1,8 @@
+# One toolchain for local work, hooks and CI: clippy and rustfmt differ between versions,
+# so a gate that passes on another toolchain proves nothing (docs/pitfalls.md).
+# The firmware has its own toolchain file (`channel = "esp"`, installed by `cargo xtask setup`).
 [toolchain]
-channel = "stable"
-components = ["rustfmt", "clippy"]
-targets = ["thumbv7em-none-eabihf"]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "rust-analyzer"]
+targets = ["thumbv7em-none-eabihf", "wasm32-unknown-unknown"]
+profile = "minimal"

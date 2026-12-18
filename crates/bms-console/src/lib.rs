@@ -338,7 +338,13 @@ pub enum CanBus {
 }
 
 impl CanBus {
-    const ALL: [Self; 5] = [Self::Off, Self::Waiting, Self::Ok, Self::NoAck, Self::BusOff];
+    const ALL: [Self; 5] = [
+        Self::Off,
+        Self::Waiting,
+        Self::Ok,
+        Self::NoAck,
+        Self::BusOff,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -896,8 +902,8 @@ mod tests {
                 })
             })
         };
-        feed(&mut r, b"HEL");
-        feed(&mut r, b"LO\r\nSTATUS\n\n");
+        feed(&mut r, b"HE");
+        feed(&mut r, b"LLO\r\nSTATUS\n\n");
         feed(&mut r, &[b'x'; MAX_LINE + 5]);
         feed(&mut r, b"\nOK\n");
         assert_eq!(got, ["HELLO", "STATUS", "line too long", "OK"]);
