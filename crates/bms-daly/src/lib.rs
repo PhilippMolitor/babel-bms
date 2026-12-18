@@ -25,11 +25,13 @@
 //! first and `0x81` when that goes unanswered. Reading needs no password.
 //!
 //! Older Daly boards (before the "smart BMS" app) speak a different `A5`
-//! frame protocol over UART; that is not handled here.
+//! frame protocol over UART; see [`a5`].
 //!
 //! References: syssi/esphome-daly-bms (register map) and patman15/aiobmsble,
 //! whose captured frames are used as test fixtures.
 #![no_std]
+
+pub mod a5;
 
 use bms_core::{BatteryState, DeciCelsius, Faults, MAX_CELLS, MAX_TEMPS};
 use heapless::Vec;

@@ -150,6 +150,7 @@ version = "0.1.0"
 dependencies = [
  "bms-ble",
  "bms-core",
+ "bms-uart",
  "heapless",
  "onboard-web",
  "vesc-can",
@@ -183,6 +184,16 @@ name = "bms-jk"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "heapless",
+]
+
+[[package]]
+name = "bms-uart"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "bms-daly",
+ "bms-jbd",
  "heapless",
 ]
 

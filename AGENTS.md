@@ -2,7 +2,7 @@
 
 Entry point for agents and contributors. Hard rules are here; load the rest as the task needs it.
 
-BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 board that reads a battery management system (JBD, JK, Daly or ANT, over Bluetooth) and translates it: to the computer as a USB HID Power Device (the OS shows a battery), and to a VESC motor controller as a VESC BMS on CAN. A web app (`tools/web`) sets the board up over USB, or from the board itself over a WiFi hotspot (three quick resets).
+BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 board that reads a battery management system (JBD, JK, Daly or ANT over Bluetooth; JBD or older Daly over an isolated UART) and translates it: to the computer as a USB HID Power Device (the OS shows a battery), and to a VESC motor controller as a VESC BMS on CAN. A web app (`tools/web`) sets the board up over USB, or from the board itself over a WiFi hotspot (three quick resets).
 
 ## Where to read next
 

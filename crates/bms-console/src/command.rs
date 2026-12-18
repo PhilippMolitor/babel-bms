@@ -7,7 +7,7 @@ use bms_ble::{Addr, BmsKind, Pin};
 use crate::codec::{
     DisplayAddr, arg, decode, encode_into, kind_str, line, parse_addr, parse_bool, parse_kind, word,
 };
-use crate::{CanSettings, Error, Line, WifiName, WifiPass};
+use crate::{CanSettings, Error, Line, LinkSettings, UartProtocol, WifiName, WifiPass};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -31,6 +31,44 @@ pub enum Command {
     Can(CanUpdate),
     /// `WIFI` alone reads the hotspot settings; with arguments it changes them.
     Wifi(WifiUpdate),
+    /// `LINK` alone reads the BMS link settings; with arguments it changes them.
+    Link(LinkUpdate),
+}
+
+/// Changes to the BMS link settings; `None` keeps a setting as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct LinkUpdate {
+    /// `via=uart` (wired) or `via=ble`.
+    pub wired: Option<bool>,
+    pub protocol: Option<UartProtocol>,
+}
+
+impl LinkUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `settings` with these changes.
+    pub fn apply(&self, settings: LinkSettings) -> LinkSettings {
+        LinkSettings {
+            wired: self.wired.unwrap_or(settings.wired),
+            protocol: self.protocol.unwrap_or(settings.protocol),
+        }
+    }
+}
+
+/// `via=` value of a link.
+pub(crate) fn via_str(wired: bool) -> &'static str {
+    if wired { "uart" } else { "ble" }
+}
+
+pub(crate) fn parse_via(s: &str) -> Option<bool> {
+    match s {
+        "uart" => Some(true),
+        "ble" => Some(false),
+        _ => None,
+    }
 }
 
 /// Changes to the hotspot settings; `None` keeps a setting as it is.
@@ -161,6 +199,14 @@ impl Command {
                 };
                 Self::Wifi(WifiUpdate { name, pass })
             }
+            "LINK" => Self::Link(LinkUpdate {
+                wired: arg(l, "via")
+                    .map(|v| parse_via(v).ok_or(Error::BadArgument))
+                    .transpose()?,
+                protocol: arg(l, "proto")
+                    .map(|v| UartProtocol::parse(v).ok_or(Error::BadArgument))
+                    .transpose()?,
+            }),
             _ => return Err(Error::UnknownCommand),
         })
     }
@@ -213,6 +259,16 @@ impl Command {
                 if let Some(p) = &u.pass {
                     w.write_str(" pass=")?;
                     encode_into(w, p)?;
+                }
+                Ok(())
+            }
+            Self::Link(u) => {
+                w.write_str("LINK")?;
+                if let Some(v) = u.wired {
+                    write!(w, " via={}", via_str(v))?;
+                }
+                if let Some(p) = u.protocol {
+                    write!(w, " proto={}", p.as_str())?;
                 }
                 Ok(())
             }

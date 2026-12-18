@@ -61,6 +61,7 @@ dependencies = [
  "bms-daly",
  "bms-jbd",
  "bms-jk",
+ "bms-uart",
  "bt-hci",
  "defmt 1.2.0",
  "edge-dhcp",
@@ -174,6 +175,7 @@ version = "0.1.0"
 dependencies = [
  "bms-ble",
  "bms-core",
+ "bms-uart",
  "defmt 1.2.0",
  "heapless 0.9.4",
  "onboard-web",
@@ -211,6 +213,17 @@ name = "bms-jk"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
+]
+
+[[package]]
+name = "bms-uart"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "bms-daly",
+ "bms-jbd",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]

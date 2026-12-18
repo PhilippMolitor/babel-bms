@@ -11,14 +11,15 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-core` | The generic battery state everything shares | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly and register parsing | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
-| `crates/bms-daly` | Daly BLE (Modbus style) frames, D2 and 0x81 variants | `no_std`, host-tested on real captures |
+| `crates/bms-daly` | Daly BLE (Modbus style) frames, D2 and 0x81 variants; the older `A5` UART protocol (`a5`) | `no_std`, host-tested (BLE on real captures, `A5` on frames built from the documented layout) |
 | `crates/bms-ant` | ANT BLE frames (2021+ protocol) | `no_std`, host-tested on real captures |
+| `crates/bms-uart` | The wired UART link: link settings (Bluetooth or UART, protocol) and the poll cycle for JBD and Daly `A5` | `no_std`, host-tested |
 | `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing, the rules a live link follows (when to give up, PIN order) | `no_std`, host-tested |
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
 | `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
 | `crates/hid-power` | HID Power Device report descriptor and reports | `no_std`, host-tested |
 | `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state, CAN settings | `no_std`, host-tested against a port of VESC's decoder |
-| `firmware/esp32s3` | Embassy firmware: BLE central, USB HID + serial, TWAI, WiFi hotspot + web server | own workspace, `esp` toolchain |
+| `firmware/esp32s3` | Embassy firmware: BLE central, wired UART poller, USB HID + serial, TWAI, WiFi hotspot + web server | own workspace, `esp` toolchain |
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
 | `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
 

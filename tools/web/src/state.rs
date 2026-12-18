@@ -2,7 +2,8 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, DisplayAddr, LogLine, Reply, Status, WifiStatus, WifiUpdate,
+    CanStatus, CanUpdate, Command, DisplayAddr, LinkSettings, LinkUpdate, LogLine, Reply, Status,
+    WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -55,6 +56,8 @@ pub(crate) struct Ui {
     pub(crate) data: RwSignal<Option<BatteryState>>,
     pub(crate) can: RwSignal<Option<CanStatus>>,
     pub(crate) wifi: RwSignal<Option<WifiStatus>>,
+    /// Bluetooth or wired UART; `None` from firmware without the setting.
+    pub(crate) link: RwSignal<Option<LinkSettings>>,
     pub(crate) error: RwSignal<String>,
     /// Protocol lines, for the "Board messages" box (without `LOG` lines).
     pub(crate) log: RwSignal<Vec<String>>,
@@ -131,6 +134,7 @@ impl Ui {
             Reply::Data(s) => self.data.set(Some(s)),
             Reply::Can(c) => self.can.set(Some(c)),
             Reply::Wifi(w) => self.wifi.set(Some(w)),
+            Reply::Link(l) => self.link.set(Some(l)),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
@@ -151,6 +155,7 @@ impl Ui {
             ui.data.set(None);
             ui.can.set(None);
             ui.wifi.set(None);
+            ui.link.set(None);
             ui.scanning.set(false);
         });
         let board = make_link(self.onboard.get_untracked(), &on_line, &on_close);
@@ -175,6 +180,7 @@ impl Ui {
         send(Command::Watch(true));
         send(Command::Can(CanUpdate::default()));
         send(Command::Wifi(WifiUpdate::default()));
+        send(Command::Link(LinkUpdate::default()));
         TimeoutFuture::new(1500).await;
         if self.conn.get_untracked() == Conn::Connecting {
             self.conn.set(Conn::Silent);

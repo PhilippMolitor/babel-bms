@@ -1,0 +1,21 @@
+[package]
+name = "bms-uart"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std wired UART link to a BMS: link settings and the poll cycle for JBD and Daly A5"
+repository.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "bms-core/defmt", "bms-daly/defmt", "bms-jbd/defmt", "heapless/defmt"]
+
+[dependencies]
+bms-core.workspace = true
+bms-daly.workspace = true
+bms-jbd.workspace = true
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+
+[lints]
+workspace = true

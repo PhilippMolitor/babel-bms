@@ -3,6 +3,7 @@
 use bms_console::{DisplayAddr, LinkState};
 use leptos::prelude::*;
 
+use crate::link::protocol_label;
 use crate::state::Ui;
 use crate::view::{
     cell_axis, fmt_milli, fmt_minutes, icon, kind_label, soc_tone, spread_tone, state_label,
@@ -100,7 +101,14 @@ pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
 #[component]
 pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
     let link = move || ui.status.get().map(|s| s.state);
-    let paired = move || ui.status.get().and_then(|s| s.paired);
+    let wired = move || ui.link.get().filter(|l| l.wired);
+    // The Bluetooth pairing stays saved while the wired link is in use.
+    let paired = move || {
+        ui.status
+            .get()
+            .and_then(|s| s.paired)
+            .filter(|_| wired().is_none())
+    };
     view! {
         <section class="panel">
             <div class="panel-head">
@@ -111,6 +119,9 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
                         {state_label(s)}
                         {paired().map(|(kind, addr)| view! {
                             <span class="conn-sub">{kind_label(kind)} " " <span class="num">{DisplayAddr(addr).to_string()}</span></span>
+                        })}
+                        {wired().map(|l| view! {
+                            <span class="conn-sub">{protocol_label(l.protocol)} " over UART"</span>
                         })}
                     </span>
                 })}

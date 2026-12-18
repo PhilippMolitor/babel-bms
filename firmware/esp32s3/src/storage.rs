@@ -1,7 +1,7 @@
 //! The flash: settings, the quick-reset counter, and the partitions the
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
-//! Settings (the paired BMS, the CAN settings) live in the `nvs` data
+//! Settings (the paired BMS, the CAN, hotspot and link settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
 //! from offset 0 up to the end of the `web` partition, and updates over WiFi
@@ -11,6 +11,7 @@
 
 use crate::log::{info, warn};
 use bms_ble::Pairing;
+use bms_uart::LinkSettings;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use esp_bootloader_esp_idf::ota::OtaImageState;
@@ -45,6 +46,8 @@ enum Record {
     Boots = 2,
     /// The hotspot's name and password.
     Wifi = 3,
+    /// Bluetooth or wired UART, and the UART protocol.
+    Link = 4,
 }
 
 /// A flash operation failed (logged where it happened).
@@ -279,6 +282,23 @@ impl Storage {
         let ok = self.write(Record::Wifi, &s.to_bytes());
         if ok {
             info!("hotspot settings saved");
+        }
+        ok
+    }
+
+    pub fn load_link(&mut self) -> LinkSettings {
+        self.read::<{ LinkSettings::LEN }>(Record::Link)
+            .and_then(|b| LinkSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_link(&mut self, s: &LinkSettings) -> bool {
+        if self.load_link() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Link, &s.to_bytes());
+        if ok {
+            info!("link settings saved");
         }
         ok
     }

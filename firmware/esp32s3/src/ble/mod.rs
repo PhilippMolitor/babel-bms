@@ -13,6 +13,9 @@
 //! The setup app (USB serial, `console.rs`) can interrupt any of this to
 //! scan, pair with a chosen BMS and PIN, or forget the pairing.
 //!
+//! While the link settings choose the wired UART (`link.rs`, `uart.rs`),
+//! this task only answers the setup app's scans and keeps the pairing.
+//!
 //! Password-protected JBD modules are unlocked with the PIN saved with the
 //! pairing (the one given in the app), then the JBD factory PINs. The PIN
 //! that works is saved with the pairing.
@@ -36,19 +39,21 @@ use bms_console::{Command, DisplayAddr, LinkState, PairError, Reply, kind_str};
 use bt_hci::controller::ExternalController;
 use bt_hci::param::{AddrKind, BdAddr, LeAdvEventKind, LeAdvReportsIter};
 use embassy_futures::join::join;
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either4, select4};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_radio::ble::controller::BleConnector;
 use heapless::Vec;
+pub use session::on_data;
 use session::{LinkError, run_session};
 use static_cell::StaticCell;
 use trouble_host::prelude::*;
 
 use crate::console;
 use crate::led::{self, Status};
+use crate::link;
 use crate::storage::STORAGE;
 
 /// How long a discovery scan collects advertisements.
@@ -131,13 +136,13 @@ impl EventHandler for ScanHandler {
 }
 
 /// Shows the link state on the LED and in the setup app.
-fn set_state(state: LinkState) {
+pub fn set_state(state: LinkState) {
     led::set(match state {
         LinkState::Discovering | LinkState::Scanning | LinkState::Pairing => Status::Discovering,
         LinkState::Connecting => Status::Connecting,
         LinkState::Connected => Status::Connected,
         LinkState::Locked => Status::Locked,
-        LinkState::Idle | LinkState::Uart => Status::Idle,
+        LinkState::Idle => Status::Idle,
     });
     console::set_state(state);
 }
@@ -191,13 +196,22 @@ pub async fn ble_task(controller: Controller) -> ! {
         };
         app.pairing = STORAGE.lock().await.as_mut().and_then(|s| s.load_pairing());
         show_pairing(&app.pairing);
+        let mut settings = link::watch();
         loop {
-            // One step of the normal work, unless the setup app or the BOOT
-            // button wants something.
-            match select3(app.step(), console::COMMANDS.receive(), REPAIR.wait()).await {
-                Either3::First(()) => {}
-                Either3::Second(cmd) => app.command(cmd).await,
-                Either3::Third(()) => {
+            // One step of the normal work, unless the setup app, the BOOT
+            // button or a change of link wants something.
+            let wired = settings.get().await.wired;
+            match select4(
+                app.step(wired),
+                console::COMMANDS.receive(),
+                REPAIR.wait(),
+                settings.changed(),
+            )
+            .await
+            {
+                Either4::First(()) | Either4::Fourth(_) => {}
+                Either4::Second(cmd) => app.command(cmd, wired).await,
+                Either4::Third(()) => {
                     app.forget().await;
                     app.auto = true;
                 }
@@ -210,7 +224,11 @@ pub async fn ble_task(controller: Controller) -> ! {
 }
 
 impl App {
-    async fn step(&mut self) {
+    async fn step(&mut self, wired: bool) {
+        if wired {
+            // The UART task has the BMS.
+            core::future::pending::<()>().await;
+        }
         match self.pairing.clone() {
             None if !self.auto => {
                 set_state(LinkState::Idle);
@@ -262,10 +280,12 @@ impl App {
     }
 
     /// Runs a command from the setup app.
-    async fn command(&mut self, cmd: Command) {
+    async fn command(&mut self, cmd: Command, wired: bool) {
         match cmd {
             Command::Scan { secs } => {
-                set_state(LinkState::Scanning);
+                if !wired {
+                    set_state(LinkState::Scanning);
+                }
                 if !scan(self.stack, Duration::from_secs(secs as u64)).await {
                     console::reply(Reply::error("scan failed"));
                     return;
@@ -291,6 +311,9 @@ impl App {
                 console::reply(Reply::ScanDone {
                     count: found.len() as u8,
                 });
+            }
+            Command::Pair { .. } if wired => {
+                console::reply(Reply::error("the BMS link is set to wired UART"));
             }
             Command::Pair { kind, addr, pin } => {
                 set_state(LinkState::Pairing);
@@ -339,7 +362,8 @@ impl App {
             | Command::Log(_)
             | Command::Bootloader
             | Command::Can(_)
-            | Command::Wifi(_) => {}
+            | Command::Wifi(_)
+            | Command::Link(_) => {}
         }
     }
 
