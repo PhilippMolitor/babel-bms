@@ -100,6 +100,7 @@ const CI_EXTRA: &[(&str, Step)] = &[
                 "-p", "bms-core", "-p", "bms-jbd", "-p", "bms-jk", "-p", "bms-ble",
             ])
             .args(["-p", "bms-console", "-p", "hid-power", "-p", "vesc-can"])
+            .args(["-p", "onboard-web"])
             .run()
     }),
     ("deny", |r| {
