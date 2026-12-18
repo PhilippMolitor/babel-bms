@@ -1,0 +1,70 @@
+# Development
+
+How the code is laid out, how to build and flash it, and how releases work. The rules for contributors are in [`AGENTS.md`](../AGENTS.md).
+
+## Layout
+
+Every BMS is read into one generic battery state (`bms-core`), and every output is made from that state, so adding a BMS or an output touches one crate plus the wiring in the firmware.
+
+| Path | What | Builds on |
+| --- | --- | --- |
+| `crates/bms-core` | The generic battery state everything shares | `no_std`, host-tested |
+| `crates/bms-jbd` | JBD frame codec, BLE reassembly and register parsing | `no_std`, host-tested |
+| `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
+| `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing | `no_std`, host-tested |
+| `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
+| `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
+| `crates/hid-power` | HID Power Device report descriptor and reports | `no_std`, host-tested |
+| `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state, CAN settings | `no_std`, host-tested against a port of VESC's decoder |
+| `firmware/esp32s3` | Embassy firmware: BLE central, USB HID + serial, TWAI, WiFi hotspot + web server | own workspace, `esp` toolchain |
+| `tools/web` | Leptos setup app on GitHub Pages and on the board | own workspace, wasm, Trunk |
+| `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
+
+## Building
+
+```sh
+mise install            # pinned tools and git hooks (mise.toml)
+cargo xtask setup       # Xtensa Rust toolchain and linker for the firmware (espup)
+cargo xtask check       # fast gate; runs before every commit
+cargo xtask ci          # full gate; runs before every push and in CI
+cargo xtask flash       # build and flash a board in download mode (espflash)
+cd tools/web && trunk serve   # the setup app on http://localhost:8080
+```
+
+The full command list is in [`AGENTS.md`](../AGENTS.md#commands).
+
+## Flashing and logs
+
+The ESP32-S3 has a USB download mode in ROM, so no programmer is needed. Hold **BOOT** while plugging in (or press RESET while holding BOOT). A board already running BabelBMS can be sent there by the setup app ("Update this board") or the console `BOOTLOADER` command.
+
+`cargo xtask flash` writes the firmware with espflash. `cargo xtask image` builds the one merged image the setup app writes at offset 0. Settings live at the end of flash (`firmware/esp32s3/partitions.csv`), so updates keep them.
+
+Logs (`defmt`) go to UART0 on GPIO43 at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter.
+
+## How pairing works
+
+With no saved BMS, the board scans for about 8 seconds, then tries the JBD and JK BMSes it found, closest first, ignoring anything weaker than -85 dBm. The first one that answers with valid data is saved. Password-protected JBD modules are tried with the PIN saved from the setup app, else the factory PINs `123456`, `123123` and `000000`.
+
+JK support covers the JK02 protocol: firmware 10.x (24S layout) and 11.x or newer (32S layout). The old JK04 active balancers are not supported.
+
+## VESC CAN
+
+The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages, current, Ah/Wh counters, balancing, temperatures, SOC/SOH and charge state) and answers pings, so VESC Tool lists it as a BMS. The setup app shows the bus state (sending, no acknowledgement, bus-off), the VESCs heard and node ID conflicts. Details are in `crates/vesc-can/src/lib.rs`.
+
+## On-board web app
+
+Three quick resets (each within 3 seconds of the last) open the hotspot **BabelBMS-xxxx** at <http://192.168.4.1/>, with a captive portal. The board serves the same setup app from its `web` partition and talks to it over a WebSocket.
+
+A firmware update over WiFi takes the same `babel-bms-<board>.bin` file the USB install writes, or downloads a release when the phone has internet. The board writes the new firmware into its second app slot and the app into its `web` partition, checks both, switches over and restarts with the hotspot on. A file for another board or another flash layout is refused and the old firmware stays. If the app in flash is missing or damaged, the board serves a small built-in page that only installs a firmware file.
+
+The hotspot is open by default. The setup app can rename it and set a WPA2 password, from its next start. It switches off after 10 minutes with no device joined, and at the next normal start.
+
+## Setup protocol
+
+The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `CAN on=1 id=10 kbps=500 hz=10`, `WIFI name=Garage%20pack pass=secret123`, `BOOTLOADER`.
+
+## Releases
+
+Pushing a tag `vX.Y.Z` builds every board's image (`cargo xtask dist`, with the tag as the firmware version), attaches `babel-bms-<board>.bin` and `index.json` (the firmware list the setup app reads) to a GitHub Release, then starts the Pages workflow on `main`. That build downloads the latest stable release's files into the site as they are (browsers can't download release assets from another site) and redeploys the setup app. Pre-releases (`vX.Y.Z-rc.N`) stay on GitHub and are not offered on the site.
+
+One-time setup: **Settings → Pages → Source: GitHub Actions**.
