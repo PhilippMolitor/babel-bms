@@ -247,6 +247,19 @@ function imageChip(bytes) {
   return IMAGE_CHIPS[bytes[12] | (bytes[13] << 8)] ?? null;
 }
 
+// Restarts the board into the firmware just written. esptool-js 0.7.1's
+// "hard_reset" only lowers RTS, which its USB-Serial-JTAG download-mode
+// entry already left low: the chip stayed in download mode until it was
+// unplugged. RTS with DTR low resets it; DTR still low when RTS drops picks
+// a normal boot. On a USB-UART bridge's auto-reset circuit the same pulse
+// holds EN low with IO0 high.
+async function restartIntoFirmware(transport) {
+  await transport.setDTR(false);
+  await transport.setRTS(true);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await transport.setRTS(false);
+}
+
 // Writes `bytes` at `offset` with esptool-js, then restarts the board.
 // onProgress(written, total) and onLog(text) report along the way.
 export async function flashImage(port, bytes, offset, onProgress, onLog) {
@@ -284,7 +297,7 @@ export async function flashImage(port, bytes, offset, onProgress, onLog) {
       compress: true,
       reportProgress: (_file, written, total) => onProgress(written, total),
     });
-    await loader.after("hard_reset");
+    await restartIntoFirmware(transport);
   } finally {
     try {
       await transport.disconnect();
