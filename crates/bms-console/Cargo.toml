@@ -1,6 +1,6 @@
 [package]
-name = "bms-config"
-description = "no_std settings block embedded in the firmware image (BMS PINs, which BMS to pair with) and a UF2 patcher for it"
+name = "bms-console"
+description = "no_std line protocol between the bms-hid board (USB serial) and the setup web app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,9 +8,11 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-defmt = ["dep:defmt", "heapless/defmt"]
+defmt = ["dep:defmt", "heapless/defmt", "bms-core/defmt", "bms-ble/defmt"]
 
 [dependencies]
+bms-core.workspace = true
+bms-ble.workspace = true
 defmt = { workspace = true, optional = true }
 heapless.workspace = true
 

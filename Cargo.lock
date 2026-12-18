@@ -19,9 +19,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "bms-config"
+name = "bms-console"
 version = "0.1.0"
 dependencies = [
+ "bms-ble",
+ "bms-core",
  "defmt",
  "heapless",
 ]
@@ -197,6 +199,5 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
- "bms-config",
  "object",
 ]

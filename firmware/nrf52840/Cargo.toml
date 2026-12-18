@@ -11,19 +11,16 @@ publish = false
 [features]
 default = ["ble"]
 # Find, pair with and read a JBD or JK BMS over Bluetooth (the default).
-ble = ["dep:bms-config", "dep:bms-ble", "dep:bms-jk", "dep:nrf-sdc", "dep:bt-hci", "dep:trouble-host", "dep:heapless"]
+ble = ["dep:bms-jk", "dep:nrf-sdc", "dep:bt-hci", "dep:trouble-host", "dep:heapless"]
 # Talk to a JBD BMS over its wired UART instead of Bluetooth. The UART ground
 # is the pack's B-, so only use this with an isolated UART if the pack also
 # powers the host. Build with `--no-default-features --features uart`.
 uart = []
 
-[build-dependencies]
-bms-config = { path = "../../crates/bms-config" }
-
 [dependencies]
-bms-config = { path = "../../crates/bms-config", features = ["defmt"], optional = true }
+bms-console = { path = "../../crates/bms-console", features = ["defmt"] }
 bms-core = { path = "../../crates/bms-core", features = ["defmt"] }
-bms-ble = { path = "../../crates/bms-ble", features = ["defmt"], optional = true }
+bms-ble = { path = "../../crates/bms-ble", features = ["defmt"] }
 bms-jbd = { path = "../../crates/bms-jbd", features = ["defmt"] }
 bms-jk = { path = "../../crates/bms-jk", features = ["defmt"], optional = true }
 hid-power = { path = "../../crates/hid-power", features = ["defmt"] }

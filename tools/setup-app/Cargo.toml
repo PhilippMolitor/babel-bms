@@ -1,6 +1,6 @@
 [package]
-name = "pin-tool"
-description = "Web tool: put BMS PINs and the BMS choice into a bms-hid firmware image (.uf2), in the browser"
+name = "setup-app"
+description = "Web app: set up a bms-hid board over USB (Web Serial) and install its firmware"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -9,8 +9,9 @@ publish = false
 [workspace]
 
 [dependencies]
-bms-config = { path = "../../crates/bms-config" }
-bms-jbd = { path = "../../crates/bms-jbd" }
+bms-console = { path = "../../crates/bms-console" }
+bms-ble = { path = "../../crates/bms-ble" }
+bms-core = { path = "../../crates/bms-core" }
 leptos = { version = "0.8", features = ["csr"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -28,6 +29,7 @@ web-sys = { version = "0.3", features = [
     "Document",
     "Navigator",
 ] }
+gloo-timers = { version = "0.3", features = ["futures"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 console_error_panic_hook = "0.1"

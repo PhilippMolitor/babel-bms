@@ -6,6 +6,9 @@
 //! boots connect straight to that BMS. To pair with a different BMS, hold
 //! [`FORGET_PIN`] to GND while plugging the board in.
 //!
+//! A USB serial port next to the battery takes setup commands from the web
+//! app: scan for BMSes, pair with a PIN, show live data (see `console.rs`).
+//!
 //! Built with `--no-default-features --features uart` it talks to a JBD over
 //! its wired UART instead (see `uart.rs`).
 #![no_std]
@@ -20,8 +23,7 @@ compile_error!("enable feature `ble` (default) or `uart`");
 
 #[cfg(feature = "ble")]
 mod ble;
-#[cfg(feature = "ble")]
-mod config;
+mod console;
 #[cfg(feature = "ble")]
 mod led;
 #[cfg(feature = "ble")]
@@ -74,7 +76,7 @@ bind_interrupts!(struct Irqs {
 #[cfg(feature = "uart")]
 use nrf_mpsl as _;
 
-type UsbDriver = Driver<'static, HardwareVbusDetect>;
+pub type UsbDriver = Driver<'static, HardwareVbusDetect>;
 
 /// pid.codes open-source VID with its test PID; replace before distributing.
 const USB_VID: u16 = 0x1209;
@@ -182,6 +184,7 @@ async fn main(spawner: Spawner) {
     static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
     static HID_STATE: StaticCell<State> = StaticCell::new();
     static HANDLER: StaticCell<FeatureHandler> = StaticCell::new();
+    static CDC_STATE: StaticCell<embassy_usb::class::cdc_acm::State> = StaticCell::new();
 
     let mut builder = embassy_usb::Builder::new(
         driver,
@@ -201,10 +204,16 @@ async fn main(spawner: Spawner) {
         hid_boot_protocol: HidBootProtocol::None,
     };
     let writer = HidWriter::<_, 16>::new(&mut builder, HID_STATE.init(State::new()), hid_config);
+    let serial = embassy_usb::class::cdc_acm::CdcAcmClass::new(
+        &mut builder,
+        CDC_STATE.init(embassy_usb::class::cdc_acm::State::new()),
+        console::MAX_PACKET,
+    );
     let usb = builder.build();
 
     spawner.spawn(unwrap!(usb_task(usb)));
     spawner.spawn(unwrap!(hid_task(writer)));
+    spawner.spawn(unwrap!(console::console_task(serial)));
 }
 
 #[embassy_executor::task]

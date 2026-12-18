@@ -107,9 +107,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "bms-config"
+name = "bms-ble"
 version = "0.1.0"
 dependencies = [
+ "bms-jbd",
+ "bms-jk",
+ "heapless",
+]
+
+[[package]]
+name = "bms-console"
+version = "0.1.0"
+dependencies = [
+ "bms-ble",
+ "bms-core",
  "heapless",
 ]
 
@@ -122,6 +133,14 @@ dependencies = [
 
 [[package]]
 name = "bms-jbd"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "heapless",
+]
+
+[[package]]
+name = "bms-jk"
 version = "0.1.0"
 dependencies = [
  "bms-core",
@@ -502,6 +521,18 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "gloo-timers"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "js-sys",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -981,22 +1012,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
-name = "pin-tool"
-version = "0.1.0"
-dependencies = [
- "bms-config",
- "bms-jbd",
- "console_error_panic_hook",
- "js-sys",
- "leptos",
- "serde",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1344,6 +1359,24 @@ checksum = "d9a4f81a0d855f279c3448243138a55cbfdd9851da9341b9c1e5971b90089e61"
 dependencies = [
  "server_fn_macro",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "setup-app"
+version = "0.1.0"
+dependencies = [
+ "bms-ble",
+ "bms-console",
+ "bms-core",
+ "console_error_panic_hook",
+ "gloo-timers",
+ "js-sys",
+ "leptos",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

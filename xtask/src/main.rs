@@ -1,20 +1,15 @@
 //! `cargo xtask <command>`
 //!
-//! - `uf2 [--target <t>] [settings] [--out <file>] [--copy <UF2 drive>]`:
-//!   release-build `firmware/nrf52840` for target `t` (default
-//!   `nrf52840-s140v6`) and write a `.uf2` next to the ELF. With `--copy`,
-//!   also copy it onto the board's bootloader drive (double-tap reset).
-//! - `settings <file.uf2> [settings] [--out <file>]`: show the settings
-//!   block of a finished `.uf2`, or rewrite it (in place unless `--out`).
+//! - `uf2 [--target <t>] [--out <file>] [--copy <UF2 drive>]`: release-build
+//!   `firmware/nrf52840` for target `t` (default `nrf52840-s140v6`) and write
+//!   a `.uf2` next to the ELF. With `--copy`, also copy it onto the board's
+//!   bootloader drive (double-tap reset to mount it).
 //! - `dist [--out <dir>]`: build every target into `dist/` for a release,
 //!   with `targets.json` describing them.
 //! - `targets`: list the targets.
 //!
-//! Settings flags (see `crates/bms-config`):
-//! - `--pin <PIN>`: a BLE PIN to try, up to 3 times (JBD PINs have 6 characters)
-//! - `--name <NAME>`: only pair with the BMS advertising this name
-//! - `--mac <AA:BB:CC:DD:EE:FF>`: only pair with this address
-//! - `--kind <jbd|jk>`: only pair with this BMS type
+//! `BMS_HID_VERSION` (e.g. the release tag) is baked into the firmware and
+//! reported to the setup app; it defaults to the crate version.
 
 mod uf2;
 
@@ -23,8 +18,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
-
-use bms_config::Config;
 
 const FIRMWARE_DIR: &str = "firmware/nrf52840";
 const BIN: &str = "bms-hid-nrf52840";
@@ -68,8 +61,7 @@ const TARGETS: &[Target] = &[
 ];
 
 const USAGE: &str = "usage:
-  cargo xtask uf2 [--target <t>] [--pin <PIN>]... [--name <NAME>] [--mac <MAC>] [--kind jbd|jk] [--out <file>] [--copy <drive>]
-  cargo xtask settings <file.uf2> [--pin <PIN>]... [--name <NAME>] [--mac <MAC>] [--kind jbd|jk] [--clear] [--out <file>]
+  cargo xtask uf2 [--target <t>] [--out <file>] [--copy <drive>]
   cargo xtask dist [--out <dir>]
   cargo xtask targets";
 
@@ -77,7 +69,6 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("uf2") => cmd_uf2(&args[1..]),
-        Some("settings") => cmd_settings(&args[1..]),
         Some("dist") => cmd_dist(&args[1..]),
         Some("targets") => {
             for t in TARGETS {
@@ -110,11 +101,6 @@ struct Flags {
     target: Option<String>,
     out: Option<PathBuf>,
     copy: Option<PathBuf>,
-    pins: Vec<String>,
-    name: Option<String>,
-    mac: Option<String>,
-    kind: Option<String>,
-    clear: bool,
 }
 
 impl Flags {
@@ -131,62 +117,11 @@ impl Flags {
                 "--target" => f.target = Some(value()?),
                 "--out" => f.out = Some(value()?.into()),
                 "--copy" => f.copy = Some(value()?.into()),
-                "--pin" => f.pins.push(value()?),
-                "--name" => f.name = Some(value()?),
-                "--mac" => f.mac = Some(value()?),
-                "--kind" => f.kind = Some(value()?),
-                "--clear" => f.clear = true,
                 s if s.starts_with("--") => return Err(format!("unknown flag {s}\n{USAGE}")),
                 s => f.positional.push(s.to_string()),
             }
         }
         Ok(f)
-    }
-
-    fn has_settings(&self) -> bool {
-        !self.pins.is_empty() || self.name.is_some() || self.mac.is_some() || self.kind.is_some()
-    }
-
-    /// Applies the settings flags on top of `base`.
-    fn apply(&self, mut c: Config) -> Result<Config, String> {
-        if !self.pins.is_empty() {
-            c.pins.clear();
-            for p in &self.pins {
-                c.add_pin(p).map_err(|e| format!("--pin: {e}"))?;
-            }
-        }
-        if let Some(n) = &self.name {
-            c.set_name(n).map_err(|e| format!("--name: {e}"))?;
-        }
-        if let Some(m) = &self.mac {
-            c.filter.mac = if m.is_empty() {
-                None
-            } else {
-                Some(bms_config::parse_mac(m).ok_or("--mac: expected AA:BB:CC:DD:EE:FF")?)
-            };
-        }
-        if let Some(k) = &self.kind {
-            c.filter.kind = parse_kind(k)?;
-        }
-        Ok(c)
-    }
-}
-
-fn parse_kind(k: &str) -> Result<Option<u8>, String> {
-    match k.to_ascii_lowercase().as_str() {
-        "" | "any" => Ok(None),
-        "jbd" => Ok(Some(1)),
-        "jk" => Ok(Some(2)),
-        _ => Err("--kind: expected jbd, jk or any".into()),
-    }
-}
-
-fn kind_name(k: Option<u8>) -> &'static str {
-    match k {
-        None => "any",
-        Some(1) => "JBD",
-        Some(2) => "JK",
-        Some(_) => "?",
     }
 }
 
@@ -198,41 +133,19 @@ fn find_target(name: Option<&str>) -> Result<&'static Target, String> {
     })
 }
 
-/// Builds the firmware for `target` with `config` baked in and returns the UF2 bytes.
-fn build(target: &Target, config: &Config) -> Result<Vec<u8>, String> {
+/// Builds the firmware for `target` and returns the UF2 bytes.
+fn build(target: &Target) -> Result<Vec<u8>, String> {
     let fw = root().join(FIRMWARE_DIR);
-    let pins: Vec<&str> = config.pins.iter().map(|p| p.as_str()).collect();
-    if pins.iter().any(|p| p.contains(',')) {
-        return Err("PINs can't contain ','".into());
-    }
     let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cmd.args(["build", "--release"]).current_dir(&fw);
     if target.link != "ble" {
         cmd.args(["--no-default-features", "--features", target.link]);
     }
-    let mac = config
-        .filter
-        .mac
-        .map(|m| {
-            m.iter()
-                .map(|b| format!("{b:02X}"))
-                .collect::<Vec<_>>()
-                .join(":")
-        })
-        .unwrap_or_default();
-    let kind = match config.filter.kind {
-        Some(1) => "jbd",
-        Some(2) => "jk",
-        _ => "",
-    };
     let status = cmd
         // Don't leak the host workspace's target settings into the firmware build.
         .env_remove("CARGO_TARGET_DIR")
         .env("BMS_HID_APP_ORIGIN", format!("0x{:X}", target.app_origin))
-        .env("BMS_HID_PINS", pins.join(","))
-        .env("BMS_HID_NAME", config.filter.name.as_str())
-        .env("BMS_HID_MAC", mac)
-        .env("BMS_HID_KIND", kind)
+        .env("BMS_HID_TARGET", target.name)
         .status()
         .map_err(|e| format!("running cargo: {e}"))?;
     if !status.success() {
@@ -269,19 +182,17 @@ fn cmd_uf2(args: &[String]) -> Result<(), String> {
         return Err(USAGE.into());
     }
     let target = find_target(flags.target.as_deref())?;
-    let config = flags.apply(Config::default())?;
-    let image = build(target, &config)?;
+    let image = build(target)?;
     let out = flags
         .out
         .clone()
         .unwrap_or_else(|| elf_path().with_extension("uf2"));
     write(&out, &image)?;
     println!(
-        "wrote {} ({}, {} blocks, {} PIN(s))",
+        "wrote {} ({}, {} blocks)",
         out.display(),
         target.name,
-        image.len() / uf2::BLOCK_SIZE,
-        config.pins.len()
+        image.len() / uf2::BLOCK_SIZE
     );
     if let Some(dir) = flags.copy {
         let dest = dir.join(format!("{BIN}.uf2"));
@@ -291,75 +202,22 @@ fn cmd_uf2(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_settings(args: &[String]) -> Result<(), String> {
-    let flags = Flags::parse(args)?;
-    let [file] = flags.positional.as_slice() else {
-        return Err(USAGE.into());
-    };
-    let mut image = fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-    let (loc, current) = bms_config::find_in_uf2(&image).map_err(|e| e.to_string())?;
-    if !flags.has_settings() && !flags.clear {
-        println!("settings block at 0x{:X}:", loc.flash_addr);
-        print_config(&current);
-        return Ok(());
-    }
-    let base = if flags.clear {
-        Config::default()
-    } else {
-        current
-    };
-    let new = flags.apply(base)?;
-    bms_config::patch_uf2(&mut image, &new).map_err(|e| e.to_string())?;
-    let out = flags.out.clone().unwrap_or_else(|| PathBuf::from(file));
-    write(&out, &image)?;
-    println!("wrote {}:", out.display());
-    print_config(&new);
-    Ok(())
-}
-
-fn print_config(c: &Config) {
-    println!("  PINs: {}", c.pins.len());
-    for (i, p) in c.pins.iter().enumerate() {
-        println!("    #{}: {}", i + 1, p.as_str());
-    }
-    println!("  pair only with type: {}", kind_name(c.filter.kind));
-    let name = c.filter.name.as_str();
-    println!(
-        "  pair only with name: {}",
-        if name.is_empty() { "any" } else { name }
-    );
-    match c.filter.mac {
-        Some(m) => println!(
-            "  pair only with address: {}",
-            m.iter()
-                .map(|b| format!("{b:02X}"))
-                .collect::<Vec<_>>()
-                .join(":")
-        ),
-        None => println!("  pair only with address: any"),
-    }
-}
-
 fn cmd_dist(args: &[String]) -> Result<(), String> {
     let flags = Flags::parse(args)?;
-    if flags.has_settings() || !flags.positional.is_empty() {
-        return Err("dist builds release images without settings".into());
+    if !flags.positional.is_empty() {
+        return Err(USAGE.into());
     }
     let dir = flags.out.unwrap_or_else(|| root().join("dist"));
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut manifest = Vec::new();
     for t in TARGETS {
-        let image = build(t, &Config::default())?;
+        let image = build(t)?;
         let file = format!("bms-hid-{}.uf2", t.name);
         write(&dir.join(&file), &image)?;
-        let settings = bms_config::find_in_uf2(&image).is_ok();
-        if (t.link == "ble") != settings {
-            return Err(format!("{}: settings block present = {settings}", t.name));
-        }
         println!("wrote {file}");
         manifest.push(format!(
-            "  {{\"target\": \"{}\", \"file\": \"{}\", \"description\": \"{}\", \"settings\": {}}}",
-            t.name, file, t.description, settings
+            "  {{\"target\": \"{}\", \"file\": \"{}\", \"description\": \"{}\", \"link\": \"{}\"}}",
+            t.name, file, t.description, t.link
         ));
     }
     let json = format!("[\n{}\n]\n", manifest.join(",\n"));
