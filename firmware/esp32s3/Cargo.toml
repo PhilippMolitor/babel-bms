@@ -1,0 +1,69 @@
+[package]
+name = "babel-bms"
+description = "BabelBMS firmware for the ESP32-S3: any BMS as a USB battery and a VESC BMS on CAN"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone workspace: built for xtensa-esp32s3-none-elf with the `esp`
+# toolchain (see rust-toolchain.toml and .cargo/config.toml).
+[workspace]
+
+[[bin]]
+name = "babel-bms"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+bms-ble = { path = "../../crates/bms-ble", features = ["defmt"] }
+bms-console = { path = "../../crates/bms-console", features = ["defmt"] }
+bms-core = { path = "../../crates/bms-core", features = ["defmt"] }
+bms-jbd = { path = "../../crates/bms-jbd", features = ["defmt"] }
+bms-jk = { path = "../../crates/bms-jk", features = ["defmt"] }
+hid-power = { path = "../../crates/hid-power", features = ["defmt"] }
+vesc-can = { path = "../../crates/vesc-can", features = ["defmt"] }
+
+esp-hal = { version = "~1.3.0", features = ["defmt", "esp32s3", "unstable"] }
+esp-rtos = { version = "0.5.0", features = ["defmt", "embassy", "esp-alloc", "esp-radio", "esp32s3"] }
+esp-radio = { version = "1.0.0-rc.0", features = ["ble", "defmt", "esp-alloc", "esp32s3", "unstable"] }
+# `unstable-hal` + `embedded-storage`: settings in the nvs partition (storage.rs).
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["defmt", "embedded-storage", "esp32s3", "unstable-hal"] }
+esp-alloc = { version = "0.12.0", features = ["defmt", "esp32s3"] }
+esp-backtrace = { version = "0.21.0", features = ["defmt", "esp32s3", "panic-handler"] }
+# Logs go out on UART0 (TX = GPIO43): the USB port belongs to the battery.
+esp-println = { version = "0.19.0", default-features = false, features = ["defmt-espflash", "esp32s3", "uart", "critical-section"] }
+embedded-storage = "0.3"
+
+embassy-executor = { version = "0.10", features = ["defmt"] }
+embassy-sync = { version = "0.9", features = ["defmt"] }
+embassy-time = { version = "0.5", features = ["defmt"] }
+embassy-futures = "0.1"
+embassy-usb = { version = "0.7", features = ["defmt"] }
+
+# esp-radio's BLE controller speaks bt-hci 0.9, which is TrouBLE 0.7.
+bt-hci = { version = "0.9", features = ["defmt"] }
+trouble-host = { version = "0.7", default-features = false, features = [
+    "defmt",
+    "central",
+    "gatt",
+    "scan",
+    "default-packet-pool",
+    "default-packet-pool-mtu-251",
+    # JK sends a 300-byte frame as a burst of notifications; queue them.
+    "gatt-client-notification-queue-size-16",
+] }
+
+defmt = "1.0"
+heapless = "0.9"
+static_cell = "2"
+critical-section = "1.2"
+
+[profile.dev]
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = "fat"
+opt-level = "s"
