@@ -28,7 +28,7 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 
 - **Firmware cargo calls inherit the host toolchain.** `cargo xtask` runs under rustup with `RUSTUP_TOOLCHAIN` set, which overrides the firmware's `rust-toolchain.toml` (`esp`). xtask removes it, and `CARGO`, `RUSTC`, `RUSTDOC`, before calling cargo in `firmware/esp32`.
 - **espup asks the GitHub API for releases** and hits the anonymous rate limit on shared runners. Set `GITHUB_TOKEN` (CI does). Behind a proxy that blocks the API, install `esp-rs/rust-build` and `espressif/crosstool-NG` release assets by hand and write `~/export-esp.sh`.
-- **DRAM is tight.** The reclaimed heap after the bootloader is smaller than it looks: 72 KiB overflowed `dram2_seg`. The firmware uses 64 KiB reclaimed plus 72 KiB regular heap. The ESP32-C3 has less RAM than the S3: its build leaves about 62 KiB for the main stack (the S3 about 69 KiB), and whether WiFi, Bluetooth and the web server fit its heap together is not yet tried on hardware. Statics come out of the main stack too: the 40-line log ring (`log.rs`) costs about 7 KiB of it.
+- **DRAM is tight.** The reclaimed heap after the bootloader is smaller than it looks: 72 KiB overflowed `dram2_seg`. The firmware uses 64 KiB reclaimed plus 72 KiB regular heap. The ESP32-C3 has less RAM than the S3: its build leaves about 62 KiB for the main stack (the S3 about 69 KiB). Whether WiFi, Bluetooth and the web server fit its heap together is unknown until it runs on a C3. Statics come out of the main stack too: the 40-line log ring (`log.rs`) costs about 7 KiB of it.
 
 ## CAN and VESC
 
