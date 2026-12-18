@@ -8,12 +8,13 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-defmt = ["dep:defmt"]
+defmt = ["dep:defmt", "heapless/defmt"]
 # Building bundles (xtask); the board only reads them.
 std = []
 
 [dependencies]
 defmt = { workspace = true, optional = true }
+heapless.workspace = true
 
 [lints]
 workspace = true

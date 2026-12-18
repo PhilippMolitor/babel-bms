@@ -97,12 +97,13 @@ No computer, or no Chrome? Press the board's **RESET** button three times in a r
 - Pairing, CAN and live data work as over USB.
 - **Firmware:** with internet on the side (mobile data), pick a release; otherwise download `babel-bms-esp32s3-supermini.bin` beforehand and pick the file. It is the same file the USB install writes. The board writes the new firmware into its second app slot and the web app into its `web` partition, checks both, switches over and restarts with the hotspot on. A file for another board or another flash layout is refused, and the old firmware stays.
 - The hotspot switches off after 10 minutes with no device joined, and at the next normal start.
+- It is open by default. The app's **WiFi hotspot** panel (over USB or WiFi) renames it and sets a WPA2 password; that applies from its next start.
 
 If the web app in flash is missing or damaged, the board serves a small built-in page that only installs a firmware file.
 
 ### Protocol
 
-The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `CAN on=1 id=10 kbps=500 hz=10`, `BOOTLOADER`.
+The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `CAN on=1 id=10 kbps=500 hz=10`, `WIFI name=Garage%20pack pass=secret123`, `BOOTLOADER`.
 
 ## Releases
 

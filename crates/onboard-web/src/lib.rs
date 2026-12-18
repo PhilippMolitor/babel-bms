@@ -5,6 +5,7 @@
 //! - [`dns`]: answers every DNS question with the board's address, so
 //!   phones open the setup page by themselves (captive portal).
 //! - [`boots`]: counts quick resets in a row; three start the hotspot.
+//! - [`wifi`]: the hotspot's name and password, as saved in flash.
 //!
 //! The firmware only moves bytes between these and the flash or the network.
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
@@ -14,6 +15,7 @@ pub mod bundle;
 pub mod crc32;
 pub mod dns;
 pub mod update;
+pub mod wifi;
 
 /// Flash sector size: every region here is erased and written in sectors.
 pub const SECTOR: usize = 4096;

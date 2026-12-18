@@ -163,6 +163,7 @@ dependencies = [
  "bms-core",
  "defmt 1.2.0",
  "heapless 0.9.4",
+ "onboard-web",
  "vesc-can",
 ]
 
@@ -1951,6 +1952,7 @@ name = "onboard-web"
 version = "0.1.0"
 dependencies = [
  "defmt 1.2.0",
+ "heapless 0.9.4",
 ]
 
 [[package]]

@@ -22,6 +22,7 @@ use esp_bootloader_esp_idf::partitions::{
 use esp_hal::flash::Flash;
 use onboard_web::crc32::Crc32;
 use onboard_web::update::{Layout, TABLE_LEN, TABLE_OFFSET};
+use onboard_web::wifi::WifiSettings;
 use onboard_web::{SECTOR as SECTOR_LEN, boots};
 use vesc_can::Settings as CanSettings;
 
@@ -42,6 +43,8 @@ enum Record {
     Can = 1,
     /// Quick-reset counter (`onboard_web::boots`).
     Boots = 2,
+    /// The hotspot's name and password.
+    Wifi = 3,
 }
 
 /// A flash operation failed (logged where it happened).
@@ -57,7 +60,7 @@ impl Storage {
                 .as_ref()
                 .and_then(|table| table.find_partition(PartitionType::Data(t)).ok().flatten())
         };
-        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 3 * SECTOR);
+        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 4 * SECTOR);
         let web = find(DataPartitionSubType::Spiffs);
         match &nvs {
             Some(p) => info!("settings in nvs at 0x{:X}", p.offset()),
@@ -261,6 +264,23 @@ impl Storage {
             self.erase(Record::Pairing);
             info!("pairing forgotten");
         }
+    }
+
+    pub fn load_wifi(&mut self) -> WifiSettings {
+        self.read::<{ WifiSettings::LEN }>(Record::Wifi)
+            .and_then(|b| WifiSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_wifi(&mut self, s: &WifiSettings) -> bool {
+        if self.load_wifi() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Wifi, &s.to_bytes());
+        if ok {
+            info!("hotspot settings saved");
+        }
+        ok
     }
 
     pub fn load_can(&mut self) -> CanSettings {

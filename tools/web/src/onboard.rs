@@ -13,7 +13,9 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
-use crate::{Conn, FwUi, Index, PAGES_URL, Ui, default_release, fetch_bytes, icon, js_err};
+use bms_console::{Command, WifiUpdate};
+
+use crate::{Conn, FwUi, Index, PAGES_URL, Ui, default_release, fetch_bytes, icon, js_err, send};
 
 #[wasm_bindgen(module = "/src/platform.js")]
 extern "C" {
@@ -219,6 +221,139 @@ pub fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl 
                     FwUi::Failed(m) => view! { <p class="status bad">{icon("alert")}{m}</p> }.into_any(),
                     FwUi::Idle | FwUi::WaitPort => ().into_any(),
                 }}
+            </div>
+        </section>
+    }
+}
+
+/// WPA2 passphrases are 8 to 63 characters (`onboard_web::wifi`).
+const MIN_PASS: usize = 8;
+const MAX_PASS: usize = 63;
+const MAX_NAME: usize = 32;
+
+/// Why a name or password can't be saved, if it can't.
+fn check(name: &str, pass: &str) -> Option<&'static str> {
+    if name.len() > MAX_NAME {
+        Some("The name can be at most 32 bytes long.")
+    } else if !pass.is_empty() && !(MIN_PASS..=MAX_PASS).contains(&pass.len()) {
+        Some("A password needs 8 to 63 characters, or leave it empty for an open network.")
+    } else if !pass.bytes().all(|b| (0x20..0x7F).contains(&b)) {
+        Some("Use only plain letters, digits and punctuation in the password.")
+    } else {
+        None
+    }
+}
+
+/// The board's WiFi hotspot: its name and password (open by default).
+#[component]
+pub fn Hotspot(ui: Ui) -> impl IntoView {
+    let name = RwSignal::new(String::new());
+    let pass = RwSignal::new(String::new());
+    // The name field follows the board until edited.
+    let edited = RwSignal::new(false);
+    Effect::new(move || {
+        if let Some(w) = ui.wifi.get()
+            && !edited.get_untracked()
+        {
+            name.set(if w.custom {
+                w.name.to_string()
+            } else {
+                String::new()
+            });
+        }
+    });
+    let problem = move || check(name.get().trim(), &pass.get());
+
+    // `clear`: drop the password (open network). An empty password field
+    // otherwise keeps whatever the board has.
+    let save = move |clear: bool| {
+        let n = name.get_untracked().trim().to_string();
+        let p = pass.get_untracked();
+        if check(&n, &p).is_some() {
+            return;
+        }
+        let pass_update = if clear {
+            Some(Default::default())
+        } else if p.is_empty() {
+            None
+        } else {
+            p.as_str().try_into().ok()
+        };
+        let Ok(n) = n.as_str().try_into() else {
+            return;
+        };
+        edited.set(false);
+        pass.set(String::new());
+        send(Command::Wifi(WifiUpdate {
+            name: Some(n),
+            pass: pass_update,
+        }));
+    };
+
+    view! {
+        <section class="section">
+            <div class="section-head">
+                <h2>"WiFi hotspot"</h2>
+                <p>
+                    "Press RESET three times in a row and the board opens its own WiFi, with this page on it, for phones and computers without USB. "
+                    "Changes apply the next time it starts."
+                </p>
+            </div>
+            <div class="section-body">
+                {move || match ui.wifi.get() {
+                    Some(w) => view! {
+                        <div class="row">
+                            <span class="row-label">"Network"</span>
+                            <span class="row-value">
+                                <b>{w.name.to_string()}</b>
+                                <span class="muted-text">
+                                    {if w.secured { " · password protected" } else { " · open, no password" }}
+                                    {if w.on { " · on now" } else { "" }}
+                                </span>
+                            </span>
+                        </div>
+                    }.into_any(),
+                    None => view! {
+                        <div class="skeleton" aria-label="Reading the hotspot settings"><i style="width:50%"></i></div>
+                    }.into_any(),
+                }}
+                <div class="fields">
+                    <label class="field">
+                        <span>"Name"</span>
+                        <input
+                            maxlength="32"
+                            autocomplete="off"
+                            placeholder="BabelBMS-… (default)"
+                            prop:value=move || name.get()
+                            on:input=move |ev| { edited.set(true); name.set(event_target_value(&ev)) }
+                        />
+                    </label>
+                    <label class="field">
+                        <span>"Password"</span>
+                        <input
+                            type="password"
+                            maxlength="63"
+                            autocomplete="new-password"
+                            placeholder=move || if ui.wifi.get().is_some_and(|w| w.secured) { "unchanged" } else { "none: open network" }
+                            prop:value=move || pass.get()
+                            on:input=move |ev| pass.set(event_target_value(&ev))
+                        />
+                    </label>
+                </div>
+                {move || problem().map(|m| view! { <p class="status bad">{icon("alert")}{m}</p> })}
+                <div class="actions">
+                    <button
+                        class="btn primary"
+                        on:click=move |_| save(false)
+                        disabled=move || problem().is_some() || ui.wifi.get().is_none()
+                    >
+                        "Save"
+                    </button>
+                    {move || ui.wifi.get().is_some_and(|w| w.secured).then(|| view! {
+                        <button class="btn quiet" on:click=move |_| save(true)>"Remove password"</button>
+                    })}
+                </div>
+                <p class="hint">"A password has 8 to 63 characters. An open hotspot lets anyone in range change settings while it is on. It switches off after 10 minutes with nobody joined."</p>
             </div>
         </section>
     }

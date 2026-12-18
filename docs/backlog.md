@@ -4,7 +4,6 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 
 ## Web app
 
-- **WEB-3 Hotspot password (S).** The hotspot is open: anyone in range during its window (after three quick resets, off after 10 idle minutes) can change settings or install firmware. A WPA2 password set over USB (and shown nowhere else) would close that, at the cost of plug and play.
 - **WEB-4 Start the hotspot from the app (S).** Today only three quick resets start it. A console command (`WIFI on=1`) would let the USB app hand over to a phone.
 
 ## Firmware
@@ -13,7 +12,7 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 - **FW-2 ESP32-S3 DevKit board (S).** A second row in `xtask/src/firmware.rs` `BOARDS` plus its pins (LED, CAN) and flash size.
 - **FW-3 Logs over USB (S).** defmt goes to UART0 (GPIO43) today; the SuperMini's USB is taken by OTG. A log line type on the console would avoid a USB-UART adapter.
 - **FW-4 Real USB VID/PID (S).** `0x1209:0x0001` is the pid.codes test pair. Apply for a pid.codes PID before distributing boards.
-- **FW-6 Roll back a bad update (M).** After an update over WiFi the board boots the new slot even if it crashes; espflash's bootloader has no `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`. A crash loop does start the hotspot (three quick resets), so a WiFi update can still fix it, but an automatic fallback to the old slot needs a rollback-enabled bootloader and marking the image valid once the board runs.
+- **FW-6 Roll back a bad update (L, not planned).** Phil (2026-12-18): skip unless cheap, and it isn't. After an update over WiFi the board boots the new slot even if it crashes; espflash's bootloader has no `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`. A crash loop does start the hotspot (three quick resets), so a WiFi update can still fix it, but an automatic fallback to the old slot needs a rollback-enabled bootloader and marking the image valid once the board runs.
 - **FW-5 Wired UART BMS link (M).** The nRF52840 build had a JBD UART mode; the S3 port is Bluetooth only. Needs isolation (see `docs/pitfalls.md`).
 
 ## Tooling

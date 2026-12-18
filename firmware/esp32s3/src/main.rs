@@ -144,8 +144,9 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(ble::ble_task(controller).unwrap_or_else(spawn_failed));
     spawner.spawn(can::can_task(p.TWAI0, p.GPIO4, p.GPIO5).unwrap_or_else(spawn_failed));
     spawner.spawn(boot_counter_task(hotspot).unwrap_or_else(spawn_failed));
+    spawner.spawn(wifi::settings_task().unwrap_or_else(spawn_failed));
     if hotspot {
-        wifi::start(&spawner, p.WIFI);
+        wifi::start(&spawner, p.WIFI).await;
     }
 
     // --- USB: HID battery + setup serial port ---

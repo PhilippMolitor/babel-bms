@@ -12,19 +12,29 @@
 //! - HTTP on port 80 serves the web app and its WebSocket (`web.rs`).
 //!
 //! With no device joined for [`IDLE_OFF`], the hotspot switches itself off.
+//!
+//! The setup app can rename it and give it a WPA2 password (`WIFI` command,
+//! `onboard_web::wifi`); that applies from the next time it starts.
 
 use core::net::{Ipv4Addr, SocketAddrV4};
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use bms_console::{Reply, WifiStatus, WifiUpdate};
 use defmt::{Debug2Format, info, warn};
 use embassy_executor::Spawner;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{Ipv4Cidr, Runner, Stack, StackResources, StaticConfigV4};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Timer, with_timeout};
+use esp_radio::wifi::AuthenticationMethodConfig;
 use esp_radio::wifi::ap::{AccessPointConfig, EventInfo};
 use esp_radio::wifi::{Config, ControllerConfig, Interface, WifiController};
-use heapless::String;
+use onboard_web::wifi::WifiSettings;
 use static_cell::StaticCell;
+
+use crate::console;
+use crate::storage::STORAGE;
 
 use crate::web;
 
@@ -39,6 +49,60 @@ const IDLE_OFF: Duration = Duration::from_secs(10 * 60);
 const SOCKETS: usize = 2 + web::TASKS;
 
 static ON: AtomicBool = AtomicBool::new(false);
+/// `WIFI` commands from the console, handled by [`settings_task`].
+static UPDATES: Channel<CriticalSectionRawMutex, WifiUpdate, 2> = Channel::new();
+
+/// The access point's MAC address (the default name comes from it).
+fn mac() -> [u8; 6] {
+    let mac =
+        esp_hal::efuse::interface_mac_address(esp_hal::efuse::InterfaceMacAddress::AccessPoint);
+    let mut out = [0u8; 6];
+    out.copy_from_slice(mac.as_bytes().get(..6).unwrap_or(&[0; 6]));
+    out
+}
+
+/// Queues a `WIFI` command; `Err` when the queue is full.
+pub fn command(update: WifiUpdate) -> Result<(), ()> {
+    UPDATES.try_send(update).map_err(|_| ())
+}
+
+async fn load() -> WifiSettings {
+    match STORAGE.lock().await.as_mut() {
+        Some(s) => s.load_wifi(),
+        None => WifiSettings::default(),
+    }
+}
+
+/// Answers and applies `WIFI` commands (read the settings, change and save them).
+#[embassy_executor::task]
+pub async fn settings_task() {
+    loop {
+        let update = UPDATES.receive().await;
+        let mut s = load().await;
+        if !update.is_empty() {
+            if let Some(n) = update.name {
+                s.name = n;
+            }
+            if let Some(p) = update.pass {
+                s.pass = p;
+            }
+            let saved = match STORAGE.lock().await.as_mut() {
+                Some(st) => st.save_wifi(&s),
+                None => false,
+            };
+            if !saved {
+                console::reply(Reply::error("saving the hotspot settings failed"));
+                continue;
+            }
+        }
+        console::reply(Reply::Wifi(WifiStatus {
+            name: s.name_or_default(mac()),
+            secured: s.secured(),
+            custom: !s.name.is_empty(),
+            on: on(),
+        }));
+    }
+}
 
 /// Whether the hotspot is on (for the LED).
 pub fn on() -> bool {
@@ -46,16 +110,17 @@ pub fn on() -> bool {
 }
 
 /// Starts the hotspot and its servers.
-pub fn start(spawner: &Spawner, wifi: esp_hal::peripherals::WIFI<'static>) {
+pub async fn start(spawner: &Spawner, wifi: esp_hal::peripherals::WIFI<'static>) {
     let device = Interface::access_point();
-    let mac = device.mac_address();
-    let mut ssid: String<32> = String::new();
-    let _ = core::fmt::write(
-        &mut ssid,
-        format_args!("BabelBMS-{:02X}{:02X}", mac[4], mac[5]),
-    );
+    let settings = load().await;
+    let ssid = settings.name_or_default(device.mac_address());
+    let auth = match settings.pass.as_str().try_into() {
+        Ok(p) if settings.secured() => AuthenticationMethodConfig::Wpa2Personal(p),
+        _ => AuthenticationMethodConfig::Open,
+    };
     let ap = AccessPointConfig::default()
         .with_ssid(ssid.as_str().try_into().unwrap_or_default())
+        .with_authentication(auth)
         // Few devices set the board up at once; fewer also saves RAM.
         .with_max_connections(4);
     let controller = match WifiController::new(
@@ -65,7 +130,12 @@ pub fn start(spawner: &Spawner, wifi: esp_hal::peripherals::WIFI<'static>) {
         Ok(c) => c,
         Err(e) => return warn!("WiFi start failed: {}", Debug2Format(&e)),
     };
-    info!("hotspot {} up, setup page at {}", ssid.as_str(), URL);
+    info!(
+        "hotspot {} ({}) up, setup page at {}",
+        ssid.as_str(),
+        if settings.secured() { "WPA2" } else { "open" },
+        URL
+    );
     ON.store(true, Ordering::Relaxed);
 
     let config = embassy_net::Config::ipv4_static(StaticConfigV4 {

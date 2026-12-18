@@ -141,6 +141,7 @@ dependencies = [
  "bms-ble",
  "bms-core",
  "heapless",
+ "onboard-web",
  "vesc-can",
 ]
 
@@ -973,6 +974,13 @@ checksum = "ed0423ff9973dea4d6bd075934fdda86ebb8c05bdf9d6b0507067d4a1226371d"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "onboard-web"
+version = "0.1.0"
+dependencies = [
+ "heapless",
 ]
 
 [[package]]

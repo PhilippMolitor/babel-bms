@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use bms_ble::BmsKind;
 use bms_console::{
     CanBus, CanSettings, CanStatus, CanUpdate, Command, DisplayAddr, LinkState, PairError, Reply,
-    Status,
+    Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -144,6 +144,7 @@ struct Ui {
     pair: RwSignal<PairUi>,
     data: RwSignal<Option<BatteryState>>,
     can: RwSignal<Option<CanStatus>>,
+    wifi: RwSignal<Option<WifiStatus>>,
     error: RwSignal<String>,
     log: RwSignal<Vec<String>>,
     /// The board serves this page over its WiFi hotspot.
@@ -235,6 +236,7 @@ impl Ui {
             Reply::PairFailed(e) => self.pair.set(PairUi::Failed(pair_error(e).into())),
             Reply::Data(s) => self.data.set(Some(s)),
             Reply::Can(c) => self.can.set(Some(c)),
+            Reply::Wifi(w) => self.wifi.set(Some(w)),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
@@ -254,6 +256,7 @@ impl Ui {
             ui.status.set(None);
             ui.data.set(None);
             ui.can.set(None);
+            ui.wifi.set(None);
             ui.scanning.set(false);
         });
         let board = make_link(self.onboard.get_untracked(), &on_line, &on_close);
@@ -277,6 +280,7 @@ impl Ui {
         send(Command::Status);
         send(Command::Watch(true));
         send(Command::Can(CanUpdate::default()));
+        send(Command::Wifi(WifiUpdate::default()));
         TimeoutFuture::new(1500).await;
         if self.conn.get_untracked() == Conn::Connecting {
             self.conn.set(Conn::Silent);
@@ -490,6 +494,7 @@ fn App() -> impl IntoView {
         pair: RwSignal::new(PairUi::None),
         data: RwSignal::new(None),
         can: RwSignal::new(None),
+        wifi: RwSignal::new(None),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),
         onboard: RwSignal::new(false),
@@ -648,6 +653,7 @@ fn App() -> impl IntoView {
                     <Pairing ui=ui />
                 </Show>
                 <CanPanel ui=ui />
+                <onboard::Hotspot ui=ui />
             </Show>
             {move || if onboard() {
                 view! { <onboard::Firmware ui=ui index=index /> }.into_any()

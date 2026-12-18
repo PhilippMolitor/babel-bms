@@ -131,6 +131,11 @@ fn handle(line: &str, sink: Sink) {
             BOOTLOADER.signal(());
         }
         Command::Can(update) => crate::can::command(update),
+        Command::Wifi(update) => {
+            if crate::wifi::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
         cmd @ (Command::Scan { .. } | Command::Pair { .. } | Command::Forget) => {
             if COMMANDS.try_send(cmd).is_err() {
                 reply_to(sink, Reply::error("busy"));
