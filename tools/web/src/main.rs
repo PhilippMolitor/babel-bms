@@ -15,7 +15,8 @@
 //!
 //! Modules: `board` (the link, `src/platform.js`), `state` (what the page
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
-//! `settings` (the tabs under the battery panel), and one per panel: `live`,
+//! `settings` (the tabs under the battery panel), `usb` (the USB IDs the
+//! port picker lists), and one per panel: `live`,
 //! `link`, `pairing`, `can`, `firmware`, `onboard`, `logs`.
 
 mod board;
@@ -28,6 +29,7 @@ mod onboard;
 mod pairing;
 mod settings;
 mod state;
+mod usb;
 mod view;
 
 use leptos::prelude::*;

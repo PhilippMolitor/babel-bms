@@ -10,6 +10,7 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 - **Trunk leaves `.trunk-lock` in its output.** The web bundle skips dotfiles; a stray file in it would be served too.
 - **Pass the partition table everywhere.** `espflash flash` and `save-image` fall back to the default table without `--partition-table`. The cargo runner and xtask both pass `partitions.csv`.
 - **The board's own USB is not the ROM's.** BabelBMS runs USB through the OTG peripheral (VID `0x1209`). Download mode is the ROM's USB-Serial-JTAG (VID `0x303A`, PID `0x1001`), a different device: the browser needs a second port pick, from a click.
+- **The ROM has more than one USB face.** After a restart into download mode from firmware that ran USB-OTG itself (CircuitPython, Arduino, TinyUSB), the ROM comes up on USB-OTG as `303A:0002`, not `303A:1001`. Web Serial lists only ports matching a filter, so a missing ID leaves the picker empty with no hint why. The web app's IDs live in `tools/web/src/usb.rs`; "Connect board" lists download-mode boards too and points to Install, and Install can show every serial port.
 
 ## Toolchain
 

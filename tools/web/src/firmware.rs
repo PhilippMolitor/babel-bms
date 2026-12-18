@@ -9,6 +9,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::board::{fetch_bytes, flash_image, js_err, pick_rom_port, send, serial_available};
 use crate::state::{Conn, Ui};
+use crate::usb;
 use crate::view::icon;
 
 /// Written by `cargo xtask dist` for each release; the Pages build serves the
@@ -150,7 +151,8 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
         send(Command::Bootloader);
     };
 
-    let install = move |_| {
+    // all: list every serial port, not only the known download-mode ones.
+    let install = move |all: bool| {
         let Some(release) = releases()
             .into_iter()
             .find(|r| r.tag == tag.get_untracked())
@@ -172,7 +174,12 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
         };
         spawn_local(async move {
             // First, while the click still counts as one: the browser asks for the port.
-            let port = match pick_rom_port().await {
+            let filters = if all {
+                "[]".to_string()
+            } else {
+                usb::filters_json(&usb::DOWNLOAD)
+            };
+            let port = match pick_rom_port(&filters).await {
                 Ok(p) => p,
                 Err(e) => {
                     let msg = js_err(e);
@@ -297,19 +304,26 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
                 } else {
                     view! {
                         {move || (state.get() == FwUi::WaitPort).then(|| view! {
-                            <p class="status busy">{icon("info")}"The board restarted into its download mode. Click Install, then pick “USB JTAG/serial debug unit”."</p>
+                            <p class="status busy">{icon("info")}"The board restarted into its download mode. Click Install, then pick it once more (“USB JTAG/serial debug unit” on most computers)."</p>
                         })}
                         <div class="actions">
-                            <button class="btn primary" on:click=install disabled=move || matches!(state.get(), FwUi::Busy(_))>
+                            <button class="btn primary" on:click=move |_| install(false) disabled=move || matches!(state.get(), FwUi::Busy(_))>
                                 {icon("download")}"Install"
                             </button>
                             {move || (state.get() == FwUi::Idle).then(|| view! {
                                 <span class="hint">
                                     "New board, or it doesn't answer? Hold BOOT while you plug it in, release it, "
-                                    "then click Install and pick “USB JTAG/serial debug unit”."
+                                    "then click Install and pick “USB JTAG/serial debug unit” (or “ESP32-S3”)."
                                 </span>
                             })}
                         </div>
+                        {move || (!matches!(state.get(), FwUi::Busy(_))).then(|| view! {
+                            <p class="hint">
+                                "Board not in the list? "
+                                <button class="link-btn" on:click=move |_| install(true)>"Show every serial port"</button>
+                                " and pick the one that appeared when you plugged it in."
+                            </p>
+                        })}
                     }.into_any()
                 }}
                 {move || progress.get().map(|p| view! {

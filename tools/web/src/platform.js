@@ -9,39 +9,48 @@
 // - `WsLink`: a WebSocket to the board, when the board serves the page
 //   itself on its WiFi hotspot (any browser, phones included).
 
-// The board's USB IDs while BabelBMS runs (pid.codes test IDs for now).
-const USB_VID = 0x1209;
-const USB_PID = 0x0001;
-// The ESP32-S3 ROM download mode: Espressif's USB-Serial-JTAG.
-const ROM_VID = 0x303a;
-const ROM_PID = 0x1001;
+// The USB IDs to look for come from the Rust side (`src/usb.rs`) as JSON
+// lists of Web Serial filters: the board running BabelBMS, and the board in
+// its ROM download mode.
+
+function matches(port, filters) {
+  const i = port.getInfo();
+  return filters.some(
+    (f) => i.usbVendorId === f.usbVendorId && i.usbProductId === f.usbProductId,
+  );
+}
 
 export function serialAvailable() {
   return typeof navigator !== "undefined" && !!navigator.serial;
 }
 
 export class SerialLink {
-  constructor(onLine, onClose) {
+  constructor(onLine, onClose, appFilters, downloadFilters) {
     this.onLine = onLine;
     this.onClose = onClose;
+    this.appFilters = JSON.parse(appFilters);
+    this.downloadFilters = JSON.parse(downloadFilters);
     this.port = null;
     this.writer = null;
   }
 
   // reuse: try a port this site was already allowed to use before asking.
+  // Resolves true once open, false when reuse found no board, and
+  // "download" when the picked board is in its download mode: it has no
+  // setup console then, only the firmware installer can use it.
   async open(reuse) {
     let port = null;
     if (reuse) {
       const known = await navigator.serial.getPorts();
-      port = known.find((p) => {
-        const i = p.getInfo();
-        return i.usbVendorId === USB_VID && i.usbProductId === USB_PID;
-      }) || null;
+      port = known.find((p) => matches(p, this.appFilters)) || null;
       if (!port) return false;
     } else {
+      // The download mode is listed too: a board waiting there would
+      // otherwise leave the picker empty, with nothing to say why.
       port = await navigator.serial.requestPort({
-        filters: [{ usbVendorId: USB_VID, usbProductId: USB_PID }],
+        filters: [...this.appFilters, ...this.downloadFilters],
       });
+      if (!matches(port, this.appFilters)) return "download";
     }
     await port.open({ baudRate: 115200 });
     await port.setSignals({ dataTerminalReady: true, requestToSend: true });
@@ -152,8 +161,10 @@ export class WsLink {
 }
 
 // The link for how this page was opened.
-export function makeLink(onboard, onLine, onClose) {
-  return onboard ? new WsLink(onLine, onClose) : new SerialLink(onLine, onClose);
+export function makeLink(onboard, onLine, onClose, appFilters, downloadFilters) {
+  return onboard
+    ? new WsLink(onLine, onClose)
+    : new SerialLink(onLine, onClose, appFilters, downloadFilters);
 }
 
 // The board's `/api/info` when it serves this page itself, else null.
@@ -192,10 +203,11 @@ export async function readFile(file) {
 }
 
 // Asks for the board in ROM download mode. Must run straight from a click.
-export async function pickRomPort() {
-  return await navigator.serial.requestPort({
-    filters: [{ usbVendorId: ROM_VID, usbProductId: ROM_PID }],
-  });
+// `filters` is a JSON list of Web Serial filters; an empty list shows every
+// serial port, for a board behind a bridge nobody listed.
+export async function pickRomPort(filters) {
+  const f = JSON.parse(filters);
+  return await navigator.serial.requestPort(f.length ? { filters: f } : {});
 }
 
 // Writes `bytes` at `offset` with esptool-js, then restarts the board.

@@ -19,6 +19,8 @@ extern "C" {
         onboard: bool,
         on_line: &Closure<dyn FnMut(String)>,
         on_close: &Closure<dyn FnMut()>,
+        app_filters: &str,
+        download_filters: &str,
     ) -> Board;
     #[wasm_bindgen(method, catch)]
     pub(crate) async fn open(this: &Board, reuse: bool) -> Result<JsValue, JsValue>;
@@ -32,7 +34,7 @@ extern "C" {
     pub(crate) async fn onboard_info() -> JsValue;
 
     #[wasm_bindgen(js_name = pickRomPort, catch)]
-    pub(crate) async fn pick_rom_port() -> Result<JsValue, JsValue>;
+    pub(crate) async fn pick_rom_port(filters: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = flashImage, catch)]
     pub(crate) async fn flash_image(
         port: &JsValue,
