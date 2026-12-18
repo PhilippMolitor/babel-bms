@@ -26,7 +26,6 @@ pub(crate) const PAGES_URL: &str = match option_env!("BABEL_BMS_PAGES_URL") {
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub(crate) struct Index {
-    pub(crate) repo: String,
     pub(crate) releases: Vec<Release>,
 }
 

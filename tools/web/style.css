@@ -125,6 +125,9 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .topbar .btn.quiet { color: var(--shell-ink-2); }
 .topbar .btn.quiet:hover:not(:disabled) { color: var(--shell-ink); background: rgb(255 255 255 / 0.08); }
 .topbar .conn-sub { color: var(--shell-ink-2); }
+.source { display: inline-flex; padding: 0.35rem; margin-right: -0.35rem; border-radius: 6px; color: var(--shell-ink-2); }
+.source:hover { color: var(--shell-ink); background: rgb(255 255 255 / 0.08); }
+.source .icon { width: 1.25rem; height: 1.25rem; }
 
 .conn { display: inline-flex; align-items: center; gap: 0.5rem; white-space: nowrap; }
 .conn-sub { color: var(--ink-3); }
@@ -151,6 +154,8 @@ code { font-family: var(--mono); font-size: 0.9em; }
   color: var(--ink-3);
   font-size: 0.8125rem;
 }
+.footer .build { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.footer .build a { color: inherit; }
 
 /* --- controls --------------------------------------------------------- */
 

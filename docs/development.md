@@ -85,3 +85,5 @@ Pushing a tag `vX.Y.Z` builds every board's image, with the tag as the firmware 
 One-time setup: **Settings → Pages → Source: GitHub Actions**, and the custom domain `babel-bms.molitor.dev` under **Settings → Pages → Custom domain**.
 
 The on-board page fetches the release list from the setup site, so the web app needs the site's address at build time (`BABEL_BMS_PAGES_URL`, read in `tools/web/src/firmware.rs`). The Pages and release workflows set it with `.github/scripts/pages-url.sh`: the `PAGES_URL` Actions variable if one is set (**Settings → Secrets and variables → Actions → Variables**), otherwise the address GitHub Pages reports for the repository, which follows the custom domain. Local builds use the default, `https://babel-bms.molitor.dev/`.
+
+The web app's footer names the build it is (`tools/web/build.rs`): the release tag (`BABEL_BMS_VERSION`) in release builds, otherwise `git describe --tags` (the Pages build checks out full history for it), with the commit and its date. The header's GitHub link points at `GITHUB_SERVER_URL/GITHUB_REPOSITORY` in Actions, so a fork links to itself, and at this repository elsewhere.
