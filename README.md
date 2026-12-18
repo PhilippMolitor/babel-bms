@@ -84,8 +84,10 @@ The board shows up as a USB serial port ("BabelBMS Battery") next to the battery
 
 - **Pair:** the board scans for JBD and JK BMSes and lists them; pick yours, optionally with its JBD PIN. The pairing is saved only if the BMS answered.
 - **VESC CAN:** on/off, node ID, bitrate, update rate, and the live bus state.
-- **Live data:** charge, voltage, current, power, capacity, cells and temperatures.
+- **Live data:** charge, voltage, current, power, capacity, time to full or empty, cell voltages with their spread, temperatures and whether charging and discharging are allowed.
 - **Firmware:** the board's version next to the latest release, and installing (above).
+
+![The web app with a board connected](docs/images/web-app.png)
 
 The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `CAN on=1 id=10 kbps=500 hz=10`, `BOOTLOADER`.
 
