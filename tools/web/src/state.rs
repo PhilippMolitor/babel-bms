@@ -11,7 +11,12 @@ use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 
 use crate::board::{BOARD, js_err, make_link, send};
+use crate::usb;
 use crate::view::{kind_label, pair_error};
+
+/// Said when "Connect board" picks a board in its download mode.
+const DOWNLOAD_MODE: &str = "That board is in its download mode, waiting for firmware. \
+     Install BabelBMS under Firmware: click Install and pick it there.";
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Conn {
@@ -158,7 +163,13 @@ impl Ui {
             ui.link.set(None);
             ui.scanning.set(false);
         });
-        let board = make_link(self.onboard.get_untracked(), &on_line, &on_close);
+        let board = make_link(
+            self.onboard.get_untracked(),
+            &on_line,
+            &on_close,
+            &usb::filters_json(&usb::APP),
+            &usb::filters_json(&usb::DOWNLOAD),
+        );
         // The board lives as long as the page; so do its callbacks.
         on_line.forget();
         on_close.forget();
@@ -167,6 +178,10 @@ impl Ui {
             Ok(v) if v.as_bool() == Some(false) => {
                 self.conn.set(Conn::Disconnected);
                 return Err("no board".into());
+            }
+            Ok(v) if v.as_string().as_deref() == Some("download") => {
+                self.conn.set(Conn::Disconnected);
+                return Err(DOWNLOAD_MODE.into());
             }
             Ok(_) => {}
             Err(e) => {

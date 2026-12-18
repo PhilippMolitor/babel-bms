@@ -22,6 +22,22 @@ const CHIP: &str = "esp32s3";
 const ESP_TOOLCHAIN: &str = "1.100.0.0";
 /// The flash layout (two OTA app slots, settings at the end of flash).
 const PARTITIONS: &str = "partitions.csv";
+/// Where the partition table goes. Said out loud because espflash otherwise
+/// picks its own spot (0xC000 for this layout, just below `otadata`), while
+/// the bootloader and the firmware read it at 0x8000: a board flashed so
+/// finds no table and restarts forever (docs/pitfalls.md).
+const TABLE_OFFSET: &str = "0x8000";
+/// The first bytes of a partition table entry (ESP-IDF `ESP_PARTITION_MAGIC`).
+const TABLE_MAGIC: [u8; 2] = [0xAA, 0x50];
+
+/// The partition table where the bootloader looks for it, in a merged image.
+fn check_table(merged: &[u8]) -> anyhow::Result<()> {
+    let at = onboard_web::update::TABLE_OFFSET as usize;
+    if merged.get(at..at + TABLE_MAGIC.len()) != Some(&TABLE_MAGIC[..]) {
+        bail!("the merged image has no partition table at 0x{at:X}, where the bootloader reads it");
+    }
+    Ok(())
+}
 
 /// A board a release ships a firmware image for.
 pub struct Board {
@@ -155,12 +171,14 @@ pub fn image(repo: &Path, board: &Board, out: &Path, bundle: Option<&[u8]>) -> a
     Cmd::new("espflash", repo)
         .args(["save-image", "--chip", CHIP, "--merge", "--skip-padding"])
         .args(["--flash-size", board.flash_size])
+        .args(["--partition-table-offset", TABLE_OFFSET])
         .args([
             std::ffi::OsStr::new("--partition-table"),
             repo.join(DIR).join(PARTITIONS).as_os_str(),
         ])
         .args([elf.as_os_str(), out.as_os_str()])
         .run()?;
+    check_table(&fs::read(out).with_context(|| format!("{}", out.display()))?)?;
     match bundle {
         Some(bundle) => add_web(repo, out, out, bundle),
         None => Ok(()),
@@ -247,6 +265,7 @@ pub fn flash(repo: &Path, board: &Board) -> anyhow::Result<()> {
     let elf = build(repo, board)?;
     Cmd::new("espflash", repo)
         .args(["flash", "--chip", CHIP])
+        .args(["--partition-table-offset", TABLE_OFFSET])
         .args([
             std::ffi::OsStr::new("--partition-table"),
             repo.join(DIR).join(PARTITIONS).as_os_str(),
@@ -379,6 +398,23 @@ mod tests {
         flash_size: "4mb",
         feature: "board-supermini",
     };
+
+    #[test]
+    fn finds_the_partition_table_only_where_the_bootloader_reads_it() {
+        let mut image = vec![0xFF; 0x10000];
+        // Where espflash put it when not told: the bootloader never looks there.
+        image[0xC000..0xC002].copy_from_slice(&TABLE_MAGIC);
+        assert!(check_table(&image).is_err());
+        image[0x8000..0x8002].copy_from_slice(&TABLE_MAGIC);
+        assert!(check_table(&image).is_ok());
+        assert!(check_table(&image[..0x8001]).is_err());
+    }
+
+    #[test]
+    fn table_offset_matches_the_firmware() {
+        let offset = u32::from_str_radix(TABLE_OFFSET.trim_start_matches("0x"), 16);
+        assert_eq!(offset.ok(), Some(onboard_web::update::TABLE_OFFSET));
+    }
 
     #[test]
     fn board_names_are_unique_and_match_the_firmware() {

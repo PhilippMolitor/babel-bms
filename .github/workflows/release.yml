@@ -48,6 +48,9 @@ jobs:
             echo "BABEL_BMS_PAGES_URL=$url" >> "$GITHUB_ENV"
           fi
       - name: Build and pack the web app
+        env:
+          # Shown in the on-board page's footer.
+          BABEL_BMS_VERSION: ${{ github.ref_name }}
         run: cargo xtask web-bundle --out web-onboard.bin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

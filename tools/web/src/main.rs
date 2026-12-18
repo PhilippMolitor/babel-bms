@@ -15,7 +15,8 @@
 //!
 //! Modules: `board` (the link, `src/platform.js`), `state` (what the page
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
-//! `settings` (the tabs under the battery panel), and one per panel: `live`,
+//! `settings` (the tabs under the battery panel), `usb` (the USB IDs the
+//! port picker lists), and one per panel: `live`,
 //! `link`, `pairing`, `can`, `firmware`, `onboard`, `logs`.
 
 mod board;
@@ -28,6 +29,7 @@ mod onboard;
 mod pairing;
 mod settings;
 mod state;
+mod usb;
 mod view;
 
 use leptos::prelude::*;
@@ -38,7 +40,10 @@ use crate::firmware::{Index, index_url};
 use crate::live::LiveData;
 use crate::settings::Settings;
 use crate::state::{Conn, PairUi, Ui};
-use crate::view::{icon, logo};
+use crate::view::{github_mark, icon, logo};
+
+/// Where the source lives; `build.rs` names the repository the page was built from.
+const REPO_URL: &str = env!("BABEL_BMS_REPO_URL");
 
 fn main() {
     console_error_panic_hook::set_once();
@@ -112,11 +117,6 @@ fn App() -> impl IntoView {
         Some(l) => l.wired,
         None => matches!(ui.conn.get(), Conn::Connected { link, .. } if link == "uart"),
     };
-    let repo = move || match index.get() {
-        Some(Ok(i)) if !i.repo.is_empty() => Some(format!("https://github.com/{}", i.repo)),
-        _ => None,
-    };
-
     view! {
         <header class="topbar">
             <div class="topbar-inner">
@@ -147,6 +147,10 @@ fn App() -> impl IntoView {
                             })}
                         }.into_any(),
                     }}
+                    <a class="source" href=REPO_URL target="_blank" rel="noopener"
+                        title="BabelBMS on GitHub" aria-label="BabelBMS on GitHub">
+                        {github_mark()}
+                    </a>
                 </div>
             </div>
         </header>
@@ -230,7 +234,27 @@ fn App() -> impl IntoView {
 
         <footer class="footer">
             <span>"BabelBMS: JBD, JK, Daly and ANT battery data for your computer and your VESC."</span>
-            {move || repo().map(|r| view! { <a href=r target="_blank" rel="noopener">"Source"</a> })}
+            <BuildInfo />
         </footer>
+    }
+}
+
+/// The page's version, commit and commit date, dim in the footer, so a bug
+/// report can say which build it is about.
+#[component]
+fn BuildInfo() -> impl IntoView {
+    let version = env!("BABEL_BMS_WEB_VERSION");
+    let commit = env!("BABEL_BMS_WEB_COMMIT");
+    let date = env!("BABEL_BMS_WEB_DATE");
+    let short = commit.get(..7).unwrap_or(commit);
+    view! {
+        <span class="build" title="Version of this page">
+            {version}
+            {(!short.is_empty() && !version.contains(short)).then(|| view! {
+                " · "
+                <a href=format!("{REPO_URL}/commit/{commit}") target="_blank" rel="noopener">{short}</a>
+            })}
+            {(!date.is_empty()).then(|| format!(" · {date}"))}
+        </span>
     }
 }

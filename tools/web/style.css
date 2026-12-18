@@ -125,6 +125,9 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .topbar .btn.quiet { color: var(--shell-ink-2); }
 .topbar .btn.quiet:hover:not(:disabled) { color: var(--shell-ink); background: rgb(255 255 255 / 0.08); }
 .topbar .conn-sub { color: var(--shell-ink-2); }
+.source { display: inline-flex; padding: 0.35rem; margin-right: -0.35rem; border-radius: 6px; color: var(--shell-ink-2); }
+.source:hover { color: var(--shell-ink); background: rgb(255 255 255 / 0.08); }
+.source .icon { width: 1.25rem; height: 1.25rem; }
 
 .conn { display: inline-flex; align-items: center; gap: 0.5rem; white-space: nowrap; }
 .conn-sub { color: var(--ink-3); }
@@ -151,6 +154,8 @@ code { font-family: var(--mono); font-size: 0.9em; }
   color: var(--ink-3);
   font-size: 0.8125rem;
 }
+.footer .build { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.footer .build a { color: inherit; }
 
 /* --- controls --------------------------------------------------------- */
 
@@ -239,6 +244,9 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .small-link { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.8125rem; font-weight: 600; text-decoration: none; width: fit-content; }
 .small-link:hover { text-decoration: underline; }
 .small-link .icon { width: 0.85em; height: 0.85em; }
+/* A button that reads as a link, inside a sentence. */
+.link-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.link-btn:focus-visible { outline: none; box-shadow: var(--focus); border-radius: 2px; }
 
 /* --- messages --------------------------------------------------------- */
 
