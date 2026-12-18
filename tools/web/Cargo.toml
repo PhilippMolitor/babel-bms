@@ -35,6 +35,11 @@ web-sys = {
   ]
 }
 
+[lints.clippy]
+# A panic kills the page mid-update; board replies are parsed, not trusted.
+expect_used = "warn"
+unwrap_used = "warn"
+
 # Own workspace: built for wasm32 with Trunk, not part of the firmware or host builds.
 [workspace]
 

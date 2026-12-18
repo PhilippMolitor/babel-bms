@@ -2,6 +2,9 @@
 //! (`bms_process_can_frame` in `vedderb/bldc` `comm/bms.c` and
 //! `buffer_get_*` in `util/buffer.c`) and checks the values it would see.
 
+// The decoder helpers below are test code outside `#[test]` functions.
+#![allow(clippy::unwrap_used)]
+
 use bms_core::{BatteryState, DeciCelsius};
 use vesc_can::{Counters, Frame, PacketId, Telemetry, float32_auto};
 

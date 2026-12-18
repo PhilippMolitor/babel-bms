@@ -1,3 +1,7 @@
+// A build script that panics fails the build with its message, which is the
+// right outcome here; the no-unwrap rule is for code that runs on the board.
+#![allow(clippy::unwrap_used)]
+
 fn main() {
     // The release tag in release builds; reported to the setup app.
     println!("cargo:rerun-if-env-changed=BABEL_BMS_VERSION");
