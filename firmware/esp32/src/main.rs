@@ -149,6 +149,8 @@ async fn main(spawner: Spawner) -> ! {
         led::led_task(p.RMT, p.RMT_CH0, board::led_pin!(p).into()).unwrap_or_else(spawn_failed),
     );
     #[cfg(feature = "esp32c3")]
+    spawner.spawn(uart_log::drain_task().unwrap_or_else(spawn_failed));
+    #[cfg(feature = "esp32c3")]
     spawner.spawn(led::led_task(board::led_pin!(p).into()).unwrap_or_else(spawn_failed));
     spawner.spawn(led::button_task(board::button_pin!(p).into()).unwrap_or_else(spawn_failed));
     let controller = ble::init(p.BT);

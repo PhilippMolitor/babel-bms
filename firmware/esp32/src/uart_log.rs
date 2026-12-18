@@ -10,13 +10,29 @@
 //!
 //! Framing matches esp-println's `defmt-espflash` (a `0xFF 0x00` marker,
 //! then the rzCOBS frame), so `espflash monitor --log-format defmt` reads it.
+//!
+//! A log call only copies its bytes into [`RING`]; [`drain_task`] moves them
+//! to the FIFO as it has room. Writing the 115200-baud UART inside the
+//! logger's critical section kept interrupts off for milliseconds per line,
+//! and the Bluetooth controller dropped the BMS link right after each
+//! connect (v0.0.5).
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 
-use critical_section::RestoreState;
+use critical_section::{Mutex, RestoreState};
+use embassy_time::{Duration, Timer};
+use heapless::Deque;
 
-/// UART0's TX FIFO holds 128 bytes; wait while it has no room.
+/// UART0's TX FIFO holds 128 bytes.
 const FIFO_LEN: u16 = 128;
+/// Log bytes waiting for the UART: about 0.2 s at 115200 baud. Bytes that
+/// don't fit are dropped (the log is for debugging; the board goes on).
+const RING_LEN: usize = 2048;
+/// How often [`drain_task`] tops up the FIFO: 128 bytes per 5 ms is more
+/// than the UART sends, so it never runs dry while bytes wait.
+const DRAIN_EVERY: Duration = Duration::from_millis(5);
+
+static RING: Mutex<RefCell<Deque<u8, RING_LEN>>> = Mutex::new(RefCell::new(Deque::new()));
 
 struct State {
     taken: Cell<bool>,
@@ -51,7 +67,11 @@ unsafe impl defmt::Logger for Logger {
         unsafe { (*core::ptr::addr_of_mut!(ENCODER)).start_frame(write_bytes) }
     }
 
-    unsafe fn flush() {}
+    unsafe fn flush() {
+        // Called on a panic (esp-backtrace), when the task may never run
+        // again: send what is queued now.
+        while fill_fifo() {}
+    }
 
     unsafe fn release() {
         // Safety: defmt calls this only after `acquire`, inside its section.
@@ -67,12 +87,39 @@ unsafe impl defmt::Logger for Logger {
     }
 }
 
-/// Writes to UART0, waiting for room in its FIFO. UART0 always drains (it
-/// needs nobody listening), so this never waits long.
+/// Queues log bytes for [`drain_task`]; drops them when the queue is full.
 fn write_bytes(bytes: &[u8]) {
+    critical_section::with(|cs| {
+        let mut ring = RING.borrow_ref_mut(cs);
+        for &b in bytes {
+            if ring.push_back(b).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+/// Moves queued bytes into UART0's FIFO while it has room, in one short
+/// critical section. Returns whether bytes are still waiting.
+fn fill_fifo() -> bool {
     let uart = esp_hal::peripherals::UART0::regs();
-    for &b in bytes {
-        while uart.status().read().txfifo_cnt().bits() >= FIFO_LEN {}
-        uart.fifo().write(|w| unsafe { w.rxfifo_rd_byte().bits(b) });
+    critical_section::with(|cs| {
+        let mut ring = RING.borrow_ref_mut(cs);
+        let used = uart.status().read().txfifo_cnt().bits();
+        for _ in used..FIFO_LEN {
+            let Some(b) = ring.pop_front() else { break };
+            // Safety: any byte is a valid FIFO write.
+            uart.fifo().write(|w| unsafe { w.rxfifo_rd_byte().bits(b) });
+        }
+        !ring.is_empty()
+    })
+}
+
+/// Sends the queued log to UART0 (GPIO21).
+#[embassy_executor::task]
+pub async fn drain_task() {
+    loop {
+        fill_fifo();
+        Timer::after(DRAIN_EVERY).await;
     }
 }
