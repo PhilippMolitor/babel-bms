@@ -2,7 +2,10 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directories: ["/", "/tools/web", "/firmware/esp32"]
+    # Not /firmware/esp32: its rust-toolchain.toml names the `esp` toolchain,
+    # which Dependabot can't install, so every run there failed. Update the
+    # firmware's dependencies by hand (`cargo update` in that folder).
+    directories: ["/", "/tools/web"]
     schedule:
       interval: weekly
     cooldown:

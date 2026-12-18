@@ -48,16 +48,19 @@ jobs:
         with:
           workspaces: tools/web -> target
       # `cargo xtask dist` wrote the release's index.json in the web app's
-      # format, so its files are served as they are. Pre-releases are left out.
+      # format, so its files are served as they are. Pre-releases are left out,
+      # and so is a release whose files release.yml hasn't uploaded yet: a
+      # push to main while a new tag builds would otherwise find no files and
+      # fail. release.yml starts this workflow again once its files are up.
       - name: Add the latest release's firmware
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           tag=$(gh api "repos/$GH_REPO/releases?per_page=100" \
-            -q 'map(select(.draft or .prerelease | not))[0].tag_name // empty')
+            -q 'map(select((.draft or .prerelease | not) and any(.assets[]; .name == "index.json")))[0].tag_name // empty')
           if [ -z "$tag" ]; then
-            echo "No release yet: the web app offers no firmware."
+            echo "No release with firmware yet: the web app offers none."
             exit 0
           fi
           gh release download "$tag" --dir tools/web/public/firmware --clobber \
