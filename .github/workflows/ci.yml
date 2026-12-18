@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # the whole branch, back to where it left the base
 
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: true
 
@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
 
       # Tools come from mise.toml (+ mise.lock), the same pins as local hooks.
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: true
 
