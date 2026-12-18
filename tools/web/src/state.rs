@@ -20,6 +20,8 @@ pub(crate) enum Conn {
     Connected {
         version: String,
         link: String,
+        /// The board the firmware runs on, such as `esp32s3-supermini`.
+        board: String,
     },
     /// The port opened but the firmware doesn't answer: too old for setup.
     Silent,
@@ -73,9 +75,14 @@ impl Ui {
             return;
         };
         match reply {
-            Reply::Hello { version, link } => self.conn.set(Conn::Connected {
+            Reply::Hello {
+                version,
+                link,
+                board,
+            } => self.conn.set(Conn::Connected {
                 version: version.to_string(),
                 link: link.to_string(),
+                board: crate::firmware::board_or_legacy(&board).to_string(),
             }),
             Reply::Status(s) => self.status.set(Some(s)),
             Reply::Device {

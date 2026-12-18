@@ -117,6 +117,7 @@ fn handle(line: &str, sink: Sink) {
                     Some(l) if l.wired => "uart",
                     _ => "ble",
                 }),
+                board: name(crate::board::NAME),
             },
         ),
         Command::Status => reply_to(sink, Reply::Status(status())),

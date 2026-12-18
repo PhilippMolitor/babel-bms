@@ -5,6 +5,13 @@ edition = "2024"
 description = "BabelBMS firmware for the ESP32-S3: any BMS as a USB battery and a VESC BMS on CAN"
 publish = false
 
+[features]
+default = ["board-supermini"]
+# The board to build for; exactly one (src/board.rs). Release images are
+# built per board by `cargo xtask dist`.
+board-devkitc = []
+board-supermini = []
+
 [[bin]]
 bench = false
 name = "babel-bms"

@@ -1,19 +1,19 @@
 # Wiring
 
-## ESP32-S3 SuperMini pins
+## ESP32-S3 SuperMini and DevKitC-1 pins
 
 | Pin | Use |
 | --- | --- |
-| GPIO19 / GPIO20 | USB D- / D+ (the USB-C port): HID battery and setup serial port |
+| GPIO19 / GPIO20 | USB D- / D+ (the SuperMini's USB-C port; the DevKitC-1's port marked USB): HID battery and setup serial port |
 | GPIO4 | CAN TX, to the transceiver's D (TXD / CTX) |
 | GPIO5 | CAN RX, from the transceiver's R (RXD / CRX) |
 | GPIO6 | BMS UART TX, through the isolator to the BMS's RX (wired link only) |
 | GPIO7 | BMS UART RX, through the isolator from the BMS's TX (wired link only) |
-| GPIO48 | WS2812 status LED (on the board) |
+| GPIO48 (SuperMini), GPIO38 (DevKitC-1 v1.1) | WS2812 status LED (on the board) |
 | GPIO0 | BOOT button: hold 3 s to forget the paired BMS |
-| GPIO43 | UART0 TX: debug log (defmt, 115200 baud) |
+| GPIO43 | UART0 TX: debug log (defmt, 115200 baud; on the DevKitC-1 also its port marked UART) |
 
-Pins are set in `firmware/esp32s3/src/main.rs`.
+Pins are set in `firmware/esp32s3/src/main.rs`, the LED per board in `firmware/esp32s3/src/board.rs`.
 
 ## VESC CAN (SN65HVD230)
 
@@ -21,8 +21,8 @@ The ESP32-S3 has a CAN controller (TWAI) but no transceiver. An SN65HVD230 board
 
 | SN65HVD230 board | Connect to |
 | --- | --- |
-| 3V3 | SuperMini 3V3 |
-| GND | SuperMini GND and the VESC's CAN GND |
+| 3V3 | board 3V3 |
+| GND | board GND and the VESC's CAN GND |
 | CTX (D) | GPIO4 |
 | CRX (R) | GPIO5 |
 | CANH | VESC CANH |

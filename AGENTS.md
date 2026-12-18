@@ -22,7 +22,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 board that reads
 ## Layout
 
 - `crates/*`: `no_std` logic, tested on the host. One generic `bms_core::BatteryState`; each BMS crate fills it, each output (`hid-power`, `vesc-can`) reads it. A new BMS or output touches only its own crate plus the wiring in the firmware.
-- `firmware/esp32s3`: its own Cargo workspace on the `esp` toolchain (Xtensa). Boards are listed in `xtask/src/firmware.rs` (`BOARDS`); a new board (the S3 DevKit is next) is a row there plus its pins.
+- `firmware/esp32s3`: its own Cargo workspace on the `esp` toolchain (Xtensa). Boards are listed in `xtask/src/firmware.rs` (`BOARDS`); each row names a Cargo feature of the firmware, and `firmware/esp32s3/src/board.rs` gives that feature its board name and pins. A new board is a row, a feature and its pins.
 - `tools/web`: its own workspace, Leptos CSR on wasm32, built with Trunk.
 - `xtask`: every gate and build command.
 
@@ -35,7 +35,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 board that reads
 | `cargo xtask fix` | rustfmt (all three workspaces) and TOML format, in place |
 | `cargo xtask check` | Fast gate: rustfmt, TOML format and lint, typos, actionlint, backlog markers, clippy `-D warnings` for host, web and firmware. Pre-commit runs `fix` then `check` |
 | `cargo xtask ci` | `check` plus nextest, web tests, doctests, the `no_std` build, cargo-deny, cargo-shear and the firmware release build. Pre-push and CI run it |
-| `cargo xtask build` / `flash` | Firmware release build; build and flash over USB with espflash (board in download mode) |
+| `cargo xtask build` / `flash` `[--board <b>]` | Firmware release build; build and flash over USB with espflash (board in download mode). Default board: the first in `BOARDS` |
 | `cargo xtask image [--board <b>] [--out <f>]` | One merged image to write at offset 0, as the web app does |
 | `cargo xtask dist [--out <dir>]` | Every board's image and `index.json` (the web app's firmware list), as for a release |
 | `cargo xtask boards` | The boards a release ships images for |

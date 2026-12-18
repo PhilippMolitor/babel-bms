@@ -53,6 +53,36 @@ pub(crate) struct TargetEntry {
     pub(crate) offset: u32,
 }
 
+/// The SuperMini, the only board before firmware named its board in `HELLO`.
+const LEGACY_BOARD: &str = "esp32s3-supermini";
+
+/// The board a `HELLO` names; firmware from before the field ran only on
+/// the SuperMini.
+pub(crate) fn board_or_legacy(board: &str) -> &str {
+    if board.is_empty() {
+        LEGACY_BOARD
+    } else {
+        board
+    }
+}
+
+/// A board's name for people; unknown ids (a newer release) show as they are.
+pub(crate) fn board_label(target: &str) -> &str {
+    match target {
+        "esp32s3-supermini" => "ESP32-S3 SuperMini",
+        "esp32s3-devkitc" => "ESP32-S3-DevKitC-1",
+        other => other,
+    }
+}
+
+/// The board a connected firmware runs on, if any.
+pub(crate) fn connected_board(conn: &Conn) -> Option<String> {
+    match conn {
+        Conn::Connected { board, .. } => Some(board.clone()),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FwUi {
     Idle,
@@ -97,14 +127,23 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
             tag.set(r.tag.clone());
         }
     });
+    // The connected board's own build first, else keep the pick, else the first.
     Effect::new(move || {
-        if let Some(r) = release()
-            && !r.targets.iter().any(|t| t.target == board.get_untracked())
-            && let Some(t) = r.targets.first()
+        let Some(r) = release() else { return };
+        let here = connected_board(&ui.conn.get());
+        let pick = here
+            .and_then(|h| r.targets.iter().find(|t| t.target == h))
+            .or_else(|| r.targets.iter().find(|t| t.target == board.get_untracked()))
+            .or_else(|| r.targets.first());
+        if let Some(t) = pick
+            && t.target != board.get_untracked()
         {
             board.set(t.target.clone());
         }
     });
+    let other_board = move || {
+        connected_board(&ui.conn.get()).filter(|h| !board.get().is_empty() && *h != board.get())
+    };
 
     let to_download_mode = move |_| {
         state.set(FwUi::WaitPort);
@@ -236,9 +275,12 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
                                 <span>"Board"</span>
                                 <select prop:value=move || board.get() on:change=move |ev| board.set(event_target_value(&ev))>
                                     {move || release().map(|r| r.targets.into_iter().map(|t| view! {
-                                        <option value=t.target.clone() title=t.description.clone()>{t.target.clone()}</option>
+                                        <option value=t.target.clone() title=t.description.clone()>{board_label(&t.target).to_string()}</option>
                                     }).collect_view())}
                                 </select>
+                                {move || other_board().map(|h| view! {
+                                    <span class="hint">{format!("The connected board is an {}.", board_label(&h))}</span>
+                                })}
                             </label>
                         </div>
                     }.into_any(),
@@ -316,6 +358,14 @@ mod tests {
     }
 
     #[test]
+    fn firmware_without_a_board_name_is_a_supermini() {
+        assert_eq!(board_or_legacy(""), "esp32s3-supermini");
+        assert_eq!(board_or_legacy("esp32s3-devkitc"), "esp32s3-devkitc");
+        assert_eq!(board_label("esp32s3-devkitc"), "ESP32-S3-DevKitC-1");
+        assert_eq!(board_label("esp32s3-new"), "esp32s3-new");
+    }
+
+    #[test]
     fn reads_the_index_xtask_dist_writes() {
         // As written by `index_json` in xtask/src/firmware.rs.
         let json = r#"{"repo": "o/babel-bms", "releases": [{
@@ -327,6 +377,10 @@ mod tests {
         let i: Index = serde_json::from_str(json).unwrap();
         assert_eq!(i.releases[0].targets[0].offset, 0);
         assert_eq!(i.releases[0].targets[0].target, "esp32s3-supermini");
+        assert_eq!(
+            board_label(&i.releases[0].targets[0].target),
+            "ESP32-S3 SuperMini"
+        );
         assert_eq!(
             i.releases[0].targets[0].path,
             "firmware/babel-bms-esp32s3-supermini.bin"

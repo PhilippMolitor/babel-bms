@@ -31,6 +31,7 @@ cargo xtask setup       # Xtensa Rust toolchain and linker for the firmware (esp
 cargo xtask check       # fast gate; runs before every commit
 cargo xtask ci          # full gate; runs before every push and in CI
 cargo xtask flash       # build and flash a board in download mode (espflash)
+cargo xtask flash --board esp32s3-devkitc   # the same for the DevKitC-1
 cd tools/web && trunk serve   # the setup app on http://localhost:8080
 ```
 
@@ -42,7 +43,16 @@ The ESP32-S3 has a USB download mode in ROM, so no programmer is needed. Hold **
 
 `cargo xtask flash` writes the firmware with espflash. `cargo xtask image` builds the one merged image the setup app writes at offset 0. Settings live at the end of flash (`firmware/esp32s3/partitions.csv`), so updates keep them.
 
-Logs (`defmt`) go to UART0 on GPIO43 at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter.
+Logs (`defmt`) go to UART0 on GPIO43 at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board: its port marked UART carries the logs, the port marked USB the battery and setup port.
+
+## Boards
+
+| Board | `--board` | Flash | LED |
+| --- | --- | --- | --- |
+| ESP32-S3 SuperMini | `esp32s3-supermini` (default) | 4 MB | GPIO48 |
+| ESP32-S3-DevKitC-1 v1.1 | `esp32s3-devkitc` | 8 MB or more | GPIO38 |
+
+Each board is a Cargo feature of the firmware (`board-supermini`, `board-devkitc`); `firmware/esp32s3/src/board.rs` sets its name and LED pin. Everything else is wired the same. The firmware reports its board in `HELLO`, and the setup app picks that board's image. Both use the 4 MB flash layout, so a bigger chip leaves the rest unused. The DevKitC-1 v1.0 had its LED on GPIO48: with the DevKitC-1 image it stays dark, the rest works.
 
 ## How pairing works
 
@@ -58,7 +68,7 @@ The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages
 
 Three quick resets (each within 3 seconds of the last) open the hotspot **BabelBMS-xxxx** at <http://192.168.4.1/>, with a captive portal. The board serves the same setup app from its `web` partition and talks to it over a WebSocket.
 
-A firmware update over WiFi takes the same `babel-bms-<board>.bin` file the USB install writes, or downloads a release when the phone has internet. The board writes the new firmware into its second app slot and the app into its `web` partition, checks both, switches over and restarts with the hotspot on. A file for another board or another flash layout is refused and the old firmware stays. If the app in flash is missing or damaged, the board serves a small built-in page that only installs a firmware file.
+A firmware update over WiFi takes the same `babel-bms-<board>.bin` file the USB install writes, or downloads a release when the phone has internet. The board writes the new firmware into its second app slot and the app into its `web` partition, checks both, switches over and restarts with the hotspot on. A file for another chip or another flash layout is refused and the old firmware stays. The two ESP32-S3 boards share a layout, so the other board's file is taken; the app offers the right one, and the wrong one only moves the LED pin. If the app in flash is missing or damaged, the board serves a small built-in page that only installs a firmware file.
 
 The hotspot is open by default. The setup app can rename it and set a WPA2 password, from its next start. It switches off after 10 minutes with no device joined, and at the next normal start.
 
