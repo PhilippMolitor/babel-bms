@@ -1,0 +1,491 @@
+//! The on-board web UI's HTTP server (picoserve), on the WiFi hotspot.
+//!
+//! | Path | What |
+//! |---|---|
+//! | `GET /ws` | WebSocket: the setup console (`bms-console` lines, one per text message) |
+//! | `GET /api/info` | JSON: `{"onboard":true,"version":..,"slot":..,"web":..}`; the app's sign that it runs on the board |
+//! | `POST /api/update` | body: the merged firmware image; written to the other app slot and `web` |
+//! | `GET /*` | the web app's files from the `web` partition (`onboard_web::bundle`) |
+//!
+//! Unknown paths redirect to the start page, which is what phones need to
+//! show the page as a captive portal. Without a valid bundle in flash the
+//! start page is a small built-in update page (`fallback.html`), so a board
+//! with a damaged or missing web app can still be updated over WiFi.
+
+use core::sync::atomic::{AtomicU8, Ordering};
+
+use defmt::{info, warn};
+use embassy_executor::Spawner;
+use embassy_net::Stack;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::Mutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer};
+use onboard_web::SECTOR;
+use onboard_web::bundle::{self, ENTRY_LEN, Entry, HEADER_LEN, Header};
+use onboard_web::update::{Action, Updater};
+use picoserve::io::{Read, Write};
+use picoserve::request::{Path, Request};
+use picoserve::response::ws::{Message, SocketRx, SocketTx, WebSocketCallback};
+use picoserve::response::{
+    Content, IntoResponse, Response, ResponseWriter, StatusCode, WebSocketUpgrade,
+};
+use picoserve::routing::{PathRouterService, RequestHandlerService, get, post_service};
+use picoserve::{AppBuilder, AppRouter, ResponseSent};
+use static_cell::StaticCell;
+
+use crate::console::{Session, Sink, VERSION};
+use crate::storage::STORAGE;
+use crate::wifi::URL;
+
+/// Web server tasks: browsers open a few connections at once.
+pub const TASKS: usize = 4;
+/// Longest console line the WebSocket takes (`bms_console::MAX_LINE`).
+const WS_BUFFER: usize = bms_console::MAX_LINE;
+/// The built-in page for a board without a (valid) web app in flash.
+const FALLBACK_HTML: &str = include_str!("fallback.html");
+
+const UNKNOWN: u8 = 0;
+const VALID: u8 = 1;
+const INVALID: u8 = 2;
+/// Whether the `web` partition holds a bundle whose CRC matches.
+static BUNDLE: AtomicU8 = AtomicU8::new(UNKNOWN);
+
+/// One update at a time; its sector buffer lives here, not on a task stack.
+static UPDATE_BUF: Mutex<CriticalSectionRawMutex, [u8; SECTOR]> = Mutex::new([0; SECTOR]);
+/// Raised after a successful update: restart into the new firmware.
+static RESTART: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+pub fn start(spawner: &Spawner, stack: Stack<'static>) {
+    static APP: StaticCell<AppRouter<App>> = StaticCell::new();
+    let app = APP.init(App.build_app());
+    for id in 0..TASKS {
+        spawner.spawn(web_task(id, stack, app).unwrap_or_else(crate::spawn_failed));
+    }
+    spawner.spawn(restart_task().unwrap_or_else(crate::spawn_failed));
+}
+
+static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
+    start_read_request: Duration::from_secs(5),
+    persistent_start_read_request: Duration::from_secs(1),
+    // A firmware upload pauses while a sector is erased and written.
+    read_request: Duration::from_secs(10),
+    write: Duration::from_secs(5),
+})
+.keep_connection_alive();
+
+#[embassy_executor::task(pool_size = TASKS)]
+async fn web_task(id: usize, stack: Stack<'static>, app: &'static AppRouter<App>) -> ! {
+    let mut rx = [0u8; 1536];
+    let mut tx = [0u8; 1536];
+    let mut http = [0u8; 2048];
+    picoserve::Server::new(app, &CONFIG, &mut http)
+        .listen_and_serve(id, stack, 80, &mut rx, &mut tx)
+        .await
+        .into_never()
+}
+
+#[embassy_executor::task]
+async fn restart_task() {
+    RESTART.wait().await;
+    info!("update installed, restarting");
+    // The browser waits for the board on its WiFi: come back with it on.
+    if let Some(s) = STORAGE.lock().await.as_mut() {
+        s.arm_hotspot();
+    }
+    // Let the response reach the browser.
+    Timer::after_millis(1000).await;
+    esp_hal::system::software_reset()
+}
+
+struct App;
+
+impl AppBuilder for App {
+    type PathRouter = impl picoserve::routing::PathRouter;
+
+    fn build_app(self) -> picoserve::Router<Self::PathRouter> {
+        picoserve::Router::from_service(Assets)
+            .route(
+                "/ws",
+                get(async |upgrade: WebSocketUpgrade| upgrade.on_upgrade(Console)),
+            )
+            .route("/api/info", get(info_json))
+            .route("/api/update", post_service(Update))
+    }
+}
+
+async fn info_json() -> impl IntoResponse {
+    let slot = match STORAGE.lock().await.as_mut() {
+        Some(s) => s.running_slot().unwrap_or("?"),
+        None => "?",
+    };
+    let web = bundle_valid().await;
+    let mut body: heapless::String<128> = heapless::String::new();
+    let _ = core::fmt::write(
+        &mut body,
+        format_args!(
+            "{{\"onboard\":true,\"version\":\"{VERSION}\",\"slot\":\"{slot}\",\"web\":{web}}}"
+        ),
+    );
+    Response::new(StatusCode::OK, Json(body)).with_header("Cache-Control", "no-store")
+}
+
+/// A JSON body (`Content-Type: application/json`).
+struct Json(heapless::String<128>);
+
+impl Content for Json {
+    fn content_type(&self) -> &'static str {
+        "application/json"
+    }
+
+    fn content_length(&self) -> usize {
+        self.0.len()
+    }
+
+    async fn write_content<W: Write>(self, mut writer: W) -> Result<(), W::Error> {
+        writer.write_all(self.0.as_bytes()).await
+    }
+}
+
+/// An HTML page built into the firmware.
+struct Html(&'static str);
+
+impl Content for Html {
+    fn content_type(&self) -> &'static str {
+        "text/html; charset=utf-8"
+    }
+
+    fn content_length(&self) -> usize {
+        self.0.len()
+    }
+
+    async fn write_content<W: Write>(self, mut writer: W) -> Result<(), W::Error> {
+        writer.write_all(self.0.as_bytes()).await
+    }
+}
+
+// --- the console over a WebSocket ------------------------------------------
+
+struct Console;
+
+impl WebSocketCallback for Console {
+    async fn run<R: Read, W: Write<Error = R::Error>>(
+        self,
+        mut rx: SocketRx<R>,
+        mut tx: SocketTx<W>,
+    ) -> Result<(), W::Error> {
+        info!("web: console opened");
+        let mut session = Session::open(Sink::Wifi);
+        let mut buf = [0u8; WS_BUFFER];
+        let reason = loop {
+            let msg = match rx.next_message(&mut buf, session.next_line()).await? {
+                Either1::Second(Some(line)) => {
+                    tx.send_text(line.trim_end()).await?;
+                    continue;
+                }
+                // A newer browser took over.
+                Either1::Second(None) => break Some((1000, "another browser connected")),
+                Either1::First(m) => m,
+            };
+            match msg {
+                Ok(Message::Text(text)) => {
+                    for line in text.lines() {
+                        if !line.trim().is_empty() {
+                            session.handle(line);
+                        }
+                    }
+                }
+                Ok(Message::Ping(data)) => tx.send_pong(data).await?,
+                Ok(Message::Close(_)) => break None,
+                Ok(Message::Binary(_) | Message::Pong(_)) => {}
+                Err(e) => {
+                    session.reject("line too long or not text");
+                    break Some((e.code(), "bad message"));
+                }
+            }
+        };
+        info!("web: console closed");
+        tx.close(reason).await
+    }
+}
+
+use picoserve::futures::Either as Either1;
+
+// --- the web app's files -----------------------------------------------------
+
+/// Checks the bundle once (CRC over all of it) and remembers the answer.
+async fn bundle_valid() -> bool {
+    match BUNDLE.load(Ordering::Relaxed) {
+        VALID => return true,
+        INVALID => return false,
+        _ => {}
+    }
+    let valid = check_bundle().await;
+    BUNDLE.store(if valid { VALID } else { INVALID }, Ordering::Relaxed);
+    if !valid {
+        warn!("web: no valid web app in flash, serving the built-in update page");
+    }
+    valid
+}
+
+async fn check_bundle() -> bool {
+    let Some(header) = read_header().await else {
+        return false;
+    };
+    let mut checker = header.checker();
+    let mut buf = [0u8; 1024];
+    let mut at = HEADER_LEN as u32;
+    while checker.remaining() > 0 {
+        let n = (checker.remaining() as usize).min(buf.len());
+        let Some(chunk) = buf.get_mut(..n) else {
+            return false;
+        };
+        if read_web(at, chunk).await.is_err() {
+            return false;
+        }
+        checker.update(chunk);
+        at = at.saturating_add(n as u32);
+    }
+    checker.ok()
+}
+
+async fn read_web(offset: u32, buf: &mut [u8]) -> Result<(), ()> {
+    match STORAGE.lock().await.as_mut() {
+        Some(s) => s.read_web(offset, buf).map_err(|_| ()),
+        None => Err(()),
+    }
+}
+
+async fn read_header() -> Option<Header> {
+    let mut h = [0u8; HEADER_LEN];
+    read_web(0, &mut h).await.ok()?;
+    Header::parse(&h)
+}
+
+async fn find(path: &str) -> Option<Entry> {
+    let header = read_header().await?;
+    for i in 0..header.count {
+        let mut e = [0u8; ENTRY_LEN];
+        read_web(header.entry_offset(i)?, &mut e).await.ok()?;
+        if let Some(entry) = Entry::parse(&e, header.len)
+            && entry.serves(path)
+        {
+            return Some(entry);
+        }
+    }
+    None
+}
+
+/// A file in the `web` partition, streamed from flash.
+struct FlashFile(Entry);
+
+impl Content for FlashFile {
+    fn content_type(&self) -> &'static str {
+        bundle::mime(self.0.path())
+    }
+
+    fn content_length(&self) -> usize {
+        self.0.len as usize
+    }
+
+    async fn write_content<W: Write>(self, mut writer: W) -> Result<(), W::Error> {
+        let mut buf = [0u8; 1024];
+        let mut at = self.0.offset;
+        let end = self.0.offset.saturating_add(self.0.len);
+        while at < end {
+            let n = ((end - at) as usize).min(buf.len());
+            let Some(chunk) = buf.get_mut(..n) else { break };
+            // The length is promised in the headers: on a read error send
+            // filler rather than hang the browser; the page then fails to load.
+            if read_web(at, chunk).await.is_err() {
+                chunk.fill(0);
+            }
+            writer.write_all(chunk).await?;
+            at = at.saturating_add(n as u32);
+        }
+        Ok(())
+    }
+}
+
+/// Serves the bundle's files; everything else goes to the start page.
+struct Assets;
+
+impl PathRouterService<()> for Assets {
+    async fn call_path_router_service<R: Read, W: ResponseWriter<Error = R::Error>>(
+        &self,
+        _state: &(),
+        _params: (),
+        path: Path<'_>,
+        request: Request<'_, R>,
+        response_writer: W,
+    ) -> Result<ResponseSent, W::Error> {
+        let path = path.encoded();
+        let conn = request.body_connection.finalize().await?;
+        let entry = if bundle_valid().await {
+            find(path).await
+        } else {
+            None
+        };
+        match entry {
+            Some(e) if e.gzip() => {
+                Response::new(StatusCode::OK, FlashFile(e))
+                    .with_header("Content-Encoding", "gzip")
+                    .with_header("Cache-Control", "no-cache")
+                    .write_to(conn, response_writer)
+                    .await
+            }
+            Some(e) => {
+                Response::new(StatusCode::OK, FlashFile(e))
+                    .with_header("Cache-Control", "no-cache")
+                    .write_to(conn, response_writer)
+                    .await
+            }
+            None if path == "/" || path == "/index.html" => {
+                Response::new(StatusCode::OK, Html(FALLBACK_HTML))
+                    .with_header("Cache-Control", "no-store")
+                    .write_to(conn, response_writer)
+                    .await
+            }
+            // Captive-portal checks (`/generate_204`, `/hotspot-detect.html`)
+            // and anything else: the start page.
+            None => {
+                Response::new(StatusCode::FOUND, "")
+                    .with_header("Location", URL)
+                    .write_to(conn, response_writer)
+                    .await
+            }
+        }
+    }
+}
+
+// --- firmware updates ----------------------------------------------------------
+
+/// Takes the merged firmware image in the request body.
+struct Update;
+
+impl RequestHandlerService<()> for Update {
+    async fn call_request_handler_service<R: Read, W: ResponseWriter<Error = R::Error>>(
+        &self,
+        _state: &(),
+        _params: (),
+        mut request: Request<'_, R>,
+        response_writer: W,
+    ) -> Result<ResponseSent, W::Error> {
+        let Ok(mut buf) = UPDATE_BUF.try_lock() else {
+            let conn = request.body_connection.finalize().await?;
+            return (StatusCode::CONFLICT, "another update is running\n")
+                .write_to(conn, response_writer)
+                .await;
+        };
+        info!(
+            "web: update, {} bytes",
+            request.body_connection.content_length()
+        );
+        crate::led::set_updating(true);
+        let result = {
+            let mut reader = request.body_connection.body().reader();
+            install(&mut reader, &mut buf).await?
+        };
+        crate::led::set_updating(false);
+        let conn = request.body_connection.finalize().await?;
+        match result {
+            Ok(()) => {
+                RESTART.signal(());
+                (StatusCode::OK, "installed, restarting\n")
+                    .write_to(conn, response_writer)
+                    .await
+            }
+            Err(msg) => {
+                warn!("web: update refused: {}", msg);
+                (StatusCode::BAD_REQUEST, msg)
+                    .write_to(conn, response_writer)
+                    .await
+            }
+        }
+    }
+}
+
+/// Reads the image sector by sector and writes what [`Updater`] asks for.
+/// The outer error is the connection's; the inner one goes to the browser.
+async fn install<R: Read>(
+    reader: &mut R,
+    buf: &mut [u8; SECTOR],
+) -> Result<Result<(), &'static str>, R::Error> {
+    let Some(layout) = STORAGE
+        .lock()
+        .await
+        .as_mut()
+        .and_then(|s| s.update_layout())
+    else {
+        return Ok(Err("this board's flash has no room for updates over WiFi"));
+    };
+    let mut updater = Updater::new(layout);
+    let mut offset: u32 = 0;
+    let mut wrote_web = false;
+    loop {
+        // Fill one sector (the last one padded with erased bytes).
+        let mut filled = 0;
+        while filled < SECTOR {
+            let Some(rest) = buf.get_mut(filled..) else {
+                break;
+            };
+            let n = reader.read(rest).await?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        if filled == 0 {
+            break;
+        }
+        if let Some(rest) = buf.get_mut(filled..) {
+            rest.fill(0xFF);
+        }
+        let action = match updater.sector(offset, buf) {
+            Ok(a) => a,
+            Err(e) => return Ok(Err(e.as_str())),
+        };
+        let written = match action {
+            Action::Skip => Ok(()),
+            Action::App(at) => match STORAGE.lock().await.as_mut() {
+                Some(s) => s.write_next_app_sector(at, &buf[..]),
+                None => Err(crate::storage::FlashError),
+            },
+            Action::Web(at) => {
+                if !wrote_web {
+                    wrote_web = true;
+                    // The page may change under the server: check it again.
+                    BUNDLE.store(UNKNOWN, Ordering::Relaxed);
+                }
+                match STORAGE.lock().await.as_mut() {
+                    Some(s) => s.write_web_sector(at, &buf[..]),
+                    None => Err(crate::storage::FlashError),
+                }
+            }
+        };
+        if written.is_err() {
+            return Ok(Err("writing the flash failed"));
+        }
+        if filled < SECTOR {
+            break;
+        }
+        offset = offset.saturating_add(SECTOR as u32);
+    }
+    BUNDLE.store(UNKNOWN, Ordering::Relaxed);
+    let summary = match updater.finish() {
+        Ok(s) => s,
+        Err(e) => return Ok(Err(e.as_str())),
+    };
+    let switched = match STORAGE.lock().await.as_mut() {
+        Some(s) => s.activate_next_app(),
+        None => Err(crate::storage::FlashError),
+    };
+    if switched.is_err() {
+        return Ok(Err("switching to the new firmware failed"));
+    }
+    info!(
+        "web: update written: app {} bytes, web app {}",
+        summary.app_len, summary.web_len
+    );
+    Ok(Ok(()))
+}
