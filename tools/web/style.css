@@ -413,6 +413,26 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .bars i:nth-child(4) { height: 100%; }
 .bars i.on { background: var(--ink-2); }
 
+/* --- device log ------------------------------------------------------- */
+
+.devlog {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: 22rem;
+  overflow: auto;
+  padding: 0.6rem 0;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  font: 0.75rem/1.55 var(--mono);
+}
+.devlog-line { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.05rem 1rem; color: var(--ink-2); }
+.devlog-line.warn, .devlog-line.bad { color: var(--tone); background: color-mix(in srgb, var(--tone) 8%, transparent); }
+.devlog-line > .icon { width: 0.85rem; height: 0.85rem; flex: none; align-self: center; margin-right: -0.4rem; }
+.devlog-time { color: var(--ink-3); flex: none; min-width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+.devlog-msg { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.devlog + .toolbar { margin-top: 0.75rem; }
+
 /* --- board messages --------------------------------------------------- */
 
 .log { margin-top: 2rem; font-size: 0.875rem; }

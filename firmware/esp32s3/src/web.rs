@@ -14,7 +14,7 @@
 
 use core::sync::atomic::{AtomicU8, Ordering};
 
-use defmt::{info, warn};
+use crate::log::{info, warn};
 use embassy_executor::Spawner;
 use embassy_net::Stack;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -483,9 +483,15 @@ async fn install<R: Read>(
     if switched.is_err() {
         return Ok(Err("switching to the new firmware failed"));
     }
-    info!(
-        "web: update written: app {} bytes, web app {}",
-        summary.app_len, summary.web_len
-    );
+    match summary.web_len {
+        Some(web) => info!(
+            "web: update written: app {} bytes, web app {} bytes",
+            summary.app_len, web
+        ),
+        None => info!(
+            "web: update written: app {} bytes, web app kept",
+            summary.app_len
+        ),
+    }
     Ok(Ok(()))
 }

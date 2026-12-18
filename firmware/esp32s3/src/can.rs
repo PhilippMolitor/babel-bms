@@ -14,8 +14,8 @@
 
 use core::cell::RefCell;
 
+use crate::log::{info, warn};
 use bms_console::{CanBus, CanStatus, CanUpdate, Reply};
-use defmt::{info, warn};
 use embassy_futures::select::{Either3, select3};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;

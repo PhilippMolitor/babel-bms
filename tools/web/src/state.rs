@@ -2,7 +2,7 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, DisplayAddr, Reply, Status, WifiStatus, WifiUpdate,
+    CanStatus, CanUpdate, Command, DisplayAddr, LogLine, Reply, Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -21,6 +21,8 @@ pub(crate) enum Conn {
         link: String,
         /// The board the firmware runs on, such as `esp32s3-supermini`.
         board: String,
+        /// The firmware sends its log (`LOG on=1`).
+        logs: bool,
     },
     /// The port opened but the firmware doesn't answer: too old for setup.
     Silent,
@@ -54,13 +56,26 @@ pub(crate) struct Ui {
     pub(crate) can: RwSignal<Option<CanStatus>>,
     pub(crate) wifi: RwSignal<Option<WifiStatus>>,
     pub(crate) error: RwSignal<String>,
+    /// Protocol lines, for the "Board messages" box (without `LOG` lines).
     pub(crate) log: RwSignal<Vec<String>>,
+    /// The firmware's log (`LOG` lines).
+    pub(crate) logs: RwSignal<Vec<LogLine>>,
     /// The board serves this page over its WiFi hotspot.
     pub(crate) onboard: RwSignal<bool>,
 }
 
 impl Ui {
     pub(crate) fn on_line(&self, line: String) {
+        let reply = Reply::parse(&line);
+        if let Some(Reply::Log(l)) = reply {
+            return self.logs.update(|v| {
+                v.push(l);
+                let n = v.len();
+                if n > crate::logs::MAX_LINES {
+                    v.drain(..n - crate::logs::MAX_LINES);
+                }
+            });
+        }
         self.log.update(|l| {
             l.push(line.clone());
             let n = l.len();
@@ -68,7 +83,7 @@ impl Ui {
                 l.drain(..n - 40);
             }
         });
-        let Some(reply) = Reply::parse(&line) else {
+        let Some(reply) = reply else {
             return;
         };
         match reply {
@@ -76,11 +91,21 @@ impl Ui {
                 version,
                 link,
                 board,
-            } => self.conn.set(Conn::Connected {
-                version: version.to_string(),
-                link: link.to_string(),
-                board: crate::firmware::board_or_legacy(&board).to_string(),
-            }),
+                logs,
+            } => {
+                if logs {
+                    // The board sends the lines it kept first: start afresh.
+                    self.logs.set(Vec::new());
+                    send(Command::Log(true));
+                }
+                self.conn.set(Conn::Connected {
+                    version: version.to_string(),
+                    link: link.to_string(),
+                    board: crate::firmware::board_or_legacy(&board).to_string(),
+                    logs,
+                })
+            }
+            Reply::Log(_) => {}
             Reply::Status(s) => self.status.set(Some(s)),
             Reply::Device {
                 kind,
