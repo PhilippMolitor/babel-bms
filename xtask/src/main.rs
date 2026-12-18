@@ -28,8 +28,13 @@ firmware (ESP32-S3):
   setup                    install the Xtensa Rust toolchain (espup)
   build [--board B]        release build of the firmware ELF (default: the first board)
   flash [--board B]        build and flash over USB (espflash)
-  image [--board B] [--out F]  merged image for offset 0, as the web app flashes it
-  dist [--out DIR]         every board's image + index.json, for a release
+  image [--board B] [--out F] [--no-web]
+                           merged image for offset 0, as the web app flashes it
+                           (--no-web: stop after the app, for `dist --images`)
+  web-bundle [--out F]     the web app packed for the board's `web` partition
+  dist [--out DIR] [--bundle F --images DIR]
+                           every board's image + index.json, for a release;
+                           --bundle/--images join prebuilt parts (release.yml)
   boards                   list the boards";
 
 fn main() -> ExitCode {
@@ -90,11 +95,31 @@ fn run(args: &[String]) -> anyhow::Result<()> {
                 || firmware::elf(&repo).with_file_name(format!("babel-bms-{}.bin", board.name)),
                 PathBuf::from,
             );
-            firmware::image(&repo, board, &out)
+            if rest.iter().any(|a| a == "--no-web") {
+                firmware::image(&repo, board, &out, None)
+            } else {
+                let bundle = web::bundle(&repo)?;
+                firmware::image(&repo, board, &out, Some(&bundle))
+            }
+        }
+        Some("web-bundle") => {
+            let out = flag(rest, "--out")?.map_or_else(
+                || repo.join("target").join("web-onboard.bin"),
+                PathBuf::from,
+            );
+            let bundle = web::bundle(&repo)?;
+            std::fs::write(&out, &bundle).with_context(|| format!("{}", out.display()))?;
+            eprintln!("{}: {} bytes", out.display(), bundle.len());
+            Ok(())
         }
         Some("dist") => {
             let out = flag(rest, "--out")?.map_or_else(|| repo.join("dist"), PathBuf::from);
-            firmware::dist(&repo, &out)
+            let prebuilt = match (flag(rest, "--bundle")?, flag(rest, "--images")?) {
+                (Some(b), Some(i)) => Some((Path::new(b), Path::new(i))),
+                (None, None) => None,
+                _ => bail!("dist takes --bundle and --images together"),
+            };
+            firmware::dist(&repo, &out, prebuilt)
         }
         Some("boards") => {
             for b in firmware::BOARDS {
