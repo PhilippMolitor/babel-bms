@@ -303,7 +303,7 @@ fixed when the device enumerates. On boot:
   read once per connection. Without it, full capacity is remaining capacity
   divided by SoC, both from the BMS.
 - Faults come from the "critical" alarm bits only. Packs over 32 cells are
-  refused rather than reported in part (BMS-3). Reading needs no password.
+  refused rather than reported in part (not planned). Reading needs no password.
 - The older Daly `A5` UART protocol is not covered (BMS-4). Fixtures are
   aiobmsble captures of both variants.
 
@@ -318,7 +318,7 @@ fixed when the device enumerates. On boot:
   Capacities are in µAh; the cycle count is lifetime charge divided by design
   capacity, as the BMS has no cycle counter of its own.
 - Reading needs no password (the `0x23` login only guards writes). The legacy
-  ANT protocol (`AA 55 AA FF` answers) is not covered (BMS-2). Fixtures are
+  ANT protocol (`AA 55 AA FF` answers) is not covered (not planned). Fixtures are
   aiobmsble captures (22S, 4 NTCs).
 
 ---
