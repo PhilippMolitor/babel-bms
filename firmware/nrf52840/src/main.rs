@@ -21,6 +21,8 @@ compile_error!("enable feature `ble` (default) or `uart`");
 #[cfg(feature = "ble")]
 mod ble;
 #[cfg(feature = "ble")]
+mod config;
+#[cfg(feature = "ble")]
 mod led;
 #[cfg(feature = "ble")]
 mod storage;

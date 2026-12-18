@@ -1,0 +1,38 @@
+[package]
+name = "pin-tool"
+description = "Web tool: put BMS PINs and the BMS choice into a bms-hid firmware image (.uf2), in the browser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Own workspace: built for wasm32 with Trunk, not part of the firmware or host builds.
+[workspace]
+
+[dependencies]
+bms-config = { path = "../../crates/bms-config" }
+bms-jbd = { path = "../../crates/bms-jbd" }
+leptos = { version = "0.8", features = ["csr"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Blob",
+    "BlobPropertyBag",
+    "File",
+    "FileList",
+    "HtmlAnchorElement",
+    "HtmlInputElement",
+    "Response",
+    "Url",
+    "Window",
+    "Document",
+    "Navigator",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+console_error_panic_hook = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1

@@ -101,6 +101,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-config"
+version = "0.1.0"
+dependencies = [
+ "defmt 1.2.0",
+ "heapless",
+]
+
+[[package]]
 name = "bms-core"
 version = "0.1.0"
 dependencies = [
@@ -113,6 +121,7 @@ name = "bms-hid-nrf52840"
 version = "0.1.0"
 dependencies = [
  "bms-ble",
+ "bms-config",
  "bms-core",
  "bms-jbd",
  "bms-jk",

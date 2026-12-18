@@ -13,7 +13,9 @@ Supported BMSes, over Bluetooth, on an nRF52840 board:
   11.x or newer (32S layout, including the PB-series). The old JK04 active
   balancers are not supported (they report no current or state of charge).
 
-It is plug and play: no addresses or pack settings to configure.
+It is plug and play: no addresses or pack settings to configure. If your JBD
+has a Bluetooth password, or you want to tie the board to one BMS, use the
+[web tool](#bms-pins-and-choosing-your-bms) (no build needed).
 See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
 
 ## Layout
@@ -24,9 +26,11 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly and register parsing | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
 | `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing record | `no_std`, host-tested |
+| `crates/bms-config` | Settings block in the firmware image (PINs, which BMS) and the UF2 patcher | `no_std`, host-tested |
 | `crates/hid-power` | HID Power Device report descriptor and report encoding | `no_std`, host-tested |
 | `firmware/nrf52840` | Embassy firmware for the nRF52840 (USB HID + BLE central, or UART) | own Cargo workspace |
-| `xtask` | `cargo xtask uf2`: build the firmware and package it as UF2 | host |
+| `xtask` | `cargo xtask uf2/settings/dist`: build, package as UF2, set PINs | host |
+| `tools/pin-tool` | Leptos web tool on GitHub Pages: put PINs into a released `.uf2` | wasm, Trunk |
 
 Planned: `tools/host-sim`, logging over USB.
 
@@ -40,6 +44,9 @@ leak into host builds.
 ```sh
 cargo test                      # all host crates
 cargo xtask uf2                 # release-build firmware/nrf52840 -> .uf2
+cargo xtask targets             # boards / bootloader layouts
+cargo xtask dist                # every target into dist/, as for a release
+cd tools/pin-tool && trunk serve  # the web tool, on http://localhost:8080
 ```
 
 Requires stable Rust; `rust-toolchain.toml` pulls in the
@@ -53,10 +60,11 @@ AliExpress nRF52840 boards): the app starts at `0x26000`.
 
 1. Double-tap the board's reset button (or bridge RST to GND twice). A USB
    drive such as `NICENANO` or `NRF52BOOT` appears.
-2. Check `INFO_UF2.TXT` on that drive. If it says S140 **7.x**, change the
-   `FLASH` region in `firmware/nrf52840/memory.x` to
-   `ORIGIN = 0x27000, LENGTH = 0xCC000` (see the comment there).
-3. `cargo xtask uf2 --copy /path/to/that/drive`
+2. Check `INFO_UF2.TXT` on that drive. If it says S140 **7.x**, use the
+   `nrf52840-s140v7` target (app at `0x27000`).
+3. Copy a `.uf2` from the [releases](https://github.com/PhilippMolitor/bms-hid/releases)
+   (or the web tool) onto the drive, or build and copy in one go:
+   `cargo xtask uf2 [--target nrf52840-s140v7] --copy /path/to/that/drive`
 
 Logs use `defmt` over RTT, which needs an SWD probe to read. Logging over
 USB is planned.
@@ -83,7 +91,11 @@ Things to know:
   board in. It forgets the saved BMS and searches again.
 - If the BMS disappears, the battery is reported as absent after 30 s and
   the board keeps reconnecting with backoff (2 s up to 30 s).
-- JBD modules with an app password set are not supported yet.
+- Password-protected JBD modules (newer ones ignore all reads until
+  unlocked) are unlocked automatically: the board tries the PIN that worked
+  last time, then the PINs in the firmware (see below), then the factory
+  PINs `123456`, `123123` and `000000`. The PIN that works is saved with the
+  pairing. JK BMSes need no PIN to read data.
 
 | LED (P0.15) | Meaning |
 |---|---|
@@ -91,6 +103,39 @@ Things to know:
 | slow blink | connecting to the paired BMS |
 | on | connected, data flowing |
 | short flash every 3 s | no BMS found, retrying |
+
+## BMS PINs and choosing your BMS
+
+Every Bluetooth build carries a small settings block with up to 3 PINs to
+try and, optionally, which BMS to pair with (type, Bluetooth name,
+address). It can be set without compiling anything:
+
+- **Web tool** (GitHub Pages, `tools/pin-tool`): pick a version and board
+  from the GitHub Releases, or upload your own `.uf2`, enter the PINs and
+  download the configured file. In Chrome or Edge it can also pick your BMS
+  over Bluetooth to fill in its name and type, and test JBD PINs once you
+  enter the BMS's address. Browsers never reveal Bluetooth addresses; the
+  Xiaoxiang and JK apps show it. Everything runs in the browser.
+- **Command line**:
+
+  ```sh
+  cargo xtask uf2 --pin 123456 --pin 654321 [--kind jbd] [--name JBD-SP04S034] [--mac A4:C1:37:12:34:56]
+  cargo xtask settings bms-hid-nrf52840-s140v6.uf2            # show
+  cargo xtask settings bms-hid-nrf52840-s140v6.uf2 --pin 123456 --out mine.uf2
+  ```
+
+With a name or address set, the board pairs only with a BMS that matches,
+at any signal strength. The name must match the advertised name exactly.
+
+## Releases and the web tool
+
+Pushing a tag `vX.Y.Z` builds every target (`cargo xtask dist`), attaches
+`bms-hid-<target>.uf2` and `targets.json` to a GitHub Release, and
+republishes the web tool with copies of all release files (browsers can't
+download release assets from another site directly). The web tool also
+redeploys on pushes to `main` that touch it.
+
+One-time setup: **Settings → Pages → Source: GitHub Actions**.
 
 ## Wired UART instead of Bluetooth (JBD only)
 
