@@ -54,6 +54,8 @@ mod link;
 mod log;
 mod storage;
 mod uart;
+#[cfg(feature = "esp32c3")]
+mod uart_log;
 mod web;
 mod wifi;
 
@@ -69,6 +71,7 @@ use embassy_time::{Duration, Instant};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
+#[cfg(feature = "esp32s3")]
 use esp_println as _;
 
 extern crate alloc;

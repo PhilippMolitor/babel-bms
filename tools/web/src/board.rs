@@ -59,9 +59,15 @@ pub(crate) fn js_err(e: JsValue) -> String {
         .unwrap_or_else(|| format!("{e:?}"))
 }
 
+/// Fetches `url`, always asking the server whether it changed: the firmware
+/// list and images keep their names from release to release, and GitHub
+/// Pages lets a browser reuse them for 10 minutes, so a page loaded after a
+/// release could otherwise offer the previous one (or install its image).
 pub(crate) async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     let window = web_sys::window().ok_or("no window")?;
-    let resp: web_sys::Response = JsFuture::from(window.fetch_with_str(url))
+    let init = web_sys::RequestInit::new();
+    init.set_cache(web_sys::RequestCache::NoCache);
+    let resp: web_sys::Response = JsFuture::from(window.fetch_with_str_and_init(url, &init))
         .await
         .map_err(js_err)?
         .dyn_into()

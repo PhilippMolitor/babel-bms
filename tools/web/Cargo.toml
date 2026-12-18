@@ -30,6 +30,8 @@ web-sys = {
     "HtmlElement",
     "HtmlInputElement",
     "Navigator",
+    "RequestCache",
+    "RequestInit",
     "Response",
     "Url",
     "Window",
