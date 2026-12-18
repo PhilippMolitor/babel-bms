@@ -19,7 +19,6 @@ import sys
 from pathlib import Path
 
 UF2 = re.compile(r"^bms-hid-(?P<target>[A-Za-z0-9._-]+)\.uf2$")
-MAGIC = b"BMSHIDCF"
 
 
 def gh_api(path, binary=False):
@@ -72,7 +71,7 @@ def main():
                 {
                     "target": m["target"],
                     "description": info.get("description", ""),
-                    "settings": info.get("settings", MAGIC in data),
+                    "link": info.get("link", "uart" if m["target"].endswith("-uart") else "ble"),
                     "path": f"firmware/{safe(tag)}/{name}",
                 }
             )

@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: write
+  # To start the Pages workflow on main (see the last step).
+  actions: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -33,6 +35,9 @@ jobs:
       - name: Install libclang
         run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-18-dev
       - name: Build every target
+        env:
+          # Reported to the setup app, which compares it with the releases.
+          BMS_HID_VERSION: ${{ github.ref_name }}
         run: cargo xtask dist --out dist
       - name: Publish the release
         env:
@@ -46,13 +51,10 @@ jobs:
           else
             gh release create "$TAG" dist/* --verify-tag --generate-notes $prerelease
           fi
-
-  # A release made with the workflow token doesn't trigger other workflows,
-  # so call the Pages build directly.
-  pages:
-    needs: firmware
-    uses: ./.github/workflows/pages.yml
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
+      # The github-pages environment only deploys from main, and a release
+      # made with the workflow token triggers no workflows, so start the
+      # Pages build on main explicitly. It mirrors the new release files.
+      - name: Refresh the setup app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main

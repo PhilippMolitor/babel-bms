@@ -10,12 +10,12 @@
 //!    and reconnect. The pairing is never dropped automatically; see
 //!    `led::forget_requested`.
 //!
-//! Password-protected JBD modules are unlocked with the PIN saved with the
-//! pairing, then the PINs from the settings block (`config.rs`), then the
-//! JBD factory PINs. The PIN that works is saved with the pairing.
+//! The setup app (USB serial, `console.rs`) can interrupt any of this to
+//! scan, pair with a chosen BMS and PIN, or forget the pairing.
 //!
-//! The settings block can also restrict discovery to one BMS (protocol,
-//! advertised name, address).
+//! Password-protected JBD modules are unlocked with the PIN saved with the
+//! pairing (the one given in the app), then the JBD factory PINs. The PIN
+//! that works is saved with the pairing.
 //!
 //! The protocol parsing lives in the host-tested crates `bms-jbd`, `bms-jk`
 //! and `bms-ble`; this file only moves bytes.
@@ -23,7 +23,7 @@
 use core::cell::RefCell;
 
 use bms_ble::{Addr, BmsKind, Candidates, Pairing, Pin};
-use bms_config::Config;
+use bms_console::{LinkState, PairError, Reply};
 use bms_core::BatteryState;
 use bt_hci::param::{AddrKind, BdAddr, LeAdvEventKind, LeAdvReportsIter};
 use defmt::{Debug2Format, debug, error, info, unwrap, warn};
@@ -45,6 +45,9 @@ use nrf_sdc::{self as sdc, SoftdeviceController, mpsl};
 use static_cell::StaticCell;
 use trouble_host::prelude::*;
 
+use bms_console::Command;
+
+use crate::console;
 use crate::led::{self, Status};
 use crate::storage;
 
@@ -226,8 +229,39 @@ impl EventHandler for ScanHandler {
     }
 }
 
+/// Shows the link state on the LED and in the setup app.
+fn set_state(state: LinkState) {
+    led::set(match state {
+        LinkState::Discovering | LinkState::Scanning | LinkState::Pairing => Status::Discovering,
+        LinkState::Connecting => Status::Connecting,
+        LinkState::Connected => Status::Connected,
+        LinkState::Idle | LinkState::Locked | LinkState::Uart => Status::Idle,
+    });
+    console::set_state(state);
+}
+
+fn show_pairing(p: &Option<Pairing>) {
+    console::update_status(|s| {
+        s.paired = p.as_ref().map(|p| (p.kind, p.addr));
+        s.pin = p.as_ref().is_some_and(|p| p.pin.is_some());
+    });
+}
+
+type CentralT = Central<'static, Controller, DefaultPacketPool>;
+
+/// What the BLE task works with between steps.
+struct App {
+    stack: &'static BleStack,
+    central: CentralT,
+    flash: Flash<'static>,
+    pairing: Option<Pairing>,
+    /// Pair with the nearest BMS on our own. Off after `FORGET`.
+    auto: bool,
+    backoff: Duration,
+}
+
 #[embassy_executor::task]
-pub async fn ble_task(controller: Controller, mut flash: Flash<'static>, forget: bool) -> ! {
+pub async fn ble_task(controller: Controller, flash: Flash<'static>, forget: bool) -> ! {
     static RESOURCES: StaticCell<
         HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX>,
     > = StaticCell::new();
@@ -239,7 +273,7 @@ pub async fn ble_task(controller: Controller, mut flash: Flash<'static>, forget:
             .build(),
     );
     let mut runner = stack.runner();
-    let mut central = stack.central();
+    let central = stack.central();
 
     let runner_loop = async {
         loop {
@@ -250,56 +284,26 @@ pub async fn ble_task(controller: Controller, mut flash: Flash<'static>, forget:
         }
     };
 
-    let config = crate::config::load();
-    info!(
-        "settings: {} PIN(s), pair only with: kind {}, name \"{}\", address set {}",
-        config.pins.len(),
-        config.filter.kind,
-        config.filter.name.as_str(),
-        config.filter.mac.is_some()
-    );
-
     let app = async {
+        let mut app = App {
+            stack,
+            central,
+            flash,
+            pairing: None,
+            auto: true,
+            backoff: BACKOFF_MIN,
+        };
         if forget {
             info!("forget pin held: dropping the saved pairing");
-            storage::forget(&mut flash).await;
+            storage::forget(&mut app.flash).await;
         }
-        let mut pairing = storage::load(&mut flash);
-        let mut backoff = BACKOFF_MIN;
+        app.pairing = storage::load(&mut app.flash);
+        show_pairing(&app.pairing);
         loop {
-            match pairing.take() {
-                None => match discover(stack, &mut central, &config).await {
-                    Some(p) => {
-                        info!("paired with {} BMS {}", p.kind, DisplayAddr(p.addr));
-                        storage::save(&mut flash, &p).await;
-                        pairing = Some(p);
-                        backoff = BACKOFF_MIN;
-                    }
-                    None => {
-                        led::set(Status::Idle);
-                        Timer::after_secs(5).await;
-                    }
-                },
-                Some(mut p) => {
-                    led::set(Status::Connecting);
-                    let started = Instant::now();
-                    let pin_before = p.pin.clone();
-                    match run_session(stack, &mut central, &mut p, &config, false).await {
-                        Ok(_) => {}
-                        Err(e) => warn!("BMS link ended: {}", e),
-                    }
-                    if p.pin != pin_before {
-                        storage::save(&mut flash, &p).await;
-                    }
-                    pairing = Some(p);
-                    // A long session that ended is a fresh start for the backoff.
-                    if started.elapsed() > Duration::from_secs(60) {
-                        backoff = BACKOFF_MIN;
-                    }
-                    led::set(Status::Connecting);
-                    Timer::after(backoff).await;
-                    backoff = (backoff * 2).min(BACKOFF_MAX);
-                }
+            // One step of the normal work, unless the setup app wants something.
+            let r = select(app.step(), console::COMMANDS.receive()).await;
+            if let Either::Second(cmd) = r {
+                app.command(cmd).await;
             }
         }
     };
@@ -308,52 +312,168 @@ pub async fn ble_task(controller: Controller, mut flash: Flash<'static>, forget:
     unreachable!()
 }
 
-/// Scans, then tries the recognised devices until one answers like a BMS.
-async fn discover(
-    stack: &'static BleStack,
-    central: &mut Central<'static, Controller, DefaultPacketPool>,
-    config: &Config,
-) -> Option<Pairing> {
-    led::set(Status::Discovering);
-    info!("looking for a JBD or JK BMS...");
-    CANDIDATES.lock(|c| c.borrow_mut().clear());
-    {
-        let mut scanner = Scanner::new(central);
-        let config = ScanConfig {
-            active: true,
-            interval: Duration::from_millis(100),
-            window: Duration::from_millis(100),
-            ..Default::default()
-        };
-        match scanner.scan(&config).await {
-            Ok(session) => {
-                Timer::after(DISCOVERY_SCAN).await;
-                session.stop().await;
+impl App {
+    async fn step(&mut self) {
+        match self.pairing.clone() {
+            None if !self.auto => {
+                set_state(LinkState::Idle);
+                core::future::pending::<()>().await;
             }
-            Err(e) => {
-                warn!("scan failed: {}", Debug2Format(&e));
-                return None;
+            None => match discover(self.stack, &mut self.central).await {
+                Some(p) => {
+                    info!("paired with {} BMS {}", p.kind, DisplayAddr(p.addr));
+                    storage::save(&mut self.flash, &p).await;
+                    self.pairing = Some(p);
+                    show_pairing(&self.pairing);
+                    self.backoff = BACKOFF_MIN;
+                }
+                None => {
+                    set_state(LinkState::Idle);
+                    Timer::after_secs(5).await;
+                }
+            },
+            Some(mut p) => {
+                set_state(LinkState::Connecting);
+                let started = Instant::now();
+                let pin_before = p.pin.clone();
+                let result = run_session(self.stack, &mut self.central, &mut p, false).await;
+                if p.pin != pin_before {
+                    storage::save(&mut self.flash, &p).await;
+                    self.pairing = Some(p);
+                    show_pairing(&self.pairing);
+                }
+                match result {
+                    Err(LinkError::Locked) => set_state(LinkState::Locked),
+                    Err(e) => {
+                        warn!("BMS link ended: {}", e);
+                        set_state(LinkState::Connecting);
+                    }
+                    Ok(_) => set_state(LinkState::Connecting),
+                }
+                // A long session that ended is a fresh start for the backoff.
+                if started.elapsed() > Duration::from_secs(60) {
+                    self.backoff = BACKOFF_MIN;
+                }
+                Timer::after(self.backoff).await;
+                self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
             }
         }
     }
 
-    let filter = &config.filter;
-    let ranked = CANDIDATES.lock(|c| {
-        c.borrow().ranked_by(|c, kind| {
-            let name = (!c.summary.name.is_empty()).then_some(c.summary.name.as_str());
-            filter.matches(kind as u8, c.addr.display(), name)
-        })
-    });
-    if ranked.is_empty() {
-        if filter.is_empty() {
-            info!("no BMS found");
-        } else {
-            info!("the BMS chosen in the settings was not found");
+    /// Runs a command from the setup app.
+    async fn command(&mut self, cmd: Command) {
+        match cmd {
+            Command::Scan { secs } => {
+                set_state(LinkState::Scanning);
+                if !scan(&mut self.central, Duration::from_secs(secs as u64)).await {
+                    console::reply(Reply::error("scan failed"));
+                    return;
+                }
+                let found = CANDIDATES.lock(|c| {
+                    let c = c.borrow();
+                    c.ranked()
+                        .into_iter()
+                        .map(|(addr, kind, rssi)| {
+                            let name = c.get(addr).map(|c| c.summary.name.clone());
+                            (addr, kind, rssi, name.unwrap_or_default())
+                        })
+                        .collect::<Vec<_, 24>>()
+                });
+                for (addr, kind, rssi, name) in &found {
+                    console::reply(Reply::Device {
+                        kind: *kind,
+                        addr: *addr,
+                        rssi: *rssi,
+                        name: name.clone(),
+                    });
+                }
+                console::reply(Reply::ScanDone {
+                    count: found.len() as u8,
+                });
+            }
+            Command::Pair { kind, addr, pin } => {
+                set_state(LinkState::Pairing);
+                info!("app: pair with {} {}", kind, DisplayAddr(addr));
+                let mut p = Pairing {
+                    kind,
+                    addr,
+                    // JK needs no PIN to read.
+                    pin: pin.filter(|_| kind == BmsKind::Jbd),
+                };
+                let verify = run_session(self.stack, &mut self.central, &mut p, true);
+                let result = match with_timeout(VERIFY_TIMEOUT, verify).await {
+                    Ok(Ok(true)) => Ok(()),
+                    Ok(Ok(false)) => Err(PairError::NoData),
+                    Ok(Err(e)) => Err(e.into()),
+                    Err(_) => Err(PairError::Failed),
+                };
+                match result {
+                    Ok(()) => {
+                        storage::save(&mut self.flash, &p).await;
+                        console::reply(Reply::Paired {
+                            kind,
+                            addr,
+                            pin: p.pin.is_some(),
+                        });
+                        self.pairing = Some(p);
+                        self.auto = true;
+                        self.backoff = BACKOFF_MIN;
+                        show_pairing(&self.pairing);
+                    }
+                    Err(e) => {
+                        info!("app: pairing failed: {}", e);
+                        console::reply(Reply::PairFailed(e));
+                    }
+                }
+            }
+            Command::Forget => {
+                storage::forget(&mut self.flash).await;
+                self.pairing = None;
+                self.auto = false;
+                show_pairing(&self.pairing);
+                console::reply(Reply::Ok);
+            }
+            // Handled by the console itself.
+            Command::Hello | Command::Status | Command::Watch(_) | Command::Bootloader => {}
         }
+    }
+}
+
+/// Runs an active scan, filling [`CANDIDATES`]. Returns `false` on error.
+async fn scan(central: &mut CentralT, duration: Duration) -> bool {
+    CANDIDATES.lock(|c| c.borrow_mut().clear());
+    let mut scanner = Scanner::new(central);
+    let config = ScanConfig {
+        active: true,
+        interval: Duration::from_millis(100),
+        window: Duration::from_millis(100),
+        ..Default::default()
+    };
+    match scanner.scan(&config).await {
+        Ok(session) => {
+            Timer::after(duration).await;
+            session.stop().await;
+            true
+        }
+        Err(e) => {
+            warn!("scan failed: {}", Debug2Format(&e));
+            false
+        }
+    }
+}
+
+/// Scans, then tries the recognised devices until one answers like a BMS.
+async fn discover(stack: &'static BleStack, central: &mut CentralT) -> Option<Pairing> {
+    set_state(LinkState::Discovering);
+    info!("looking for a JBD or JK BMS...");
+    if !scan(central, DISCOVERY_SCAN).await {
         return None;
     }
-    // A BMS picked by name or address may be farther away on purpose.
-    let picked = !filter.name.is_empty() || filter.mac.is_some();
+    let ranked = CANDIDATES.lock(|c| c.borrow().ranked());
+    if ranked.is_empty() {
+        info!("no BMS found");
+        return None;
+    }
     for (addr, kind, rssi) in ranked {
         let name = CANDIDATES.lock(|c| c.borrow().get(addr).map(|c| c.summary.name.clone()));
         info!(
@@ -363,7 +483,7 @@ async fn discover(
             rssi,
             name.as_ref().map(|n| n.as_str()).unwrap_or("?")
         );
-        if rssi < MIN_DISCOVERY_RSSI && !picked {
+        if rssi < MIN_DISCOVERY_RSSI {
             info!("  too far away, skipping");
             continue;
         }
@@ -372,8 +492,8 @@ async fn discover(
             addr,
             pin: None,
         };
-        led::set(Status::Discovering);
-        let verify = run_session(stack, central, &mut pairing, config, true);
+        set_state(LinkState::Discovering);
+        let verify = run_session(stack, central, &mut pairing, true);
         match with_timeout(VERIFY_TIMEOUT, verify).await {
             Ok(Ok(true)) => return Some(pairing),
             Ok(Ok(false)) => info!("  no valid data"),
@@ -395,6 +515,18 @@ enum LinkError {
     Locked,
 }
 
+impl From<LinkError> for PairError {
+    fn from(e: LinkError) -> Self {
+        match e {
+            LinkError::ConnectTimeout => PairError::Connect,
+            LinkError::NoService | LinkError::NoCharacteristic => PairError::NotABms,
+            LinkError::NoData => PairError::NoData,
+            LinkError::Locked => PairError::WrongPin,
+            LinkError::Ble => PairError::Failed,
+        }
+    }
+}
+
 impl<E> From<BleHostError<E>> for LinkError {
     fn from(_: BleHostError<E>) -> Self {
         LinkError::Ble
@@ -407,9 +539,8 @@ impl<E> From<BleHostError<E>> for LinkError {
 /// arrived (used during discovery) and disconnects.
 async fn run_session(
     stack: &'static BleStack,
-    central: &mut Central<'static, Controller, DefaultPacketPool>,
+    central: &mut CentralT,
     target: &mut Pairing,
-    config: &Config,
     verify_only: bool,
 ) -> Result<bool, LinkError> {
     let addr = [to_address(target.addr)];
@@ -427,7 +558,7 @@ async fn run_session(
     info!("connected to {}", DisplayAddr(target.addr));
 
     let client = Client::new(stack, &conn).await?;
-    let result = match select(client.task(), talk(&client, target, config, verify_only)).await {
+    let result = match select(client.task(), talk(&client, target, verify_only)).await {
         Either::First(r) => {
             r?;
             Err(LinkError::Ble)
@@ -435,9 +566,6 @@ async fn run_session(
         Either::Second(r) => r,
     };
     conn.disconnect();
-    if !verify_only {
-        led::set(Status::Connecting);
-    }
     result
 }
 
@@ -464,7 +592,6 @@ impl Link<'_> {
 async fn talk(
     client: &Client<'_>,
     target: &mut Pairing,
-    config: &Config,
     verify_only: bool,
 ) -> Result<bool, LinkError> {
     let kind = target.kind;
@@ -507,7 +634,6 @@ async fn talk(
             let mac = target.addr.display();
             let pins = Pins {
                 saved: target.pin.as_ref(),
-                config,
             };
             let mut unlocked_with = None;
             let r = jbd::run(
@@ -519,8 +645,9 @@ async fn talk(
                 verify_only,
             )
             .await;
+            // Some(None): no password needed, so don't keep one.
             if let Some(pin) = unlocked_with {
-                target.pin = Some(pin);
+                target.pin = pin;
             }
             r
         }
@@ -532,18 +659,16 @@ async fn talk(
 #[derive(Clone, Copy)]
 struct Pins<'a> {
     saved: Option<&'a Pin>,
-    config: &'a Config,
 }
 
 impl Pins<'_> {
-    /// Saved PIN, PINs from the settings, then `defaults`; without repeats.
+    /// Saved PIN, then `defaults`; without repeats.
     fn ordered(&self, defaults: &[&str]) -> Vec<Pin, 8> {
         let mut out: Vec<Pin, 8> = Vec::new();
         let all = self
             .saved
             .map(|p| p.as_str())
             .into_iter()
-            .chain(self.config.pins.iter().map(|p| p.as_str()))
             .chain(defaults.iter().copied());
         for p in all {
             if out.iter().all(|q| q.as_str() != p)
@@ -568,7 +693,7 @@ fn on_data(state: &BatteryState, verify_only: bool) {
         state.cell_mv.len()
     );
     if !verify_only {
-        led::set(Status::Connected);
+        set_state(LinkState::Connected);
         crate::publish(state);
     }
 }
@@ -586,13 +711,14 @@ mod jbd {
     ///
     /// `Ok(true)`: unlocked, or the BMS says it has no password; reads should
     /// work now. `Ok(false)`: the module doesn't know the unlock commands
-    /// (older firmware). The working PIN is stored in `unlocked_with`.
+    /// (older firmware). `unlocked_with` becomes `Some(Some(pin))` with the
+    /// working PIN, or `Some(None)` when no PIN is needed.
     async fn unlock(
         link: &Link<'_>,
         listener: &mut Listener<'_>,
         mac: [u8; 6],
         pins: Pins<'_>,
-        unlocked_with: &mut Option<Pin>,
+        unlocked_with: &mut Option<Option<Pin>>,
     ) -> Result<bool, LinkError> {
         let mut answered = false;
         for (i, pin) in pins.ordered(&DEFAULT_PINS).iter().enumerate() {
@@ -618,6 +744,7 @@ mod jbd {
             match with_timeout(AUTH_TIMEOUT * 4, run).await {
                 Err(_) if !answered => {
                     info!("JBD: no answer to the unlock request, not a locked module");
+                    *unlocked_with = Some(None);
                     return Ok(false);
                 }
                 Err(_) => warn!("JBD: unlock timed out"),
@@ -627,11 +754,12 @@ mod jbd {
                     match outcome {
                         Outcome::NoPassword => {
                             info!("JBD: no password set");
+                            *unlocked_with = Some(None);
                             return Ok(true);
                         }
                         Outcome::Unlocked => {
                             info!("JBD: unlocked with PIN #{}", i + 1);
-                            *unlocked_with = Some(pin.clone());
+                            *unlocked_with = Some(Some(pin.clone()));
                             return Ok(true);
                         }
                         Outcome::WrongPin => info!("JBD: PIN #{} rejected", i + 1),
@@ -641,7 +769,7 @@ mod jbd {
             }
         }
         error!("JBD: the BMS is password protected and none of the PINs worked");
-        error!("JBD: put your PIN into the firmware with the web tool or `cargo xtask uf2 --pin`");
+        error!("JBD: enter the PIN in the setup web app (USB)");
         Err(LinkError::Locked)
     }
 
@@ -676,7 +804,7 @@ mod jbd {
         listener: &mut Listener<'_>,
         mac: [u8; 6],
         pins: Pins<'_>,
-        unlocked_with: &mut Option<Pin>,
+        unlocked_with: &mut Option<Option<Pin>>,
         verify_only: bool,
     ) -> Result<bool, LinkError> {
         let mut reasm = Reassembler::<128>::new();

@@ -165,10 +165,9 @@ The parser must accept any length ≥ the fixed part and ignore unknown trailing
   byte `0x17`, user PIN `0x18` and root password `0x1D`, each encrypted with
   the BMS's MAC and the random byte (`crates/bms-jbd/src/auth.rs`, after
   syssi/esphome-jbd-bms). **Implemented**: after two unanswered reads the
-  firmware tries the saved PIN, the up to 3 PINs in the image's settings
-  block (`crates/bms-config`, set with `cargo xtask uf2 --pin` or the web
-  tool in `tools/pin-tool`), then `123456`, `123123`, `000000`, and saves the
-  one that works with the pairing (record v2). **[verify]** on hardware.
+  firmware tries the PIN saved with the pairing (entered in the USB setup
+  app), then `123456`, `123123`, `000000`, and saves the one that works with
+  the pairing (record v2). **[verify]** on hardware.
 - **Finding the BMS automatically** (implemented in `crates/bms-ble` and
   `firmware/nrf52840/src/ble.rs`, for JBD and JK alike):
   1. Scan for 8 s. A device advertising service `0xFF00` is a JBD; one with
@@ -479,10 +478,10 @@ first with fake data, before any BMS work.
 | M4 | BLE link to JBD + auto-detect | Firmware finds the JBD by scan, saves its address, and streams live `BatteryState` over CDC logs. The factory-mode settings read was bench-tested first with the PC not on the pack, then enabled (or the fallback is used). **Code done (scan, pairing, polling; settings from `0x03` only, no factory mode); needs a hardware test** |
 | M5 | End-to-end | Live pack data with auto-derived chemistry, capacities, thresholds and strings shows in all three OSes. Estimator smoothing tuned |
 | M6 | Robustness | Reconnect, comms-lost, watchdog, protection → status flags, LED. 24 h soak without a stall |
-| M7 | Overrides (optional) | Settings are auto-detected. This adds overrides only (pick among several BMSes, CapacityMode, deadband), over a vendor-defined HID feature report with a small `tools/` CLI. Stored in flash (`sequential-storage`) |
+| M7 | Overrides (optional) | Settings are auto-detected. This adds overrides only (pick among several BMSes, CapacityMode, deadband). **Picking the BMS and its PIN is done: USB serial console (`crates/bms-console`) + the Web Serial setup app (`tools/setup-app`)** |
 | M8 | Isolated UART transport (optional) | Same data over wired UART through a digital isolator |
 | M9 | JK BMS (BLE) | `bms-jk` + source selection at runtime. **Code done (kind chosen from the advertisement and GATT service); needs a hardware test** |
-| M10 | Release | pid.codes PID, UF2 builds for the chosen board, user docs (flashing, udev rule). **Release workflow (per-target UF2s on tag) and the GitHub Pages web tool for PINs are done** |
+| M10 | Release | pid.codes PID, UF2 builds for the chosen board, user docs (flashing, udev rule). **Release workflow (per-target UF2s on tag) and the GitHub Pages setup app (pairing, live data, firmware install) are done** |
 
 M1 and M3 can run in parallel: M3 needs only a capture of BMS traffic.
 
