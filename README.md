@@ -1,6 +1,6 @@
 # BabelBMS
 
-BabelBMS turns a small ESP32-S3 board into a translator for your battery's BMS. It reads the BMS over Bluetooth (or, for JBD and older Daly boards, over a wired and isolated UART) and passes what it learns on:
+BabelBMS turns a small ESP32-S3 or ESP32-C3 board into a translator for your battery's BMS. It reads the BMS over Bluetooth (or, for JBD and older Daly boards, over a wired and isolated UART) and passes what it learns on:
 
 - **To your computer.** Plug the board in over USB and Windows shows the pack as a system battery, macOS and Linux (after a one-time UPower setup) as a UPS, with percentage, charging state, low-battery warnings and automatic shutdown. You choose when the computer is told it runs on the pack, or switch the battery off.
 - **To a VESC motor controller.** Wire it to the CAN bus and the VESC sees a VESC BMS, with cell voltages, current, temperatures and charge, and can limit current by them.
@@ -14,6 +14,7 @@ There is nothing to configure by hand. The board finds your BMS, pairs once and 
 ## What you need
 
 - An **ESP32-S3 SuperMini** board (4 MB flash), or an Espressif **ESP32-S3-DevKitC-1** (any flash size; plug into the port marked USB).
+- Or an **ESP32-C3 SuperMini** (4 MB flash) for the VESC side only: the C3 has no USB device support, so your computer sees no battery. Setup over USB and WiFi works the same.
 - A BMS with Bluetooth, one of:
   - **JBD** (also sold as Xiaoxiang or Jiabaida) with its Bluetooth module,
   - **JK** (Jikong) on firmware 10.x or newer, including the PB series,

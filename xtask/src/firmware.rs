@@ -1,7 +1,9 @@
-//! Firmware builds for the ESP32-S3 (`firmware/esp32s3`, its own workspace).
+//! Firmware builds for the ESP32-S3 and ESP32-C3 (`firmware/esp32`, its own
+//! workspace).
 //!
 //! The firmware needs Espressif's Rust fork (channel `esp`, Xtensa backend)
-//! and the Xtensa GCC linker. `espup` installs both and writes
+//! and the Xtensa GCC linker for the ESP32-S3; the ESP32-C3 (RISC-V) builds
+//! with the same toolchain and links with rust-lld. `espup` installs both and writes
 //! `~/export-esp.sh`, which puts the linker on `PATH`; every firmware cargo
 //! call here reads that file instead of asking you to `source` it.
 
@@ -14,10 +16,25 @@ use anyhow::{Context as _, bail};
 
 use crate::cmd::Cmd;
 
-pub const DIR: &str = "firmware/esp32s3";
+pub const DIR: &str = "firmware/esp32";
 const BIN: &str = "babel-bms";
-const RUST_TARGET: &str = "xtensa-esp32s3-none-elf";
-const CHIP: &str = "esp32s3";
+
+/// A chip the firmware builds for.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Chip {
+    /// espflash's and espup's name for it; also `chip` in `index.json`.
+    pub name: &'static str,
+    pub rust_target: &'static str,
+}
+
+pub const ESP32S3: Chip = Chip {
+    name: "esp32s3",
+    rust_target: "xtensa-esp32s3-none-elf",
+};
+pub const ESP32C3: Chip = Chip {
+    name: "esp32c3",
+    rust_target: "riscv32imc-unknown-none-elf",
+};
 /// The `esp` toolchain release `cargo xtask setup` installs (esp-rs/rust-build).
 const ESP_TOOLCHAIN: &str = "1.100.0.0";
 /// The flash layout (two OTA app slots, settings at the end of flash).
@@ -47,9 +64,10 @@ pub struct Board {
     /// 4 MB on every board (`partitions.csv`), so settings sit at the same
     /// place whatever the chip's size.
     pub flash_size: &'static str,
-    /// The firmware's Cargo feature that picks this board's pins
-    /// (`firmware/esp32s3/src/board.rs`).
+    /// The firmware's Cargo feature that picks this board's pins and chip
+    /// (`firmware/esp32/src/board.rs`).
     pub feature: &'static str,
+    pub chip: &'static Chip,
 }
 
 /// The first board is the default for `build`, `flash` and `image`.
@@ -59,18 +77,34 @@ pub const BOARDS: &[Board] = &[
         description: "ESP32-S3 SuperMini (4 MB flash), Bluetooth BMS, USB battery, VESC CAN",
         flash_size: "4mb",
         feature: "board-supermini",
+        chip: &ESP32S3,
     },
     Board {
         name: "esp32s3-devkitc",
         description: "ESP32-S3-DevKitC-1 (8 MB flash or more), Bluetooth BMS, USB battery, VESC CAN",
         flash_size: "8mb",
         feature: "board-devkitc",
+        chip: &ESP32S3,
+    },
+    Board {
+        name: "esp32c3-supermini",
+        description: "ESP32-C3 SuperMini (4 MB flash), Bluetooth BMS, VESC CAN, no USB battery",
+        flash_size: "4mb",
+        feature: "board-c3-supermini",
+        chip: &ESP32C3,
     },
 ];
 
-/// `--no-default-features --features <board>`: exactly one board's pins.
-pub fn board_args(board: &Board) -> [&'static str; 3] {
-    ["--no-default-features", "--features", board.feature]
+/// `--target <chip's target> --no-default-features --features <board>`:
+/// exactly one board's pins, built for its chip.
+pub fn board_args(board: &Board) -> [&'static str; 5] {
+    [
+        "--target",
+        board.chip.rust_target,
+        "--no-default-features",
+        "--features",
+        board.feature,
+    ]
 }
 
 fn home() -> Option<PathBuf> {
@@ -82,7 +116,7 @@ fn esp_env() -> anyhow::Result<Vec<(String, String)>> {
     let file = home()
         .map(|h| h.join("export-esp.sh"))
         .filter(|f| f.exists())
-        .context("the ESP32-S3 toolchain is not installed: run `cargo xtask setup`")?;
+        .context("the ESP32 toolchain is not installed: run `cargo xtask setup`")?;
     let text = fs::read_to_string(&file).with_context(|| format!("{}", file.display()))?;
     let home = home().unwrap_or_default();
     let mut path = env::var("PATH").unwrap_or_default();
@@ -136,23 +170,23 @@ pub fn fmt(repo: &Path, check: bool) -> anyhow::Result<()> {
     cmd.run()
 }
 
-pub fn elf(repo: &Path) -> PathBuf {
+pub fn elf(repo: &Path, board: &Board) -> PathBuf {
     repo.join(DIR)
         .join("target")
-        .join(RUST_TARGET)
+        .join(board.chip.rust_target)
         .join("release")
         .join(BIN)
 }
 
 /// Release build for one board; `BABEL_BMS_VERSION` (the release tag)
-/// passes through. Every board builds to the same ELF path, so use it
-/// before building the next.
+/// passes through. Every board of a chip builds to the same ELF path, so
+/// use it before building the next.
 pub fn build(repo: &Path, board: &Board) -> anyhow::Result<PathBuf> {
     cargo(repo)?
         .args(["build", "--release", "--locked"])
         .args(board_args(board))
         .run()?;
-    Ok(elf(repo))
+    Ok(elf(repo, board))
 }
 
 /// One image to write at offset 0: bootloader, partition table, app and
@@ -169,7 +203,13 @@ pub fn build(repo: &Path, board: &Board) -> anyhow::Result<PathBuf> {
 pub fn image(repo: &Path, board: &Board, out: &Path, bundle: Option<&[u8]>) -> anyhow::Result<()> {
     let elf = build(repo, board)?;
     Cmd::new("espflash", repo)
-        .args(["save-image", "--chip", CHIP, "--merge", "--skip-padding"])
+        .args([
+            "save-image",
+            "--chip",
+            board.chip.name,
+            "--merge",
+            "--skip-padding",
+        ])
         .args(["--flash-size", board.flash_size])
         .args(["--partition-table-offset", TABLE_OFFSET])
         .args([
@@ -264,7 +304,7 @@ pub fn find_board(name: Option<&str>) -> anyhow::Result<&'static Board> {
 pub fn flash(repo: &Path, board: &Board) -> anyhow::Result<()> {
     let elf = build(repo, board)?;
     Cmd::new("espflash", repo)
-        .args(["flash", "--chip", CHIP])
+        .args(["flash", "--chip", board.chip.name])
         .args(["--partition-table-offset", TABLE_OFFSET])
         .args([
             std::ffi::OsStr::new("--partition-table"),
@@ -344,7 +384,7 @@ fn index_json(repo: &str, server: &str, version: &str, boards: &[Board]) -> Stri
                 "    {{\"target\": {}, \"description\": {}, \"chip\": {}, \"offset\": 0, \"path\": {}}}",
                 json_str(b.name),
                 json_str(b.description),
-                json_str(CHIP),
+                json_str(b.chip.name),
                 json_str(&format!("firmware/{}", image_name(b))),
             )
         })
@@ -375,13 +415,15 @@ fn json_str(s: &str) -> String {
     out
 }
 
-/// Installs the Xtensa Rust toolchain and linker with espup.
+/// Installs the Xtensa Rust toolchain and linker with espup. The ESP32-C3
+/// needs nothing more: the `esp` toolchain builds RISC-V too (`build-std`)
+/// and rust-lld links it.
 pub fn setup(repo: &Path) -> anyhow::Result<()> {
     Cmd::new("espup", repo)
         .args([
             "install",
             "--targets",
-            CHIP,
+            ESP32S3.name,
             "--toolchain-version",
             ESP_TOOLCHAIN,
         ])
@@ -397,6 +439,7 @@ mod tests {
         description: "SuperMini",
         flash_size: "4mb",
         feature: "board-supermini",
+        chip: &ESP32S3,
     };
 
     #[test]
@@ -418,8 +461,8 @@ mod tests {
 
     #[test]
     fn board_names_are_unique_and_match_the_firmware() {
-        let board_rs = include_str!("../../firmware/esp32s3/src/board.rs");
-        let cargo = include_str!("../../firmware/esp32s3/Cargo.toml");
+        let board_rs = include_str!("../../firmware/esp32/src/board.rs");
+        let cargo = include_str!("../../firmware/esp32/Cargo.toml");
         for (i, b) in BOARDS.iter().enumerate() {
             assert!(
                 BOARDS.iter().skip(i + 1).all(|o| o.name != b.name),
@@ -437,9 +480,10 @@ mod tests {
                 b.feature
             );
             assert!(
-                cargo.contains(&format!("{} = []", b.feature)),
-                "{}",
-                b.feature
+                cargo.contains(&format!("{} = [\"{}\"]", b.feature, b.chip.name)),
+                "{} picks {}",
+                b.feature,
+                b.chip.name
             );
         }
     }

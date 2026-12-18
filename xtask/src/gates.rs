@@ -1,7 +1,7 @@
 //! The gates: `fix`, `check` (pre-commit) and `ci` (pre-push and CI).
 //!
 //! Three Cargo workspaces are checked: the host crates (root, with xtask),
-//! the firmware (`firmware/esp32s3`, `esp` toolchain) and the web app
+//! the firmware (`firmware/esp32`, `esp` toolchain) and the web app
 //! (`tools/web`, wasm32).
 
 use std::{path::Path, time::Instant};
@@ -58,7 +58,7 @@ const CHECK: &[(&str, Step)] = &[
             .run()
     }),
     ("clippy firmware", |r| {
-        // Every board: each picks its own pins (firmware/esp32s3/src/board.rs).
+        // Every board: each picks its own pins (firmware/esp32/src/board.rs).
         for b in firmware::BOARDS {
             firmware::cargo(r)?
                 .args(["clippy", "--release", "--locked"])

@@ -21,6 +21,7 @@ use esp_bootloader_esp_idf::partitions::{
     PartitionEntry, PartitionType,
 };
 use esp_hal::flash::Flash;
+#[cfg(feature = "esp32s3")]
 use hid_power::Settings as HidSettings;
 use onboard_web::crc32::Crc32;
 use onboard_web::update::{Layout, TABLE_LEN, TABLE_OFFSET};
@@ -49,7 +50,12 @@ enum Record {
     Wifi = 3,
     /// Bluetooth or wired UART, and the UART protocol.
     Link = 4,
-    /// What the computer is told (`hid_power::Settings`).
+    /// What the computer is told (`hid_power::Settings`). Unused on the
+    /// ESP32-C3, which has no USB battery; the sector stays reserved.
+    #[cfg_attr(
+        not(feature = "esp32s3"),
+        allow(dead_code, reason = "no USB battery on the ESP32-C3")
+    )]
     Hid = 5,
 }
 
@@ -210,6 +216,7 @@ impl Storage {
             app_len: app.len(),
             web_offset,
             web_len,
+            chip_id: crate::board::CHIP_ID,
         })
     }
 
@@ -306,12 +313,14 @@ impl Storage {
         ok
     }
 
+    #[cfg(feature = "esp32s3")]
     pub fn load_hid(&mut self) -> HidSettings {
         self.read::<{ HidSettings::LEN }>(Record::Hid)
             .and_then(|b| HidSettings::from_bytes(&b))
             .unwrap_or_default()
     }
 
+    #[cfg(feature = "esp32s3")]
     pub fn save_hid(&mut self, s: &HidSettings) -> bool {
         if self.load_hid() == *s {
             return true;

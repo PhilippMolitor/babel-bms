@@ -11,8 +11,14 @@ fn main() {
         .unwrap_or_else(|| format!("v{}", env!("CARGO_PKG_VERSION")));
     println!("cargo:rustc-env=BABEL_BMS_VERSION={version}");
 
-    linker_be_nice();
-    check_xtensa_linker_available();
+    // The ESP32-C3 (RISC-V) links with rust-lld; only Xtensa needs GCC.
+    let xtensa = std::env::var("TARGET")
+        .unwrap_or_default()
+        .starts_with("xtensa-");
+    linker_be_nice(xtensa);
+    if xtensa {
+        check_xtensa_linker_available();
+    }
     println!("cargo:rustc-link-arg=-Tdefmt.x");
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");
@@ -79,7 +85,7 @@ fn cargo_linker_env_var(target: &str) -> String {
     format!("CARGO_TARGET_{target}_LINKER")
 }
 
-fn linker_be_nice() {
+fn linker_be_nice(gcc: bool) {
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 {
         let kind = &args[1];
@@ -138,8 +144,10 @@ fn linker_be_nice() {
         std::process::exit(0);
     }
 
+    // GCC passes the option on to the linker; rust-lld takes it directly.
+    let prefix = if gcc { "-Wl," } else { "" };
     println!(
-        "cargo:rustc-link-arg=-Wl,--error-handling-script={}",
+        "cargo:rustc-link-arg={prefix}--error-handling-script={}",
         std::env::current_exe().unwrap().display()
     );
 }

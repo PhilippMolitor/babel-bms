@@ -92,7 +92,10 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         Some("image") => {
             let board = firmware::find_board(flag(rest, "--board")?)?;
             let out = flag(rest, "--out")?.map_or_else(
-                || firmware::elf(&repo).with_file_name(format!("babel-bms-{}.bin", board.name)),
+                || {
+                    firmware::elf(&repo, board)
+                        .with_file_name(format!("babel-bms-{}.bin", board.name))
+                },
                 PathBuf::from,
             );
             if rest.iter().any(|a| a == "--no-web") {

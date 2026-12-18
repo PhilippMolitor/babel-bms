@@ -71,6 +71,7 @@ pub(crate) fn board_label(target: &str) -> &str {
     match target {
         "esp32s3-supermini" => "ESP32-S3 SuperMini",
         "esp32s3-devkitc" => "ESP32-S3-DevKitC-1",
+        "esp32c3-supermini" => "ESP32-C3 SuperMini",
         other => other,
     }
 }

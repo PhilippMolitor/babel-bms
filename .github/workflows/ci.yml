@@ -66,7 +66,7 @@ jobs:
           workspaces: |
             . -> target
             tools/web -> target
-            firmware/esp32s3 -> target
+            firmware/esp32 -> target
           # Only main writes the cache, so a PR can never poison it; PRs restore main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false

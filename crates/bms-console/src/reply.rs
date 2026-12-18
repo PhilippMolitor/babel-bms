@@ -200,6 +200,10 @@ pub enum Reply {
         board: Name,
         /// The board sends its log with `LOG on=1` (older firmware doesn't).
         logs: bool,
+        /// The board shows the computer a USB battery and answers `HID`.
+        /// Boards without USB device support (ESP32-C3) don't; firmware
+        /// older than this field always did.
+        hid: bool,
     },
     Status(Status),
     /// A BMS seen during `SCAN`.
@@ -248,6 +252,7 @@ impl Reply {
                 link,
                 board,
                 logs,
+                hid,
             } => {
                 w.write_str("HELLO version=")?;
                 encode_into(w, version)?;
@@ -255,7 +260,7 @@ impl Reply {
                 encode_into(w, link)?;
                 w.write_str(" board=")?;
                 encode_into(w, board)?;
-                write!(w, " logs={}", *logs as u8)
+                write!(w, " logs={} hid={}", *logs as u8, *hid as u8)
             }
             Self::Status(s) => {
                 write!(w, "STATUS state={}", s.state.as_str())?;
@@ -359,6 +364,8 @@ impl Reply {
                 // Older firmware sends no board; it was SuperMini only.
                 board: arg(l, "board").and_then(decode).unwrap_or_default(),
                 logs: arg(l, "logs").and_then(parse_bool).unwrap_or(false),
+                // Older firmware ran only on boards with the USB battery.
+                hid: arg(l, "hid").and_then(parse_bool).unwrap_or(true),
             },
             "STATUS" => Self::Status(Status {
                 state: LinkState::parse(arg(l, "state")?)?,

@@ -78,7 +78,7 @@ pub type Controller = ExternalController<BleConnector<'static>, HCI_SLOTS>;
 type BleStack = Stack<'static, Controller, DefaultPacketPool>;
 type Client<'a> = GattClient<'a, Controller, DefaultPacketPool, 8>;
 
-/// Starts the ESP32-S3's Bluetooth controller.
+/// Starts the chip's Bluetooth controller.
 pub fn init(bt: esp_hal::peripherals::BT<'static>) -> Controller {
     let connector = match BleConnector::new(bt, Default::default()) {
         Ok(c) => c,

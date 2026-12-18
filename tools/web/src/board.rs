@@ -21,6 +21,7 @@ extern "C" {
         on_close: &Closure<dyn FnMut()>,
         app_filters: &str,
         download_filters: &str,
+        shared_filters: &str,
     ) -> Board;
     #[wasm_bindgen(method, catch)]
     pub(crate) async fn open(this: &Board, reuse: bool) -> Result<JsValue, JsValue>;

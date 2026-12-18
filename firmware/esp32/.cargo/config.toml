@@ -1,0 +1,23 @@
+# Keep compilation settings here and runtime settings in `esp-config.toml`.
+include = ["esp-config.toml"]
+
+[build]
+# The default board's chip (ESP32-S3). xtask passes `--target` per board;
+# the ESP32-C3 boards build for riscv32imc-unknown-none-elf.
+target = "xtensa-esp32s3-none-elf"
+
+[target.riscv32imc-unknown-none-elf]
+runner = "espflash flash --chip esp32c3 --partition-table partitions.csv --log-format defmt"
+# Backtraces on a panic need frame pointers on RISC-V (esp-backtrace).
+rustflags = ["-C", "force-frame-pointers"]
+
+[target.xtensa-esp32s3-none-elf]
+# Flash over USB and show the logs (UART0 needs a USB-serial adapter on
+# GPIO43; without one use `espflash flash` only). Or flash from the web app.
+runner = "espflash flash --chip esp32s3 --partition-table partitions.csv --log-format defmt"
+# --no-warn-rwx-segments: the ESP32-S3 runs code from IRAM, which the
+# linker script maps read-write-execute on purpose.
+rustflags = ["-C", "link-arg=-nostartfiles", "-C", "link-arg=-Wl,--no-warn-rwx-segments"]
+
+[unstable]
+build-std = ["alloc", "core"]

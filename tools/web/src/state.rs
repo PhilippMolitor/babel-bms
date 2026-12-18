@@ -105,7 +105,13 @@ impl Ui {
                 link,
                 board,
                 logs,
+                hid,
             } => {
+                // Boards without the USB battery (ESP32-C3) answer `HID`
+                // with an error; don't ask them.
+                if hid {
+                    send(Command::Hid(HidUpdate::default()));
+                }
                 if logs {
                     // The board sends the lines it kept first: start afresh.
                     self.logs.set(Vec::new());
@@ -176,6 +182,7 @@ impl Ui {
             &on_close,
             &usb::filters_json(&usb::APP),
             &usb::filters_json(&usb::DOWNLOAD),
+            &usb::filters_json(&usb::SHARED),
         );
         // The board lives as long as the page; so do its callbacks.
         on_line.forget();
@@ -203,7 +210,6 @@ impl Ui {
         send(Command::Can(CanUpdate::default()));
         send(Command::Wifi(WifiUpdate::default()));
         send(Command::Link(LinkUpdate::default()));
-        send(Command::Hid(HidUpdate::default()));
         TimeoutFuture::new(1500).await;
         if self.conn.get_untracked() == Conn::Connecting {
             self.conn.set(Conn::Silent);
