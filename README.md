@@ -13,7 +13,7 @@ There is nothing to configure by hand. The board finds your BMS, pairs once and 
 
 ## What you need
 
-- An **ESP32-S3 SuperMini** board (4 MB flash).
+- An **ESP32-S3 SuperMini** board (4 MB flash), or an Espressif **ESP32-S3-DevKitC-1** (any flash size; plug into the port marked USB).
 - A BMS with Bluetooth, one of:
   - **JBD** (also sold as Xiaoxiang or Jiabaida) with its Bluetooth module,
   - **JK** (Jikong) on firmware 10.x or newer, including the PB series,

@@ -12,7 +12,7 @@
 //!
 //! | Line | Does |
 //! |---|---|
-//! | `HELLO` | → `HELLO version=.. link=ble\|uart logs=1` (`logs=1`: it knows `LOG`) |
+//! | `HELLO` | → `HELLO version=.. link=ble\|uart board=esp32s3-supermini logs=1` (`logs=1`: it knows `LOG`) |
 //! | `STATUS` | → `STATUS ..` (also sent on every change) |
 //! | `SCAN secs=8` | scan for BMSes: one `DEV ..` per BMS, then `SCAN count=N` |
 //! | `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456` | connect, unlock, read once; on success save → `PAIR ok=1 ..` or `PAIR ok=0 reason=..` |
@@ -187,21 +187,27 @@ mod tests {
     }
 
     #[test]
+    fn hello_from_firmware_without_a_board() {
+        assert_eq!(
+            Reply::parse("HELLO version=v0.1.0 link=ble"),
+            Some(Reply::Hello {
+                version: Name::try_from("v0.1.0").unwrap(),
+                link: Name::try_from("ble").unwrap(),
+                board: Name::new(),
+                // Nor `logs=`: it doesn't know `LOG`.
+                logs: false,
+            })
+        );
+    }
+
+    #[test]
     fn replies() {
         roundtrip_reply(Reply::Hello {
             version: Name::try_from("v0.3.0").unwrap(),
             link: Name::try_from("ble").unwrap(),
+            board: Name::try_from("esp32s3-devkitc").unwrap(),
             logs: true,
         });
-        // Firmware from before `LOG` doesn't say `logs=`.
-        assert_eq!(
-            Reply::parse("HELLO version=v0.0.1 link=ble"),
-            Some(Reply::Hello {
-                version: Name::try_from("v0.0.1").unwrap(),
-                link: Name::try_from("ble").unwrap(),
-                logs: false,
-            })
-        );
         roundtrip_reply(Reply::Log(LogLine {
             ms: 123_456,
             level: Level::Warn,

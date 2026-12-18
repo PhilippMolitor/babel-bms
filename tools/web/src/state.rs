@@ -19,6 +19,8 @@ pub(crate) enum Conn {
     Connected {
         version: String,
         link: String,
+        /// The board the firmware runs on, such as `esp32s3-supermini`.
+        board: String,
         /// The firmware sends its log (`LOG on=1`).
         logs: bool,
     },
@@ -88,6 +90,7 @@ impl Ui {
             Reply::Hello {
                 version,
                 link,
+                board,
                 logs,
             } => {
                 if logs {
@@ -98,6 +101,7 @@ impl Ui {
                 self.conn.set(Conn::Connected {
                     version: version.to_string(),
                     link: link.to_string(),
+                    board: crate::firmware::board_or_legacy(&board).to_string(),
                     logs,
                 })
             }

@@ -186,6 +186,9 @@ pub enum Reply {
     Hello {
         version: Name,
         link: Name,
+        /// The board the firmware was built for (`esp32s3-supermini`);
+        /// empty from firmware older than this field.
+        board: Name,
         /// The board sends its log with `LOG on=1` (older firmware doesn't).
         logs: bool,
     },
@@ -232,12 +235,15 @@ impl Reply {
             Self::Hello {
                 version,
                 link,
+                board,
                 logs,
             } => {
                 w.write_str("HELLO version=")?;
                 encode_into(w, version)?;
                 w.write_str(" link=")?;
                 encode_into(w, link)?;
+                w.write_str(" board=")?;
+                encode_into(w, board)?;
                 write!(w, " logs={}", *logs as u8)
             }
             Self::Status(s) => {
@@ -324,6 +330,8 @@ impl Reply {
             "HELLO" => Self::Hello {
                 version: decode(arg(l, "version")?)?,
                 link: decode(arg(l, "link")?)?,
+                // Older firmware sends no board; it was SuperMini only.
+                board: arg(l, "board").and_then(decode).unwrap_or_default(),
                 logs: arg(l, "logs").and_then(parse_bool).unwrap_or(false),
             },
             "STATUS" => Self::Status(Status {

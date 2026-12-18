@@ -1,4 +1,5 @@
-//! BabelBMS firmware for the ESP32-S3 SuperMini.
+//! BabelBMS firmware for ESP32-S3 boards (the SuperMini and the
+//! ESP32-S3-DevKitC-1, see `board.rs`).
 //!
 //! Reads a JBD, JK, Daly or ANT BMS over Bluetooth and
 //! - presents it to the computer as a USB HID Power Device (battery), and
@@ -17,16 +18,16 @@
 //! served by the board itself, firmware updates included (`wifi.rs`,
 //! `web.rs`).
 //!
-//! Pins (ESP32-S3 SuperMini):
+//! Pins (both boards, except the LED):
 //!
 //! | Pin | Use |
 //! |---|---|
-//! | GPIO19 / GPIO20 | USB D- / D+ (the USB-C port) |
+//! | GPIO19 / GPIO20 | USB D- / D+ (the SuperMini's USB-C port, the DevKitC-1's port marked USB) |
 //! | GPIO4 | CAN TX → SN65HVD230 D (TXD) |
 //! | GPIO5 | CAN RX ← SN65HVD230 R (RXD) |
-//! | GPIO48 | WS2812 status LED |
+//! | GPIO48 (SuperMini), GPIO38 (DevKitC-1) | WS2812 status LED |
 //! | GPIO0 | BOOT button: hold 3 s to forget the BMS |
-//! | GPIO43 | UART0 TX: debug log (defmt, 115200 baud) |
+//! | GPIO43 | UART0 TX: debug log (defmt, 115200 baud; the DevKitC-1's port marked UART) |
 #![no_std]
 #![no_main]
 // picoserve names its router type through `impl Trait` in an associated type.
@@ -37,6 +38,7 @@
 )]
 
 mod ble;
+mod board;
 mod boot;
 mod can;
 mod console;
@@ -139,7 +141,9 @@ async fn main(spawner: Spawner) -> ! {
     let hotspot = onboard_web::boots::hotspot(quick_boots);
     info!("quick boots before this one: {}", quick_boots);
 
-    spawner.spawn(led::led_task(p.RMT, p.RMT_CH0, p.GPIO48).unwrap_or_else(spawn_failed));
+    spawner.spawn(
+        led::led_task(p.RMT, p.RMT_CH0, board::led_pin!(p).into()).unwrap_or_else(spawn_failed),
+    );
     spawner.spawn(led::button_task(p.GPIO0).unwrap_or_else(spawn_failed));
     let controller = ble::init(p.BT);
     spawner.spawn(ble::ble_task(controller).unwrap_or_else(spawn_failed));

@@ -1,6 +1,6 @@
 //! Status LED and the BOOT button.
 //!
-//! The ESP32-S3 SuperMini has a WS2812 RGB LED on GPIO48, driven by the RMT:
+//! Both boards have a WS2812 RGB LED (pin in `board.rs`), driven by the RMT:
 //!
 //! | LED | Meaning |
 //! |---|---|
@@ -20,8 +20,8 @@ use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::log::{info, warn};
 use embassy_time::{Duration, Instant, Timer};
-use esp_hal::gpio::{Input, InputConfig, Level, Pull};
-use esp_hal::peripherals::{GPIO0, GPIO48, RMT, RMT_CH0};
+use esp_hal::gpio::{AnyPin, Input, InputConfig, Level, Pull};
+use esp_hal::peripherals::{GPIO0, RMT, RMT_CH0};
 use esp_hal::rmt::{PulseCode, Rmt, RmtConfig, TxConfig};
 use esp_hal::time::Rate;
 
@@ -86,7 +86,7 @@ const CYAN: (u8, u8, u8) = (0, 14, 14);
 const PURPLE: (u8, u8, u8) = (16, 0, 20);
 
 #[embassy_executor::task]
-pub async fn led_task(rmt: RMT<'static>, ch: RMT_CH0<'static>, pin: GPIO48<'static>) {
+pub async fn led_task(rmt: RMT<'static>, ch: RMT_CH0<'static>, pin: AnyPin<'static>) {
     let rmt = match Rmt::new(rmt, RmtConfig::default()) {
         Ok(r) => r,
         Err(e) => return warn!("LED: RMT init failed: {}", e),
