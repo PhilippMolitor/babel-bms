@@ -1,0 +1,16 @@
+# Keep compilation settings here and runtime settings in `esp-config.toml`.
+include = ["esp-config.toml"]
+
+[build]
+target = "xtensa-esp32s3-none-elf"
+# --no-warn-rwx-segments: the ESP32-S3 runs code from IRAM, which the
+# linker script maps read-write-execute on purpose.
+rustflags = ["-C", "link-arg=-nostartfiles", "-C", "link-arg=-Wl,--no-warn-rwx-segments"]
+
+[target.xtensa-esp32s3-none-elf]
+# Flash over USB and show the logs (UART0 needs a USB-serial adapter on
+# GPIO43; without one use `espflash flash` only). Or flash from the web app.
+runner = "espflash flash --chip esp32s3 --partition-table partitions.csv --log-format defmt"
+
+[unstable]
+build-std = ["alloc", "core"]

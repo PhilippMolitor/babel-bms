@@ -1,0 +1,27 @@
+# Pitfalls
+
+Mistakes made once, so they aren't made twice. Add one when something cost time.
+
+## Flash and updates
+
+- **A merged image overwrites everything below the end of the app.** `espflash save-image --merge` fills the gaps between bootloader, partition table and app with `0xFF`. With the default ESP-IDF layout the `nvs` partition sits at `0x9000`, inside that range, so every USB update erased the pairing and CAN settings. `partitions.csv` puts settings at the end of flash instead. The same erase is useful for `otadata`: a USB update always boots `ota_0`.
+- **Pass the partition table everywhere.** `espflash flash` and `save-image` fall back to the default table without `--partition-table`. The cargo runner and xtask both pass `partitions.csv`.
+- **The board's own USB is not the ROM's.** BabelBMS runs USB through the OTG peripheral (VID `0x1209`). Download mode is the ROM's USB-Serial-JTAG (VID `0x303A`, PID `0x1001`), a different device: the browser needs a second port pick, from a click.
+
+## Toolchain
+
+- **Firmware cargo calls inherit the host toolchain.** `cargo xtask` runs under rustup with `RUSTUP_TOOLCHAIN` set, which overrides the firmware's `rust-toolchain.toml` (`esp`). xtask removes it, and `CARGO`, `RUSTC`, `RUSTDOC`, before calling cargo in `firmware/esp32s3`.
+- **espup asks the GitHub API for releases** and hits the anonymous rate limit on shared runners. Set `GITHUB_TOKEN` (CI does). Behind a proxy that blocks the API, install `esp-rs/rust-build` and `espressif/crosstool-NG` release assets by hand and write `~/export-esp.sh`.
+- **DRAM is tight.** The reclaimed heap after the bootloader is smaller than it looks: 72 KiB overflowed `dram2_seg`. The firmware uses 64 KiB reclaimed plus 16 KiB regular heap.
+
+## CAN and VESC
+
+- **No ACK means the frame never completes.** With nothing else on the bus (or a wrong bitrate) TWAI goes error-passive and `transmit_async` returns `TransmissionAborted`. That is the "no-ack" bus state, not a firmware bug.
+- **VESC forgets BMS data after 2 s** (`MAX_CAN_AGE_SEC`). Send at 1 Hz or faster; the default is 10 Hz.
+- **VESC current is positive when discharging**, the opposite of `BatteryState::current_ma`.
+- **Current limits come from `SOC_SOH_TEMP_STAT`.** Without cell voltages the frame is meaningless, so it is not sent until cells are known.
+
+## BMS
+
+- **JBD UART ground is the pack's B-.** If the pack also powers the computer, a wired UART link bypasses the low-side FETs. Prefer Bluetooth, or isolate the UART.
+- **A BMS takes one Bluetooth connection.** The phone app holding it looks like "the BMS doesn't answer".

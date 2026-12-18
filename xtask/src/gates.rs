@@ -1,0 +1,203 @@
+//! The gates: `fix`, `check` (pre-commit) and `ci` (pre-push and CI).
+//!
+//! Three Cargo workspaces are checked: the host crates (root, with xtask),
+//! the firmware (`firmware/esp32s3`, `esp` toolchain) and the web app
+//! (`tools/web`, wasm32).
+
+use std::{path::Path, time::Instant};
+
+use anyhow::{Context as _, bail};
+
+use crate::{cmd::Cmd, firmware};
+
+pub const WEB: &str = "tools/web";
+
+type Step = fn(&Path) -> anyhow::Result<()>;
+
+/// rustfmt and TOML formatting, in place.
+pub fn fix(repo: &Path) -> anyhow::Result<()> {
+    run_steps(
+        repo,
+        &[
+            ("rustfmt", |r| {
+                Cmd::new("cargo", r).args(["fmt", "--all"]).run()?;
+                Cmd::new("cargo", &r.join(WEB)).args(["fmt"]).run()?;
+                firmware::fmt(r, false)
+            }),
+            ("toml", |r| Cmd::new("tombi", r).args(["format"]).run()),
+        ],
+    )
+}
+
+const CHECK: &[(&str, Step)] = &[
+    ("rustfmt", |r| {
+        Cmd::new("cargo", r)
+            .args(["fmt", "--all", "--check"])
+            .run()?;
+        Cmd::new("cargo", &r.join(WEB))
+            .args(["fmt", "--check"])
+            .run()?;
+        firmware::fmt(r, true)
+    }),
+    ("toml", |r| {
+        Cmd::new("tombi", r).args(["format", "--check"]).run()?;
+        Cmd::new("tombi", r).args(["lint"]).run()
+    }),
+    ("typos", |r| Cmd::new("typos", r).run()),
+    ("actionlint", |r| Cmd::new("actionlint", r).run()),
+    ("markers", markers),
+    ("clippy host", |r| {
+        Cmd::new("cargo", r)
+            .args(["clippy", "--workspace", "--all-targets", "--locked", "--"])
+            .args(["-D", "warnings"])
+            .run()
+    }),
+    ("clippy web", |r| {
+        Cmd::new("cargo", &r.join(WEB))
+            .args(["clippy", "--locked", "--", "-D", "warnings"])
+            .run()
+    }),
+    ("clippy firmware", |r| {
+        firmware::cargo(r)?
+            .args(["clippy", "--release", "--locked", "--", "-D", "warnings"])
+            .run()
+    }),
+];
+
+const CI_EXTRA: &[(&str, Step)] = &[
+    ("tests", |r| {
+        Cmd::new("cargo", r)
+            .args(["nextest", "run", "--workspace", "--locked"])
+            .args([
+                "--profile",
+                if crate::cmd::on_ci() { "ci" } else { "default" },
+            ])
+            .run()
+    }),
+    ("web tests", |r| {
+        // The web app builds for wasm32 by default; its tests run on the host.
+        let host = Cmd::new("rustc", r).args(["-vV"]).read()?;
+        let host = host
+            .lines()
+            .find_map(|l| l.strip_prefix("host: "))
+            .context("rustc -vV names no host")?
+            .to_owned();
+        Cmd::new("cargo", &r.join(WEB))
+            .args(["test", "--locked", "--target", &host])
+            .run()
+    }),
+    ("doctests", |r| {
+        Cmd::new("cargo", r)
+            .args(["test", "--workspace", "--doc", "--locked"])
+            .run()
+    }),
+    ("no_std", |r| {
+        // The shared crates must build for a bare-metal target (and the
+        // firmware's Xtensa one, which the firmware build covers).
+        Cmd::new("cargo", r)
+            .args(["build", "--locked", "--target", "thumbv7em-none-eabihf"])
+            .args([
+                "-p", "bms-core", "-p", "bms-jbd", "-p", "bms-jk", "-p", "bms-ble",
+            ])
+            .args(["-p", "bms-console", "-p", "hid-power", "-p", "vesc-can"])
+            .run()
+    }),
+    ("deny", |r| {
+        Cmd::new("cargo", r)
+            .args(["deny", "--locked", "check"])
+            .run()?;
+        Cmd::new("cargo", &r.join(WEB))
+            .args(["deny", "--locked", "check"])
+            .run()?;
+        firmware::cargo(r)?
+            .args(["deny", "--locked", "check"])
+            .run()
+    }),
+    ("shear", |r| {
+        Cmd::new("cargo", r).args(["shear"]).run()?;
+        Cmd::new("cargo", &r.join(WEB)).args(["shear"]).run()?;
+        Cmd::new("cargo", &r.join(firmware::DIR))
+            .args(["shear"])
+            .run()
+    }),
+    ("firmware", |r| firmware::build(r).map(|_| ())),
+];
+
+/// The fast gate the pre-commit hook runs.
+pub fn check(repo: &Path) -> anyhow::Result<()> {
+    run_steps(repo, CHECK)
+}
+
+/// `check`, then tests, dependency policy and the firmware build: the
+/// pre-push hook and CI.
+pub fn ci(repo: &Path) -> anyhow::Result<()> {
+    let steps: Vec<_> = CHECK.iter().chain(CI_EXTRA).copied().collect();
+    run_steps(repo, &steps)
+}
+
+/// No unfinished-work markers in tracked files: open work goes to
+/// `docs/backlog.md` with an id (AGENTS.md).
+fn markers(repo: &Path) -> anyhow::Result<()> {
+    // Spelled in pieces so this file does not match itself.
+    let words = [
+        concat!("TO", "DO"),
+        concat!("FIX", "ME"),
+        concat!("X", "XX"),
+    ];
+    let files = Cmd::new("git", repo).args(["ls-files"]).read()?;
+    let mut findings = Vec::new();
+    // Vendored third-party code is kept byte for byte as upstream ships it.
+    for file in files.lines().filter(|f| !f.contains("/vendor/")) {
+        let Ok(text) = std::fs::read_to_string(repo.join(file)) else {
+            continue; // binary or deleted
+        };
+        for (n, line) in text.lines().enumerate() {
+            if words.iter().any(|w| line.contains(w)) {
+                findings.push(format!("{file}:{}: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    report("markers (use docs/backlog.md)", &findings)
+}
+
+/// Runs `steps` in order, stops at the first failure, and prints a timed summary.
+fn run_steps(repo: &Path, steps: &[(&str, Step)]) -> anyhow::Result<()> {
+    let started = Instant::now();
+    let mut done = Vec::new();
+    for (name, step) in steps {
+        eprintln!("\n== {name}");
+        let t = Instant::now();
+        let result = step(repo);
+        done.push((*name, result.is_ok(), t.elapsed()));
+        if let Err(err) = result {
+            summary(&done);
+            return Err(err.context(format!("step `{name}` failed")));
+        }
+    }
+    summary(&done);
+    eprintln!(
+        "all {} steps passed in {:.1?}",
+        done.len(),
+        started.elapsed()
+    );
+    Ok(())
+}
+
+fn summary(done: &[(&str, bool, std::time::Duration)]) {
+    eprintln!("\n== summary");
+    for (name, ok, took) in done {
+        eprintln!(
+            "{:>4}  {name:<18} {took:>8.1?}",
+            if *ok { "ok" } else { "FAIL" }
+        );
+    }
+}
+
+/// Fails with every finding listed, or prints a one-line pass.
+pub fn report(what: &str, findings: &[String]) -> anyhow::Result<()> {
+    if findings.is_empty() {
+        eprintln!("{what}: ok");
+        return Ok(());
+    }
+    bail!("{what}:\n  {}", findings.join("\n  "))
+}

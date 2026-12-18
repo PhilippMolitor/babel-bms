@@ -1,13 +1,13 @@
 [package]
 name = "xtask"
-description = "Repository automation: build firmware for each board and package it as UF2"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+description = "Repository automation: every gate and firmware build runs through `cargo xtask` (AGENTS.md)"
 publish.workspace = true
 
 [dependencies]
-object = { version = "0.37", default-features = false, features = ["read_core", "elf", "std"] }
+anyhow = "1"
 
 [lints]
 workspace = true

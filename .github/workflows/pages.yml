@@ -1,17 +1,17 @@
-name: Web tool (GitHub Pages)
-
-# Builds tools/setup-app with Trunk and publishes it, together with the
-# firmware files of every GitHub Release, to GitHub Pages.
+# Builds the web app (tools/web) with Trunk and publishes it, together with the
+# firmware images of every GitHub Release, to GitHub Pages.
 # One-time setup: Settings > Pages > Source: "GitHub Actions".
+name: pages
 
 on:
   push:
     branches: [main]
     paths:
-      - "tools/setup-app/**"
+      - "tools/web/**"
       - "crates/bms-console/**"
       - "crates/bms-ble/**"
       - "crates/bms-core/**"
+      - "crates/vesc-can/**"
       - ".github/workflows/pages.yml"
   # Also started by release.yml after each release.
   workflow_dispatch:
@@ -27,33 +27,32 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  TRUNK_VERSION: v0.21.14
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - run: rustup show active-toolchain || rustup toolchain install
-      - run: rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          workspaces: tools/setup-app -> target
-      - name: Install Trunk
-        run: |
-          curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar xz -C /usr/local/bin trunk
-          trunk --version
+          persist-credentials: false
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          cache: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/web -> target
       - name: Mirror firmware from GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/setup-app/scripts/mirror_releases.py tools/setup-app/public/firmware
+        run: python3 tools/web/scripts/mirror_releases.py tools/web/public/firmware
       - name: Build
-        working-directory: tools/setup-app
+        working-directory: tools/web
         run: trunk build --release
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: tools/setup-app/dist
+          path: tools/web/dist
 
   deploy:
     needs: build

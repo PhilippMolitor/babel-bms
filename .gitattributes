@@ -1,0 +1,6 @@
+# LF in the repo on every OS: rustfmt and the hooks compare bytes, and Windows checks out
+# with autocrlf otherwise.
+* text=auto eol=lf
+*.png binary
+*.bin binary
+*.uf2 binary

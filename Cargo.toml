@@ -8,24 +8,23 @@ exclude = ["firmware/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
-repository = "https://github.com/PhilippMolitor/bms-hid"
+rust-version = "1.100"
+repository = "https://github.com/PhilippMolitor/babel-bms"
 publish = false
 
 [workspace.dependencies]
-bms-core = { path = "crates/bms-core" }
 bms-ble = { path = "crates/bms-ble" }
-bms-console = { path = "crates/bms-console" }
+bms-core = { path = "crates/bms-core" }
 bms-jbd = { path = "crates/bms-jbd" }
 bms-jk = { path = "crates/bms-jk" }
-hid-power = { path = "crates/hid-power" }
+vesc-can = { path = "crates/vesc-can" }
 
 defmt = "1.0"
 heapless = "0.9"
 
-[workspace.lints.rust]
-unsafe_code = "forbid"
-missing_debug_implementations = "warn"
-
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+unsafe_code = "forbid"

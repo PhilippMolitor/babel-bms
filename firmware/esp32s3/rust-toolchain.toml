@@ -1,0 +1,3 @@
+[toolchain]
+# Espressif's Rust fork with the Xtensa backend; install with `espup install`.
+channel = "esp"

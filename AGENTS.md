@@ -1,0 +1,65 @@
+# BabelBMS agent notes
+
+Entry point for agents and contributors. Hard rules are here; load the rest as the task needs it.
+
+BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 board that reads a battery management system (JBD or JK, over Bluetooth) and translates it: to the computer as a USB HID Power Device (the OS shows a battery), and to a VESC motor controller as a VESC BMS on CAN. A web app (`tools/web`) sets the board up over USB.
+
+## Where to read next
+
+| Task | Read |
+| --- | --- |
+| What the project does, setup, flashing, the web app | `README.md` |
+| Roadmap, protocol research, HID mapping, OS behaviour | `docs/PLAN.md` |
+| Wiring the board: pins, CAN transceiver, LED | `docs/wiring.md` |
+| Mistakes already made once | `docs/pitfalls.md` |
+| Later work, with ids and complexity | `docs/backlog.md` |
+| The setup line protocol (USB serial) | `crates/bms-console/src/lib.rs` |
+| VESC CAN packets and how a BMS maps onto them | `crates/vesc-can/src/lib.rs` |
+| Firmware pins, tasks, flash layout | `firmware/esp32s3/src/main.rs`, `firmware/esp32s3/partitions.csv` |
+
+## Layout
+
+- `crates/*`: `no_std` logic, tested on the host. One generic `bms_core::BatteryState`; each BMS crate fills it, each output (`hid-power`, `vesc-can`) reads it. A new BMS or output touches only its own crate plus the wiring in the firmware.
+- `firmware/esp32s3`: its own Cargo workspace on the `esp` toolchain (Xtensa). Boards are listed in `xtask/src/firmware.rs` (`BOARDS`); a new board (the S3 DevKit is next) is a row there plus its pins.
+- `tools/web`: its own workspace, Leptos CSR on wasm32, built with Trunk.
+- `xtask`: every gate and build command.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `mise install` | Installs every pinned tool (`mise.toml`) and the git hooks (lefthook). Host Rust comes from `rust-toolchain.toml` |
+| `cargo xtask setup` | Installs the Xtensa Rust toolchain and linker (espup); writes `~/export-esp.sh`, which xtask reads by itself |
+| `cargo xtask fix` | rustfmt (all three workspaces) and TOML format, in place |
+| `cargo xtask check` | Fast gate: rustfmt, TOML format and lint, typos, actionlint, backlog markers, clippy `-D warnings` for host, web and firmware. Pre-commit runs `fix` then `check` |
+| `cargo xtask ci` | `check` plus nextest, web tests, doctests, the `no_std` build, cargo-deny, cargo-shear and the firmware release build. Pre-push and CI run it |
+| `cargo xtask build` / `flash` | Firmware release build; build and flash over USB with espflash (board in download mode) |
+| `cargo xtask image [--board <b>] [--out <f>]` | One merged image to write at offset 0, as the web app does |
+| `cargo xtask dist [--out <dir>]` | Every board's image and `targets.json`, as for a release |
+| `cargo xtask boards` | The boards a release ships images for |
+| `cargo xtask commit-msg <file>` / `commits <range>` | The commit convention for one message (hook) or a range (CI on pull requests) |
+| `cd tools/web && trunk serve` | The web app on http://localhost:8080 |
+
+Run cargo with `--locked` in automation. Never edit `Cargo.lock` by hand.
+
+## Hard rules
+
+1. **Never crash on input.** Bytes from the BMS, the CAN bus and the USB console are hostile: `get()`, checked or saturating arithmetic, bounded buffers, no `unwrap` outside tests.
+2. **Fail safe.** When BMS data is stale, stop claiming it: the HID battery reports absent and CAN telemetry stops, so the VESC acts as if no BMS were attached. Never send made-up values.
+3. **Logic in `no_std` crates, tested on the host.** The firmware wires tasks together; protocol and encoding live in `crates/*` with tests.
+4. **Every bug fix has a test that fails without the fix.**
+5. **Verify, don't guess. Report only what ran.** Say what was tested on hardware and what wasn't.
+6. **Guards say why.** A lint, config line or `allow` carries a comment saying what it prevents.
+7. **Unfinished work goes to `docs/backlog.md`** with an id. No marker comments; `cargo xtask check` refuses them.
+8. **Docs move with code.** If a change makes `README.md`, `AGENTS.md` or `docs/` wrong, fix it in the same change.
+9. **Flash layout is a contract.** Settings live at the end of flash (`partitions.csv`) so USB updates, which write from offset 0, keep them. Changing offsets needs a migration and a backlog note.
+10. **Done means `cargo xtask ci` exits 0.**
+11. **No agent attribution** in commits, PRs, code or docs.
+
+## Stop and ask only about
+
+Licensing outside the `deny.toml` allowlist, releases and tags, secrets, destructive git, USB VID/PID changes, and the flash layout. Otherwise keep working.
+
+## Commits
+
+Imperative subject in plain English, no type prefix (`Add JK cell count detection`). Add the backlog id when there is one. Body says why. The `commit-msg` hook runs `cargo xtask commit-msg`: capital imperative subject of at most 72 characters without a period or type prefix, a blank line, a body, no agent attribution.

@@ -1,160 +1,96 @@
-# bms-hid
+# BabelBMS
 
-Rust firmware that reads a battery management system (BMS) and presents the
-pack to a computer as a USB HID Power Device, so the operating system shows
-it like an internal battery: percentage, charging state, time remaining, and
-low-battery warnings and shutdown.
+Firmware for a small ESP32-S3 board that reads your battery management system (BMS) over Bluetooth and translates it for whatever the pack powers:
 
-Supported BMSes, over Bluetooth, on an nRF52840 board:
+- **Computer:** over USB the board is an HID Power Device, so Windows, macOS and Linux show the pack like a built-in battery: percentage, charging, time remaining, low-battery warnings and shutdown.
+- **VESC motor controller:** on the CAN bus the board behaves like a VESC BMS, so the controller sees cell voltages, current, temperatures and charge, and can limit current by them.
 
-- **JBD** ("Xiaoxiang", Jiabaida, and the many brands built on it) with its
-  Bluetooth module.
-- **JK** (Jikong) with the JK02 protocol: firmware 10.x (24S layout) and
-  11.x or newer (32S layout, including the PB-series). The old JK04 active
-  balancers are not supported (they report no current or state of charge).
+Supported BMSes, over Bluetooth:
 
-It is plug and play: no addresses or pack settings to configure. To pick a
-specific BMS, enter a JBD Bluetooth PIN, watch live data or update the
-firmware, use the [setup web app](#setup-web-app) with the board on USB.
-See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
+- **JBD** ("Xiaoxiang", Jiabaida, and the many brands built on it) with its Bluetooth module.
+- **JK** (Jikong) with the JK02 protocol: firmware 10.x (24S layout) and 11.x or newer (32S layout, including the PB-series). The old JK04 active balancers are not supported.
+
+Every BMS is read into one generic battery state, and every output is made from that state, so adding a BMS or an output touches one crate.
+
+It is plug and play: no addresses or pack settings to enter. Cell count, capacity and temperature probes are read from the BMS. To pick a specific BMS, enter a JBD PIN, set up CAN, watch live data or update the firmware, use the [web app](#web-app) with the board on USB.
+
+Board: **ESP32-S3 SuperMini** (4 MB flash). The ESP32-S3 DevKit is planned. Wiring: [`docs/wiring.md`](docs/wiring.md).
+
+> Status: the ESP32-S3 firmware builds and its logic is tested on the host, but it has not run on hardware yet (`docs/backlog.md`, FW-1).
 
 ## Layout
 
 | Path | What | Builds on |
-|---|---|---|
-| `crates/bms-core` | Battery state model shared by everything | `no_std`, host-tested |
+| --- | --- | --- |
+| `crates/bms-core` | The generic battery state everything shares | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly and register parsing | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
-| `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing record | `no_std`, host-tested |
-| `crates/bms-console` | Setup protocol on the board's USB serial port (scan, pair, PIN, live data) | `no_std`, host-tested |
-| `crates/hid-power` | HID Power Device report descriptor and report encoding | `no_std`, host-tested |
-| `firmware/nrf52840` | Embassy firmware for the nRF52840 (USB HID + BLE central, or UART) | own Cargo workspace |
-| `xtask` | `cargo xtask uf2/dist/targets`: build per board, package as UF2 | host |
-| `tools/setup-app` | Leptos web app on GitHub Pages: set up the board over USB, install firmware | wasm, Trunk |
-
-Planned: `tools/host-sim`, logging over USB.
-
-Hardware-independent logic lives in the `no_std` crates so it can be unit
-tested on a PC. Each board gets its own crate under `firmware/`, which is a
-separate Cargo workspace so its target, linker script and features don't
-leak into host builds.
+| `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing | `no_std`, host-tested |
+| `crates/bms-console` | Setup protocol on the board's USB serial port | `no_std`, host-tested |
+| `crates/hid-power` | HID Power Device report descriptor and reports | `no_std`, host-tested |
+| `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state, CAN settings | `no_std`, host-tested against a port of VESC's decoder |
+| `firmware/esp32s3` | Embassy firmware: BLE central, USB HID + serial, TWAI | own workspace, `esp` toolchain |
+| `tools/web` | Leptos web app on GitHub Pages: set up the board, install firmware | own workspace, wasm, Trunk |
+| `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
 
 ## Development
 
 ```sh
-cargo test                      # all host crates
-cargo xtask uf2                 # release-build firmware/nrf52840 -> .uf2
-cargo xtask targets             # boards / bootloader layouts
-cargo xtask dist                # every target into dist/, as for a release
-cd tools/setup-app && trunk serve  # the setup app, on http://localhost:8080
+mise install            # pinned tools and git hooks (mise.toml)
+cargo xtask setup       # Xtensa Rust toolchain and linker for the firmware (espup)
+cargo xtask check       # fast gate; runs before every commit
+cargo xtask ci          # full gate; runs before every push and in CI
+cargo xtask flash       # build and flash a board in download mode
+cd tools/web && trunk serve   # the web app on http://localhost:8080
 ```
 
-Requires stable Rust; `rust-toolchain.toml` pulls in the
-`thumbv7em-none-eabihf` target.
+More commands and the rules for contributors are in [`AGENTS.md`](AGENTS.md).
 
-## Flashing (no SWD probe needed)
+## Installing the firmware
 
-The firmware is linked for boards that ship the Adafruit nRF52 UF2
-bootloader with SoftDevice S140 v6.1.1 (nice!nano and most small
-AliExpress nRF52840 boards): the app starts at `0x26000`.
+No programmer is needed: the ESP32-S3 has a USB download mode in ROM.
 
-1. Double-tap the board's reset button (or bridge RST to GND twice). A USB
-   drive such as `NICENANO` or `NRF52BOOT` appears.
-2. Check `INFO_UF2.TXT` on that drive. If it says S140 **7.x**, use the
-   `nrf52840-s140v7` target (app at `0x27000`).
-3. In the [setup web app](#setup-web-app), click "Choose the board's drive and
-   install" and pick that drive: it picks the right build from
-   `INFO_UF2.TXT` and writes it. Or copy a `.uf2` from the
-   [releases](https://github.com/PhilippMolitor/bms-hid/releases) yourself,
-   or build and copy in one go:
-   `cargo xtask uf2 [--target nrf52840-s140v7] --copy /path/to/that/drive`
+1. Open the [web app](https://philippmolitor.github.io/babel-bms/) in Chrome or Edge.
+2. New board: hold **BOOT**, plug the board in (or press RESET while holding BOOT), release BOOT.
+   A board that already runs BabelBMS: connect it and click "Update this board".
+3. Click "Install…" and pick "USB JTAG/serial debug unit". The app writes the image and restarts the board.
 
-Logs use `defmt` over RTT, which needs an SWD probe to read. Logging over
-USB is planned.
+Pairing and CAN settings stay on the board across updates. From a terminal, `cargo xtask flash` does the same with espflash.
+
+Logs (`defmt`) go to UART0 on GPIO43 at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter.
 
 ## Pairing with the BMS
 
-1. Plug the board into the PC. The LED on P0.15 blinks fast while it looks
-   for a BMS.
-2. It scans for about 8 seconds, then tries the JBD and JK BMSes it found,
-   closest (strongest signal) first, ignoring anything weaker than -85 dBm.
-   The first one that answers with valid data is saved in flash.
-3. From then on the board connects straight to that BMS on every boot
-   (LED blinks slowly while connecting, stays on while data flows). The
-   pairing survives firmware updates.
-
-Cell count, capacity, temperature probes and the JK frame layout are read
-from the BMS itself.
+1. Plug the board into the PC. The LED blinks blue while it looks for a BMS.
+2. It scans for about 8 seconds, then tries the JBD and JK BMSes it found, closest first, ignoring anything weaker than -85 dBm. The first one that answers with valid data is saved.
+3. From then on it connects straight to that BMS on every boot (yellow while connecting, green while data flows).
 
 Things to know:
 
-- A BMS accepts only one Bluetooth connection. Close the phone app (or turn
-  off the phone's Bluetooth) while the board pairs or runs.
-- To pair with a different BMS, bridge **P1.15 to GND** while plugging the
-  board in. It forgets the saved BMS and searches again.
-- If the BMS disappears, the battery is reported as absent after 30 s and
-  the board keeps reconnecting with backoff (2 s up to 30 s).
-- Password-protected JBD modules (newer ones ignore all reads until
-  unlocked) are unlocked automatically: the board tries the PIN saved with
-  the pairing (entered in the setup app), then the factory PINs `123456`,
-  `123123` and `000000`. The PIN that works is saved with the pairing. JK
-  BMSes need no PIN to read data.
+- A BMS accepts one Bluetooth connection. Close the phone app while the board pairs or runs.
+- To pair with a different BMS, hold **BOOT** for 3 seconds, or use the web app.
+- If the BMS disappears, the battery reads as absent after 30 s, CAN telemetry stops after 5 s, and the board keeps reconnecting.
+- Password-protected JBD modules are unlocked with the PIN saved in the web app, else the factory PINs `123456`, `123123` and `000000`. JK BMSes need no PIN.
 
-| LED (P0.15) | Meaning |
-|---|---|
-| fast blink | looking for a BMS to pair with |
-| slow blink | connecting to the paired BMS |
-| on | connected, data flowing |
-| short flash every 3 s | no BMS found, retrying |
+## VESC CAN
 
-## Setup web app
+Wire an SN65HVD230 transceiver to GPIO4/GPIO5 and the VESC's CANH/CANL ([`docs/wiring.md`](docs/wiring.md)). The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages, current, Ah/Wh counters, balancing, temperatures, SOC/SOH and charge state) and answers pings, so VESC Tool lists it as a BMS.
 
-The board also shows up as a USB serial port ("BMS Battery"). The setup web
-app (`tools/setup-app`, published on GitHub Pages) talks to it from Chrome or
-Edge (Web Serial), on Windows, macOS and Linux:
+Defaults: on, node ID 10, 500 kbit/s, 10 updates per second. The web app changes them and shows the bus state (sending, no acknowledgement, bus-off), the VESCs heard and a node ID conflict.
 
-- **Pair:** the board scans for JBD and JK BMSes over Bluetooth and lists
-  them with name, signal and address. Pick yours, optionally with its JBD PIN;
-  the board connects, unlocks, reads once and saves the pairing only if that
-  worked. "Forget pairing" stops automatic pairing until the next pair or
-  restart.
-- **Live data:** charge, voltage, current, power, capacity, cells and
-  temperatures as the board reads them.
-- **Firmware:** shows the board's version next to the latest release.
-  "Update this board" restarts it into its UF2 bootloader; you pick the
-  drive that appears and the app writes the right build onto it, then
-  reconnects. New boards: double-tap reset and use "Choose the board's
-  drive and install".
+## Web app
 
-The protocol is plain text lines (see `crates/bms-console`), so a serial
-terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd
-addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`,
-`BOOTLOADER`.
+The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The web app (`tools/web`, on GitHub Pages) talks to it from Chrome or Edge (Web Serial):
+
+- **Pair:** the board scans for JBD and JK BMSes and lists them; pick yours, optionally with its JBD PIN. The pairing is saved only if the BMS answered.
+- **VESC CAN:** on/off, node ID, bitrate, update rate, and the live bus state.
+- **Live data:** charge, voltage, current, power, capacity, cells and temperatures.
+- **Firmware:** the board's version next to the latest release, and installing (above).
+
+The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `CAN on=1 id=10 kbps=500 hz=10`, `BOOTLOADER`.
 
 ## Releases
 
-Pushing a tag `vX.Y.Z` builds every target (`cargo xtask dist`, with the tag
-as the firmware version), attaches `bms-hid-<target>.uf2` and `targets.json`
-to a GitHub Release, then starts the Pages workflow on `main`, which copies
-all release files into the site (browsers can't download release assets from
-another site) and redeploys the setup app. The app also redeploys on pushes
-to `main` that touch it.
+Pushing a tag `vX.Y.Z` builds every board's image (`cargo xtask dist`, with the tag as the firmware version), attaches `babel-bms-<board>.bin` and `targets.json` to a GitHub Release, then starts the Pages workflow on `main`, which copies the release files into the site (browsers can't download release assets from another site) and redeploys the web app.
 
 One-time setup: **Settings → Pages → Source: GitHub Actions**.
-
-## Wired UART instead of Bluetooth (JBD only)
-
-Build with `--no-default-features --features uart` (in
-`firmware/nrf52840`). The BMS UART ground is the pack's B-, so if the pack
-also powers the PC the UART must be isolated.
-
-### Wiring
-
-| nRF52840 | JBD BMS UART |
-|---|---|
-| P0.06 (TX) | RX |
-| P0.08 (RX) | TX |
-| GND | GND |
-
-Pins are set in `firmware/nrf52840/src/main.rs`. Check that your
-BMS UART runs at 3.3 V before connecting it.
