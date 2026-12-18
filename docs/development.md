@@ -13,7 +13,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
 | `crates/bms-daly` | Daly BLE (Modbus style) frames, D2 and 0x81 variants | `no_std`, host-tested on real captures |
 | `crates/bms-ant` | ANT BLE frames (2021+ protocol) | `no_std`, host-tested on real captures |
-| `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing | `no_std`, host-tested |
+| `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing, the rules a live link follows (when to give up, PIN order) | `no_std`, host-tested |
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
 | `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
 | `crates/hid-power` | HID Power Device report descriptor and reports | `no_std`, host-tested |
@@ -71,4 +71,4 @@ Pushing a tag `vX.Y.Z` builds every board's image (`cargo xtask dist`, with the 
 
 One-time setup: **Settings → Pages → Source: GitHub Actions**, and the custom domain `babel-bms.molitor.dev` under **Settings → Pages → Custom domain**.
 
-The on-board page fetches the release list from the setup site, so the web app needs the site's address at build time (`BABEL_BMS_PAGES_URL`, read in `tools/web/src/main.rs`). The Pages and release workflows set it with `.github/scripts/pages-url.sh`: the `PAGES_URL` Actions variable if one is set (**Settings → Secrets and variables → Actions → Variables**), otherwise the address GitHub Pages reports for the repository, which follows the custom domain. Local builds use the default, `https://babel-bms.molitor.dev/`.
+The on-board page fetches the release list from the setup site, so the web app needs the site's address at build time (`BABEL_BMS_PAGES_URL`, read in `tools/web/src/firmware.rs`). The Pages and release workflows set it with `.github/scripts/pages-url.sh`: the `PAGES_URL` Actions variable if one is set (**Settings → Secrets and variables → Actions → Variables**), otherwise the address GitHub Pages reports for the repository, which follows the custom domain. Local builds use the default, `https://babel-bms.molitor.dev/`.

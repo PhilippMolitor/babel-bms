@@ -178,7 +178,7 @@ The parser must accept any length ≥ the fixed part and ignore unknown trailing
   app), then `123456`, `123123`, `000000`, and saves the one that works with
   the pairing (record v2). **[verify]** on hardware.
 - **Finding the BMS automatically** (implemented in `crates/bms-ble` and
-  `firmware/esp32s3/src/ble.rs`, for every supported BMS alike):
+  `firmware/esp32s3/src/ble/`, for every supported BMS alike):
   1. Scan for 8 s. A device with `0xFFE0` plus JK's manufacturer ID
      (`0x0B65` / `0x4B4A`) or a `JK…` name is a JK; `0xFFE0` plus an
      `ANT-BLE…` / `ANT@BLE…` name is an ANT; a `DL-…` name, or a Daly

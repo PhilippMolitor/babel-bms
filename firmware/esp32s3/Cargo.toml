@@ -68,6 +68,12 @@ defmt = "1.0"
 heapless = "0.9"
 static_cell = "2"
 
+[lints.clippy]
+# Hard rule 1: input from the BMS, the CAN bus and the console never crashes
+# the board.
+expect_used = "warn"
+unwrap_used = "warn"
+
 # Standalone workspace: built for xtensa-esp32s3-none-elf with the `esp`
 # toolchain (see rust-toolchain.toml and .cargo/config.toml).
 [workspace]

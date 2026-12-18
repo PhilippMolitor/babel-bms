@@ -1,0 +1,152 @@
+//! What the page knows about the board, and how replies update it.
+
+use bms_ble::BmsKind;
+use bms_console::{
+    CanStatus, CanUpdate, Command, DisplayAddr, Reply, Status, WifiStatus, WifiUpdate,
+};
+use bms_core::BatteryState;
+use gloo_timers::future::TimeoutFuture;
+use leptos::prelude::*;
+use wasm_bindgen::prelude::*;
+
+use crate::board::{BOARD, js_err, make_link, send};
+use crate::view::{kind_label, pair_error};
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Conn {
+    Disconnected,
+    Connecting,
+    Connected {
+        version: String,
+        link: String,
+    },
+    /// The port opened but the firmware doesn't answer: too old for setup.
+    Silent,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Device {
+    pub(crate) kind: BmsKind,
+    pub(crate) addr: bms_ble::Addr,
+    pub(crate) rssi: i8,
+    pub(crate) name: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PairUi {
+    None,
+    Busy(String),
+    Done(String),
+    Failed(String),
+}
+
+/// Everything the page shows; all `Copy` handles.
+#[derive(Clone, Copy)]
+pub(crate) struct Ui {
+    pub(crate) conn: RwSignal<Conn>,
+    pub(crate) status: RwSignal<Option<Status>>,
+    pub(crate) devices: RwSignal<Vec<Device>>,
+    pub(crate) scanning: RwSignal<bool>,
+    pub(crate) pair: RwSignal<PairUi>,
+    pub(crate) data: RwSignal<Option<BatteryState>>,
+    pub(crate) can: RwSignal<Option<CanStatus>>,
+    pub(crate) wifi: RwSignal<Option<WifiStatus>>,
+    pub(crate) error: RwSignal<String>,
+    pub(crate) log: RwSignal<Vec<String>>,
+    /// The board serves this page over its WiFi hotspot.
+    pub(crate) onboard: RwSignal<bool>,
+}
+
+impl Ui {
+    pub(crate) fn on_line(&self, line: String) {
+        self.log.update(|l| {
+            l.push(line.clone());
+            let n = l.len();
+            if n > 40 {
+                l.drain(..n - 40);
+            }
+        });
+        let Some(reply) = Reply::parse(&line) else {
+            return;
+        };
+        match reply {
+            Reply::Hello { version, link } => self.conn.set(Conn::Connected {
+                version: version.to_string(),
+                link: link.to_string(),
+            }),
+            Reply::Status(s) => self.status.set(Some(s)),
+            Reply::Device {
+                kind,
+                addr,
+                rssi,
+                name,
+            } => self.devices.update(|d| {
+                d.push(Device {
+                    kind,
+                    addr,
+                    rssi,
+                    name: name.to_string(),
+                })
+            }),
+            Reply::ScanDone { .. } => self.scanning.set(false),
+            Reply::Paired { kind, addr, pin } => self.pair.set(PairUi::Done(format!(
+                "Paired with the {} BMS {}{}. Live data follows below.",
+                kind_label(kind),
+                DisplayAddr(addr),
+                if pin { ", PIN saved" } else { "" }
+            ))),
+            Reply::PairFailed(e) => self.pair.set(PairUi::Failed(pair_error(e).into())),
+            Reply::Data(s) => self.data.set(Some(s)),
+            Reply::Can(c) => self.can.set(Some(c)),
+            Reply::Wifi(w) => self.wifi.set(Some(w)),
+            Reply::Ok => {}
+            Reply::Err(m) => {
+                self.scanning.set(false);
+                self.error.set(format!("The board says: {m}"));
+            }
+        }
+    }
+
+    pub(crate) async fn connect(self, reuse: bool) -> Result<(), String> {
+        self.error.set(String::new());
+        self.conn.set(Conn::Connecting);
+        let ui = self;
+        let on_line = Closure::<dyn FnMut(String)>::new(move |l| ui.on_line(l));
+        let on_close = Closure::<dyn FnMut()>::new(move || {
+            BOARD.with(|b| b.borrow_mut().take());
+            ui.conn.set(Conn::Disconnected);
+            ui.status.set(None);
+            ui.data.set(None);
+            ui.can.set(None);
+            ui.wifi.set(None);
+            ui.scanning.set(false);
+        });
+        let board = make_link(self.onboard.get_untracked(), &on_line, &on_close);
+        // The board lives as long as the page; so do its callbacks.
+        on_line.forget();
+        on_close.forget();
+        let opened = board.open(reuse).await;
+        match opened {
+            Ok(v) if v.as_bool() == Some(false) => {
+                self.conn.set(Conn::Disconnected);
+                return Err("no board".into());
+            }
+            Ok(_) => {}
+            Err(e) => {
+                self.conn.set(Conn::Disconnected);
+                return Err(js_err(e));
+            }
+        }
+        BOARD.with(|b| *b.borrow_mut() = Some(board));
+        send(Command::Hello);
+        send(Command::Status);
+        send(Command::Watch(true));
+        send(Command::Can(CanUpdate::default()));
+        send(Command::Wifi(WifiUpdate::default()));
+        TimeoutFuture::new(1500).await;
+        if self.conn.get_untracked() == Conn::Connecting {
+            self.conn.set(Conn::Silent);
+        }
+        Ok(())
+    }
+}

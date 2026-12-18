@@ -94,14 +94,11 @@ const CI_EXTRA: &[(&str, Step)] = &[
     ("no_std", |r| {
         // The shared crates must build for a bare-metal target (and the
         // firmware's Xtensa one, which the firmware build covers).
+        // Every workspace crate but xtask, so a new crate is covered without
+        // being listed here.
         Cmd::new("cargo", r)
             .args(["build", "--locked", "--target", "thumbv7em-none-eabihf"])
-            .args([
-                "-p", "bms-core", "-p", "bms-jbd", "-p", "bms-jk", "-p", "bms-daly", "-p",
-                "bms-ant", "-p", "bms-ble",
-            ])
-            .args(["-p", "bms-console", "-p", "hid-power", "-p", "vesc-can"])
-            .args(["-p", "onboard-web"])
+            .args(["--workspace", "--exclude", "xtask"])
             .run()
     }),
     ("deny", |r| {

@@ -1,0 +1,87 @@
+//! The link to the board (`src/platform.js`): USB serial or WebSocket.
+
+use std::cell::RefCell;
+
+use bms_console::Command;
+use leptos::task::spawn_local;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+
+#[wasm_bindgen(module = "/src/platform.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = serialAvailable)]
+    pub(crate) fn serial_available() -> bool;
+
+    /// The link to the board (USB serial or WebSocket), one text line per message.
+    pub(crate) type Board;
+    #[wasm_bindgen(js_name = makeLink)]
+    pub(crate) fn make_link(
+        onboard: bool,
+        on_line: &Closure<dyn FnMut(String)>,
+        on_close: &Closure<dyn FnMut()>,
+    ) -> Board;
+    #[wasm_bindgen(method, catch)]
+    pub(crate) async fn open(this: &Board, reuse: bool) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    pub(crate) async fn send(this: &Board, line: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method)]
+    pub(crate) async fn close(this: &Board);
+
+    /// The board's `/api/info` (JSON) when it serves this page, else null.
+    #[wasm_bindgen(js_name = onboardInfo)]
+    pub(crate) async fn onboard_info() -> JsValue;
+
+    #[wasm_bindgen(js_name = pickRomPort, catch)]
+    pub(crate) async fn pick_rom_port() -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_name = flashImage, catch)]
+    pub(crate) async fn flash_image(
+        port: &JsValue,
+        bytes: &js_sys::Uint8Array,
+        offset: u32,
+        on_progress: &Closure<dyn FnMut(f64, f64)>,
+        on_log: &Closure<dyn FnMut(String)>,
+    ) -> Result<JsValue, JsValue>;
+}
+
+thread_local! {
+    pub(crate) static BOARD: RefCell<Option<Board>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn js_err(e: JsValue) -> String {
+    e.as_string()
+        .or_else(|| {
+            e.dyn_ref::<js_sys::Error>()
+                .map(|e| String::from(e.message()))
+        })
+        .unwrap_or_else(|| format!("{e:?}"))
+}
+
+pub(crate) async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let window = web_sys::window().ok_or("no window")?;
+    let resp: web_sys::Response = JsFuture::from(window.fetch_with_str(url))
+        .await
+        .map_err(js_err)?
+        .dyn_into()
+        .map_err(js_err)?;
+    if !resp.ok() {
+        return Err(format!("{url}: HTTP {}", resp.status()));
+    }
+    let buf = JsFuture::from(resp.array_buffer().map_err(js_err)?)
+        .await
+        .map_err(js_err)?;
+    Ok(js_sys::Uint8Array::new(&buf).to_vec())
+}
+
+pub(crate) fn send(cmd: Command) {
+    let line = cmd.to_line();
+    spawn_local(async move {
+        let board = BOARD.with(|b| {
+            b.borrow()
+                .as_ref()
+                .map(|b| JsValue::from(b).unchecked_into::<Board>())
+        });
+        if let Some(b) = board {
+            let _ = b.send(&line).await;
+        }
+    });
+}

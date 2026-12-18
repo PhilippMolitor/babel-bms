@@ -15,7 +15,10 @@ use wasm_bindgen::prelude::*;
 
 use bms_console::{Command, WifiUpdate};
 
-use crate::{Conn, FwUi, Index, PAGES_URL, Ui, default_release, fetch_bytes, icon, js_err, send};
+use crate::board::{fetch_bytes, js_err, send};
+use crate::firmware::{FwUi, Index, PAGES_URL, default_release};
+use crate::state::{Conn, Ui};
+use crate::view::icon;
 
 #[wasm_bindgen(module = "/src/platform.js")]
 extern "C" {
