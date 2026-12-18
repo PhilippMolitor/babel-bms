@@ -97,7 +97,8 @@ const CI_EXTRA: &[(&str, Step)] = &[
         Cmd::new("cargo", r)
             .args(["build", "--locked", "--target", "thumbv7em-none-eabihf"])
             .args([
-                "-p", "bms-core", "-p", "bms-jbd", "-p", "bms-jk", "-p", "bms-ble",
+                "-p", "bms-core", "-p", "bms-jbd", "-p", "bms-jk", "-p", "bms-daly", "-p",
+                "bms-ant", "-p", "bms-ble",
             ])
             .args(["-p", "bms-console", "-p", "hid-power", "-p", "vesc-can"])
             .args(["-p", "onboard-web"])

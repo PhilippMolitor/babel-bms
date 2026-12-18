@@ -113,6 +113,8 @@ pub fn kind_str(k: BmsKind) -> &'static str {
     match k {
         BmsKind::Jbd => "jbd",
         BmsKind::Jk => "jk",
+        BmsKind::Daly => "daly",
+        BmsKind::Ant => "ant",
     }
 }
 
@@ -120,6 +122,8 @@ pub fn parse_kind(s: &str) -> Option<BmsKind> {
     match s {
         "jbd" => Some(BmsKind::Jbd),
         "jk" => Some(BmsKind::Jk),
+        "daly" => Some(BmsKind::Daly),
+        "ant" => Some(BmsKind::Ant),
         _ => None,
     }
 }
@@ -910,6 +914,9 @@ mod tests {
         );
         assert_eq!(Command::parse("SCAN secs=99"), Err(Error::BadArgument));
         assert_eq!(Command::parse("PAIR kind=jbd"), Err(Error::BadArgument));
+        for k in [BmsKind::Jbd, BmsKind::Jk, BmsKind::Daly, BmsKind::Ant] {
+            assert_eq!(parse_kind(kind_str(k)), Some(k));
+        }
         assert_eq!(Command::parse("FLY"), Err(Error::UnknownCommand));
         assert_eq!(Command::parse("  STATUS\r"), Ok(Command::Status));
     }

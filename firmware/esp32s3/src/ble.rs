@@ -2,11 +2,11 @@
 //!
 //! Flow:
 //! 1. Not paired: scan for [`DISCOVERY_SCAN`], rank devices that look like a
-//!    JBD or JK BMS by signal strength, and try them one by one. The first one
+//!    supported BMS (JBD, JK, Daly, ANT) by signal strength, and try them one by one. The first one
 //!    that exposes the right GATT service and answers with valid data is saved
 //!    to flash.
 //! 2. Paired: connect to that address, subscribe to notifications and poll
-//!    (JBD) or listen to the stream (JK). On any error, disconnect, back off
+//!    (JBD, Daly, ANT) or listen to the stream (JK). On any error, disconnect, back off
 //!    and reconnect. The pairing is never dropped automatically; see
 //!    `led::forget_requested`.
 //!
@@ -17,8 +17,8 @@
 //! pairing (the one given in the app), then the JBD factory PINs. The PIN
 //! that works is saved with the pairing.
 //!
-//! The protocol parsing lives in the host-tested crates `bms-jbd`, `bms-jk`
-//! and `bms-ble`; this file only moves bytes.
+//! The protocol parsing lives in the host-tested crates `bms-jbd`, `bms-jk`,
+//! `bms-daly`, `bms-ant` and `bms-ble`; this file only moves bytes.
 
 use core::cell::RefCell;
 
@@ -54,7 +54,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Long enough to also try every PIN on a locked JBD.
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(45);
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// Wait for one response (JBD) or one streamed frame (JK).
+/// Wait for one response (JBD, Daly, ANT) or one streamed frame (JK).
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Consecutive missing responses before the link is dropped and rebuilt.
 const MAX_MISSES: u8 = 5;
@@ -312,8 +312,8 @@ impl App {
                 let mut p = Pairing {
                     kind,
                     addr,
-                    // JK needs no PIN to read.
-                    pin: pin.filter(|_| kind == BmsKind::Jbd),
+                    // Only JBD can lock reads behind a PIN.
+                    pin: pin.filter(|_| kind.uses_pin()),
                 };
                 let verify = run_session(self.stack, &mut self.central, &mut p, true);
                 let result = match with_timeout(VERIFY_TIMEOUT, verify).await {
@@ -400,7 +400,7 @@ async fn scan(stack: &'static BleStack, duration: Duration) -> bool {
 /// Scans, then tries the recognised devices until one answers like a BMS.
 async fn discover(stack: &'static BleStack, central: &mut CentralT) -> Option<Pairing> {
     set_state(LinkState::Discovering);
-    info!("looking for a JBD or JK BMS...");
+    info!("looking for a BMS...");
     if !scan(stack, DISCOVERY_SCAN).await {
         return None;
     }
@@ -587,6 +587,8 @@ async fn talk(
             r
         }
         BmsKind::Jk => jk::run(&link, &mut listener, verify_only).await,
+        BmsKind::Daly => daly::run(&link, &mut listener, verify_only).await,
+        BmsKind::Ant => ant::run(&link, &mut listener, verify_only).await,
     }
 }
 
@@ -905,6 +907,219 @@ mod jk {
             if verify_only {
                 return Ok(true);
             }
+        }
+    }
+}
+
+mod daly {
+    use bms_daly::{
+        Assembler, Block, D2_RATED_CAPACITY, D2_STATUS, P81_CELLS, P81_RATED_CAPACITY, P81_STATUS,
+        Status, Variant, parse_rated_d2, parse_rated_p81, read_request,
+    };
+
+    use super::*;
+
+    type Regs = Vec<u8, 256>;
+
+    /// Reads one block of registers.
+    async fn read(
+        link: &Link<'_>,
+        listener: &mut Listener<'_>,
+        asm: &mut Assembler,
+        variant: Variant,
+        block: Block,
+    ) -> Result<Option<Regs>, LinkError> {
+        asm.reset();
+        link.send(&read_request(variant, block)).await?;
+        let want = block.count as usize * 2;
+        let wait = async {
+            loop {
+                let n = listener.next().await;
+                let mut found = None;
+                asm.push(variant, n.as_ref(), |d| {
+                    if d.len() == want {
+                        found = Regs::from_slice(d).ok();
+                    }
+                });
+                if found.is_some() {
+                    return found;
+                }
+            }
+        };
+        Ok(with_timeout(RESPONSE_TIMEOUT, wait).await.ok().flatten())
+    }
+
+    /// Reads and decodes the live data once.
+    async fn poll(
+        link: &Link<'_>,
+        listener: &mut Listener<'_>,
+        asm: &mut Assembler,
+        variant: Variant,
+    ) -> Result<Option<Status>, LinkError> {
+        let parsed = match variant {
+            Variant::D2 => match read(link, listener, asm, variant, D2_STATUS).await? {
+                Some(d) => Status::parse_d2(&d),
+                None => return Ok(None),
+            },
+            Variant::P81 => {
+                let Some(cells) = read(link, listener, asm, variant, P81_CELLS).await? else {
+                    return Ok(None);
+                };
+                let Some(status) = read(link, listener, asm, variant, P81_STATUS).await? else {
+                    return Ok(None);
+                };
+                Status::parse_p81(&cells, &status)
+            }
+        };
+        match parsed {
+            Ok(s) => Ok(Some(s)),
+            Err(e) => {
+                warn!("Daly: bad data: {}", e);
+                Ok(None)
+            }
+        }
+    }
+
+    pub async fn run(
+        link: &Link<'_>,
+        listener: &mut Listener<'_>,
+        verify_only: bool,
+    ) -> Result<bool, LinkError> {
+        let mut asm = Assembler::new();
+
+        // The BMS answers only the variant it speaks.
+        let mut found = None;
+        for v in [Variant::D2, Variant::P81] {
+            if let Some(s) = poll(link, listener, &mut asm, v).await? {
+                found = Some((v, s));
+                break;
+            }
+        }
+        let Some((variant, first)) = found else {
+            warn!("Daly: no answer to either protocol variant");
+            return Err(LinkError::NoData);
+        };
+        info!("Daly: protocol variant {}", variant);
+
+        let rated = match variant {
+            Variant::D2 => read(link, listener, &mut asm, variant, D2_RATED_CAPACITY)
+                .await?
+                .and_then(|d| parse_rated_d2(&d)),
+            Variant::P81 => read(link, listener, &mut asm, variant, P81_RATED_CAPACITY)
+                .await?
+                .and_then(|d| parse_rated_p81(&d)),
+        };
+        match rated {
+            Some(mah) => info!("Daly: rated capacity {} mAh", mah),
+            None => warn!("Daly: no rated capacity, deriving it from remaining capacity and SoC"),
+        }
+
+        let mut state = BatteryState::default();
+        let mut next = Some(first);
+        let mut misses = 0u8;
+        loop {
+            let started = Instant::now();
+            let status = match next.take() {
+                Some(s) => Some(s),
+                None => poll(link, listener, &mut asm, variant).await?,
+            };
+            match status {
+                Some(s) => {
+                    misses = 0;
+                    s.apply(rated, &mut state);
+                    on_data(&state, verify_only);
+                    if verify_only {
+                        return Ok(true);
+                    }
+                }
+                None => {
+                    misses += 1;
+                    warn!("Daly: no answer ({}/{})", misses, MAX_MISSES);
+                    if misses >= MAX_MISSES {
+                        return Err(LinkError::NoData);
+                    }
+                }
+            }
+            Timer::at(started + POLL_INTERVAL).await;
+        }
+    }
+}
+
+mod ant {
+    use bms_ant::{
+        Assembler, DeviceInfo, FN_DEVICE_INFO_ANSWER, FN_STATUS_ANSWER, Frame, Status,
+        device_info_request, status_request,
+    };
+
+    use super::*;
+
+    /// Waits for a frame of `function` that `parse` accepts.
+    async fn wait_for<T>(
+        listener: &mut Listener<'_>,
+        asm: &mut Assembler,
+        function: u8,
+        mut parse: impl FnMut(Frame<'_>) -> Option<T>,
+    ) -> Option<T> {
+        let wait = async {
+            loop {
+                let n = listener.next().await;
+                let mut out = None;
+                asm.push(n.as_ref(), |f| {
+                    if out.is_none() && f.function == function {
+                        out = parse(f);
+                    }
+                });
+                if out.is_some() {
+                    return out;
+                }
+            }
+        };
+        with_timeout(RESPONSE_TIMEOUT, wait).await.ok().flatten()
+    }
+
+    pub async fn run(
+        link: &Link<'_>,
+        listener: &mut Listener<'_>,
+        verify_only: bool,
+    ) -> Result<bool, LinkError> {
+        let mut asm = Assembler::new();
+
+        link.send(&device_info_request()).await?;
+        match wait_for(listener, &mut asm, FN_DEVICE_INFO_ANSWER, DeviceInfo::parse).await {
+            Some(i) => info!("ANT: hw {} sw {}", i.hardware.as_str(), i.software.as_str()),
+            None => warn!("ANT: no device info"),
+        }
+
+        let mut state = BatteryState::default();
+        let mut misses = 0u8;
+        loop {
+            let started = Instant::now();
+            asm.reset();
+            link.send(&status_request()).await?;
+            let status = wait_for(listener, &mut asm, FN_STATUS_ANSWER, |f| {
+                Status::parse(f)
+                    .map_err(|e| warn!("ANT: bad status frame: {}", e))
+                    .ok()
+            })
+            .await;
+            match status {
+                Some(s) => {
+                    misses = 0;
+                    s.apply(&mut state);
+                    on_data(&state, verify_only);
+                    if verify_only {
+                        return Ok(true);
+                    }
+                }
+                None => {
+                    misses += 1;
+                    warn!("ANT: no answer ({}/{})", misses, MAX_MISSES);
+                    if misses >= MAX_MISSES || (verify_only && misses >= 2) {
+                        return Err(LinkError::NoData);
+                    }
+                }
+            }
+            Timer::at(started + POLL_INTERVAL).await;
         }
     }
 }

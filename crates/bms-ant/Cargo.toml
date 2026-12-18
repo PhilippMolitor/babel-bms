@@ -1,0 +1,19 @@
+[package]
+name = "bms-ant"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std codec for the ANT BMS BLE protocol (7E A1 frames, 2021 and later boards)"
+repository.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "bms-core/defmt", "heapless/defmt"]
+
+[dependencies]
+bms-core.workspace = true
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+
+[lints]
+workspace = true

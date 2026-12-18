@@ -293,6 +293,8 @@ fn kind_label(k: BmsKind) -> &'static str {
     match k {
         BmsKind::Jbd => "JBD",
         BmsKind::Jk => "JK",
+        BmsKind::Daly => "Daly",
+        BmsKind::Ant => "ANT",
     }
 }
 
@@ -671,7 +673,7 @@ fn App() -> impl IntoView {
         </main>
 
         <footer class="footer">
-            <span>"BabelBMS: JBD and JK battery data for your computer and your VESC."</span>
+            <span>"BabelBMS: JBD, JK, Daly and ANT battery data for your computer and your VESC."</span>
             {move || repo().map(|r| view! { <a href=r target="_blank" rel="noopener">"Source"</a> })}
         </footer>
     }
@@ -693,7 +695,7 @@ fn Pairing(ui: Ui) -> impl IntoView {
     };
     let pair_with = move |d: Device| {
         let p = pin.get_untracked().trim().to_string();
-        let pin = if p.is_empty() || d.kind != BmsKind::Jbd {
+        let pin = if p.is_empty() || !d.kind.uses_pin() {
             None
         } else {
             match bms_ble::Pin::try_from(p.as_str()) {
@@ -727,7 +729,7 @@ fn Pairing(ui: Ui) -> impl IntoView {
         <section class="section">
             <div class="section-head">
                 <h2>"Bluetooth pairing"</h2>
-                <p>"The board reads one BMS. Close the Xiaoxiang or JK phone app first: a BMS takes one Bluetooth connection at a time."</p>
+                <p>"The board reads one BMS. Close the BMS phone app first: a BMS takes one Bluetooth connection at a time."</p>
             </div>
             <div class="section-body">
                 <div class="row">
@@ -764,7 +766,7 @@ fn Pairing(ui: Ui) -> impl IntoView {
                         />
                     </label>
                 </div>
-                <p class="hint">"Leave the PIN empty and the board tries 123456, 123123 and 000000. JK needs none."</p>
+                <p class="hint">"Leave the PIN empty and the board tries 123456, 123123 and 000000. JK, Daly and ANT need none."</p>
 
                 {move || {
                     let list = ui.devices.get();
@@ -802,7 +804,7 @@ fn Pairing(ui: Ui) -> impl IntoView {
                     })
                 }}
                 {move || (!ui.scanning.get() && ui.devices.get().is_empty() && ui.log.get().iter().any(|l| l.starts_with("SCAN count=0"))).then(|| view! {
-                    <p class="status warn">{icon("info")}"No JBD or JK BMS found. Is it awake (some sleep until current flows) and in range?"</p>
+                    <p class="status warn">{icon("info")}"No supported BMS found. Is it awake (some sleep until current flows) and in range?"</p>
                 })}
                 {move || match ui.pair.get() {
                     PairUi::None => ().into_any(),
