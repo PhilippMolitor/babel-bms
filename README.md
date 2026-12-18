@@ -91,6 +91,6 @@ The protocol is plain text lines (`crates/bms-console`), so a serial terminal wo
 
 ## Releases
 
-Pushing a tag `vX.Y.Z` builds every board's image (`cargo xtask dist`, with the tag as the firmware version), attaches `babel-bms-<board>.bin` and `targets.json` to a GitHub Release, then starts the Pages workflow on `main`, which copies the release files into the site (browsers can't download release assets from another site) and redeploys the web app.
+Pushing a tag `vX.Y.Z` builds every board's image (`cargo xtask dist`, with the tag as the firmware version), attaches `babel-bms-<board>.bin` and `index.json` (the firmware list the web app reads) to a GitHub Release, then starts the Pages workflow on `main`. That build downloads the latest stable release's files into the site as they are (browsers can't download release assets from another site) and redeploys the web app. Pre-releases (`vX.Y.Z-rc.N`) stay on GitHub and are not offered on the site.
 
 One-time setup: **Settings → Pages → Source: GitHub Actions**.

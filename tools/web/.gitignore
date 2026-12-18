@@ -1,4 +1,4 @@
 dist/
 target/
-# Filled by scripts/mirror_releases.py in the Pages build.
-public/firmware/*/
+# The latest release's images, downloaded by the Pages build (pages.yml).
+public/firmware/*.bin
