@@ -5,6 +5,7 @@ mod cmd;
 mod commits;
 mod firmware;
 mod gates;
+mod web;
 
 use std::{
     env,

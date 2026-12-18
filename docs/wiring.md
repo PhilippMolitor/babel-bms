@@ -40,3 +40,5 @@ The ESP32-S3 has a CAN controller (TWAI) but no transceiver. An SN65HVD230 board
 | green | connected, data flowing |
 | red | the BMS is password protected: pair again with its PIN |
 | short white flash | no BMS found, retrying |
+| short cyan flash before the pattern | the WiFi hotspot is on (on-board web app) |
+| fast purple | a firmware update over WiFi is being written |

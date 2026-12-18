@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1"
+# Packs the web app into the image's `web` partition (gzip per file).
+flate2 = "1"
+onboard-web = { path = "../crates/onboard-web", features = ["std"] }
 
 [lints]
 workspace = true
