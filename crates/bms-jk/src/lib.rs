@@ -17,8 +17,9 @@
 //! ```
 //!
 //! Frame types: `0x01` settings, `0x02` cell info (live data), `0x03` device
-//! info. After `0x96` (cell info) the BMS keeps streaming cell info frames
-//! about once a second, so it only has to be requested once per connection.
+//! info. `0x96` makes the BMS send its settings once, then keep streaming
+//! cell info frames about once a second, so it only has to be requested once
+//! per connection (and again to read the settings after a write).
 //!
 //! Two payload layouts exist for the cell info frame, named after the number
 //! of cells they have room for: `JK02_24S` (firmware 10.x and older) and
@@ -76,6 +77,9 @@ pub const fn checksum(bytes: &[u8]) -> u8 {
 pub const REG_CHARGING: u8 = 0x1D;
 /// Discharging switch, like [`REG_CHARGING`].
 pub const REG_DISCHARGING: u8 = 0x1E;
+/// Balancer switch: `1` lets the BMS balance, `0` stops it. Its state is in
+/// the settings frame ([`Settings`]), not in the cell info.
+pub const REG_BALANCER: u8 = 0x1F;
 
 /// Builds a 20-byte command frame without a value, e.g. [`CMD_CELL_INFO`].
 pub const fn request(cmd: u8) -> [u8; COMMAND_LEN] {
@@ -460,6 +464,30 @@ impl CellInfo {
         // JK only says whether it balances, not which cell.
         state.balancing_cells = 0;
         state.soh_percent = Some(self.soh_percent.min(100));
+    }
+}
+
+/// What the board reads from the settings frame (`0x01`). Its layout is the
+/// same for 24S and 32S firmware (syssi/esphome-jk-bms).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Settings {
+    /// The balancer switch ([`REG_BALANCER`]).
+    pub balancer_on: bool,
+}
+
+impl Settings {
+    pub fn parse(frame: Frame<'_>) -> Option<Self> {
+        if frame.kind() != FRAME_SETTINGS {
+            return None;
+        }
+        Some(Self {
+            balancer_on: le32(frame.raw, 126) != 0,
+        })
+    }
+
+    pub fn apply(&self, state: &mut BatteryState) {
+        state.balancer_enabled = Some(self.balancer_on);
     }
 }
 

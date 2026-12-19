@@ -520,7 +520,12 @@ pub(crate) fn write_data<W: Write>(w: &mut W, s: &BatteryState) -> fmt::Result {
         s.faults.any() as u8
     )?;
     write_list(w, "cells", s.cell_mv.iter())?;
-    write_list(w, "temps", s.temperatures.iter().map(|t| t.0))
+    write_list(w, "temps", s.temperatures.iter().map(|t| t.0))?;
+    // Only from a BMS that reports its balancer switch.
+    if let Some(on) = s.balancer_enabled {
+        write!(w, " bal={}", on as u8)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_list<T: core::str::FromStr, const N: usize>(v: &str) -> Option<Vec<T, N>> {
@@ -545,6 +550,7 @@ pub(crate) fn parse_data(l: &str) -> Option<BatteryState> {
             "cycles" => s.cycle_count = v.parse().ok()?,
             "chg" => s.charge_fet_on = parse_bool(v)?,
             "dsg" => s.discharge_fet_on = parse_bool(v)?,
+            "bal" => s.balancer_enabled = Some(parse_bool(v)?),
             // The app only needs to know whether any fault is set.
             "fault" => s.faults.frontend_error = parse_bool(v)?,
             "cells" => s.cell_mv = parse_list(v)?,

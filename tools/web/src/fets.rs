@@ -1,5 +1,7 @@
-//! Switches for the BMS's charge and discharge FETs (`FET` command), shown
-//! with the live data when the board says the BMS takes them.
+//! Switches for the BMS's charge and discharge FETs and its balancer (`FET`
+//! command), shown with the live data when the board says the BMS takes
+//! them. The balancer switch shows only when the BMS reports it (`bal=` in
+//! `DATA`).
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -21,6 +23,8 @@ const SETTLE_MS: u32 = 8000;
 pub(crate) enum Fet {
     Charge,
     Discharge,
+    /// The balancer switch, not a FET, but sent and tracked the same way.
+    Balancer,
 }
 
 impl Fet {
@@ -28,26 +32,25 @@ impl Fet {
         match self {
             Fet::Charge => s.charge_fet_on,
             Fet::Discharge => s.discharge_fet_on,
+            Fet::Balancer => s.balancer_enabled.unwrap_or(false),
         }
     }
 
     fn update(self, on: bool) -> FetUpdate {
-        match self {
-            Fet::Charge => FetUpdate {
-                charge: Some(on),
-                discharge: None,
-            },
-            Fet::Discharge => FetUpdate {
-                charge: None,
-                discharge: Some(on),
-            },
-        }
+        let mut u = FetUpdate::default();
+        *match self {
+            Fet::Charge => &mut u.charge,
+            Fet::Discharge => &mut u.discharge,
+            Fet::Balancer => &mut u.balancer,
+        } = Some(on);
+        u
     }
 
     fn noun(self) -> &'static str {
         match self {
             Fet::Charge => "charging",
             Fet::Discharge => "discharging",
+            Fet::Balancer => "balancing",
         }
     }
 }
@@ -98,11 +101,17 @@ fn switch(req: RwSignal<Request>, fet: Fet, on: bool) {
     spawn_local(async move {
         TimeoutFuture::new(SETTLE_MS).await;
         if matches!(req.get_untracked(), Request::Pending { id: i, .. } if i == id) {
-            req.set(Request::Failed(format!(
-                "The BMS still reports {} as {}. A protection may hold it off, or the BMS ignored the request.",
-                fet.noun(),
-                if on { "blocked" } else { "allowed" }
-            )));
+            req.set(Request::Failed(match fet {
+                Fet::Balancer => format!(
+                    "The BMS still reports balancing as {}. It may have ignored the request.",
+                    if on { "off" } else { "on" }
+                ),
+                _ => format!(
+                    "The BMS still reports {} as {}. A protection may hold it off, or the BMS ignored the request.",
+                    fet.noun(),
+                    if on { "blocked" } else { "allowed" }
+                ),
+            }));
         }
     });
 }
@@ -119,7 +128,7 @@ pub(crate) fn track(ui: Ui, req: RwSignal<Request>) {
     });
 }
 
-/// The two switches and what they're doing.
+/// The switches and what they're doing.
 pub(crate) fn controls(s: &BatteryState, req: RwSignal<Request>) -> impl IntoView + use<> {
     let r = req.get();
     let busy = matches!(r, Request::Pending { .. } | Request::Confirm);
@@ -143,7 +152,12 @@ pub(crate) fn controls(s: &BatteryState, req: RwSignal<Request>) -> impl IntoVie
                 />
                 <span>
                     <b>{label}</b>
-                    <small>{if fet.is_on(s) { "Allowed" } else { "Blocked" }} " · " {hint}</small>
+                    <small>{match (fet, fet.is_on(s)) {
+                        (Fet::Balancer, true) => "On",
+                        (Fet::Balancer, false) => "Off",
+                        (_, true) => "Allowed",
+                        (_, false) => "Blocked",
+                    }} " · " {hint}</small>
                 </span>
             </label>
         }
@@ -152,6 +166,9 @@ pub(crate) fn controls(s: &BatteryState, req: RwSignal<Request>) -> impl IntoVie
         <div class="fets">
             {row(Fet::Charge, "Charging", "off: chargers can't fill the pack")}
             {row(Fet::Discharge, "Discharging", "off: the pack powers nothing")}
+            {s.balancer_enabled.is_some().then(|| {
+                row(Fet::Balancer, "Balancing", "off: cells drift apart over time")
+            })}
         </div>
         {match r {
             Request::Confirm => view! {
@@ -171,7 +188,10 @@ pub(crate) fn controls(s: &BatteryState, req: RwSignal<Request>) -> impl IntoVie
             Request::Pending { fet, on, .. } => view! {
                 <p class="status busy">
                     <span class="spinner" aria-hidden="true"></span>
-                    {format!("Asking the BMS to {} {}…", if on { "allow" } else { "block" }, fet.noun())}
+                    {match fet {
+                        Fet::Balancer => format!("Asking the BMS to turn balancing {}…", if on { "on" } else { "off" }),
+                        _ => format!("Asking the BMS to {} {}…", if on { "allow" } else { "block" }, fet.noun()),
+                    }}
                 </p>
             }.into_any(),
             Request::Failed(m) => view! {
@@ -218,5 +238,29 @@ mod tests {
         assert!(r.shown(Fet::Charge, &data(true, true)));
         // New data doesn't drop the question.
         assert_eq!(r.on_data(&data(true, true)), Request::Confirm);
+    }
+
+    #[test]
+    fn balancer_request_settles_on_the_reported_switch() {
+        assert_eq!(
+            Fet::Balancer.update(false),
+            FetUpdate {
+                balancer: Some(false),
+                ..FetUpdate::default()
+            }
+        );
+        let r = Request::Pending {
+            fet: Fet::Balancer,
+            on: false,
+            id: 2,
+        };
+        let mut s = data(true, true);
+        s.balancer_enabled = Some(true);
+        assert!(!r.shown(Fet::Balancer, &s));
+        // The FETs show the BMS's state meanwhile.
+        assert!(r.shown(Fet::Charge, &s));
+        assert_eq!(r.on_data(&s), r);
+        s.balancer_enabled = Some(false);
+        assert_eq!(r.on_data(&s), Request::None);
     }
 }

@@ -39,7 +39,8 @@ pub enum Command {
     Link(LinkUpdate),
     /// `HID` alone reads the computer-side settings; with arguments it changes them.
     Hid(HidUpdate),
-    /// Switch the BMS's charge and/or discharge FET (`FET chg=1 dsg=0`).
+    /// Switch the BMS's charge and/or discharge FET, or its balancer
+    /// (`FET chg=1 dsg=0 bal=1`).
     Fet(FetUpdate),
     /// `RELAY` alone reads the Bluetooth passthrough settings; with
     /// arguments it changes them.
@@ -291,6 +292,7 @@ impl Command {
                 let u = FetUpdate {
                     charge: fet("chg")?,
                     discharge: fet("dsg")?,
+                    balancer: fet("bal")?,
                 };
                 if u.is_empty() {
                     return Err(Error::BadArgument);
@@ -408,6 +410,9 @@ impl Command {
                 }
                 if let Some(v) = u.discharge {
                     write!(w, " dsg={}", v as u8)?;
+                }
+                if let Some(v) = u.balancer {
+                    write!(w, " bal={}", v as u8)?;
                 }
                 Ok(())
             }

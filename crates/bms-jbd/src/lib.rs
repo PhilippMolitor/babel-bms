@@ -464,6 +464,7 @@ mod tests {
         let charge_off = FetUpdate {
             charge: Some(false),
             discharge: None,
+            balancer: None,
         };
         // Undervoltage cut the discharge FET; no software lock is set.
         let mut reading = BatteryState {
@@ -481,6 +482,7 @@ mod tests {
         let dsg_off = FetUpdate {
             charge: None,
             discharge: Some(false),
+            balancer: None,
         };
         let both_on = BatteryState {
             charge_fet_on: true,
@@ -501,6 +503,7 @@ mod tests {
         let dsg_on = FetUpdate {
             charge: None,
             discharge: Some(true),
+            balancer: None,
         };
         assert_eq!(
             MosControl::new().request(dsg_on, &locked),

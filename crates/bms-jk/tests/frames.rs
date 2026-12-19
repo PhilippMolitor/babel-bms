@@ -1,7 +1,7 @@
 //! Decodes real captures (see `fixtures/README.md`).
 
 use bms_core::{BatteryState, DeciCelsius};
-use bms_jk::{Assembler, CellInfo, DeviceInfo, FRAME_LEN, Frame, Layout};
+use bms_jk::{Assembler, CellInfo, DeviceInfo, FRAME_LEN, Frame, Layout, Settings, checksum};
 
 const CELL_24S: &[u8; FRAME_LEN] = include_bytes!("fixtures/jk02_24s_cell.bin");
 const DEV_24S: &[u8; FRAME_LEN] = include_bytes!("fixtures/jk02_24s_dev.bin");
@@ -13,6 +13,7 @@ const CELL_V19: &[u8; FRAME_LEN] = include_bytes!("fixtures/jk02_32s_v19_27_cell
 const DEV_V19: &[u8; FRAME_LEN] = include_bytes!("fixtures/jk02_32s_v19_27_dev.bin");
 const DEV_READY: &[u8] = include_bytes!("fixtures/jk02_32s_v19_05_dev_with_ready.bin");
 const ACK_AT: &[u8] = include_bytes!("fixtures/jk02_24s_ack_with_at.bin");
+const SETTINGS_24S: &[u8; FRAME_LEN] = include_bytes!("fixtures/jk02_24s_settings.bin");
 
 /// Feeds `bytes` in notification-sized chunks and collects the frames.
 fn assemble(chunks: &[&[u8]]) -> Vec<[u8; FRAME_LEN]> {
@@ -185,4 +186,33 @@ fn drops_corrupt_and_truncated_frames() {
     // A frame that loses its last fragment is discarded when the next one starts.
     let frames = assemble(&[&bad, &CELL_24S[..200], CELL_32S]);
     assert_eq!(frames, vec![*CELL_32S]);
+}
+
+#[test]
+fn settings_balancer_switch() {
+    let frames = assemble(&split(SETTINGS_24S, 20));
+    assert_eq!(frames.len(), 1);
+    let on = Settings::parse(Frame { raw: &frames[0] }).unwrap();
+    assert!(on.balancer_on);
+    assert_eq!(Settings::parse(Frame { raw: CELL_24S }), None);
+    assert_eq!(
+        CellInfo::parse(Frame { raw: SETTINGS_24S }, Layout::Jk02_24S),
+        None
+    );
+
+    // The same frame with the balancer switched off.
+    let mut raw = *SETTINGS_24S;
+    raw[126] = 0;
+    raw[FRAME_LEN - 1] = checksum(&raw[..FRAME_LEN - 1]);
+    assert_eq!(assemble(&[&raw[..]]).len(), 1);
+    let off = Settings::parse(Frame { raw: &raw }).unwrap();
+    assert!(!off.balancer_on);
+
+    // Cell info that follows keeps the switch the settings reported.
+    let mut s = BatteryState::default();
+    assert_eq!(s.balancer_enabled, None);
+    off.apply(&mut s);
+    let c = CellInfo::parse(Frame { raw: CELL_24S }, Layout::Jk02_24S).unwrap();
+    c.apply(&mut s);
+    assert_eq!(s.balancer_enabled, Some(false));
 }
