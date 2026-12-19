@@ -1,12 +1,12 @@
 //! One connection to a BMS: connect, find the protocol's characteristics,
 //! subscribe, and hand over to the protocol module.
 
-use crate::log::info;
+use crate::log::{info, warn};
 use bms_ble::{BmsKind, Pairing};
 use bms_console::{LinkState, PairError};
 use bms_core::{BatteryState, FetUpdate};
 use defmt::debug;
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
@@ -78,15 +78,50 @@ pub async fn run_session(
     info!("connected to {}", DisplayAddr(target.addr));
 
     let client = Client::new(stack, &conn).await?;
-    let result = match select(client.task(), talk(&client, target, verify_only)).await {
-        Either::First(r) => {
+    // The BMS's events come first, so a dropped link logs its reason.
+    let events = bms_events(stack, &conn);
+    let result = match select3(events, client.task(), talk(&client, target, verify_only)).await {
+        Either3::First(r) => r,
+        Either3::Second(r) => {
             r?;
             Err(LinkError::Ble)
         }
-        Either::Second(r) => r,
+        Either3::Third(r) => r,
     };
     conn.disconnect();
     result
+}
+
+/// Answers the BMS's requests on the link until it goes down.
+///
+/// A JK asks for a 15-20 ms connection interval right after connecting and
+/// hangs up 30 s later ("unacceptable connection parameters") unless it is
+/// answered. The answer must carry the request's identifier, which TrouBLE
+/// 0.7.0 got wrong (`vendor/trouble-host/PATCHED.md`).
+async fn bms_events(
+    stack: &'static BleStack,
+    conn: &Connection<'static, DefaultPacketPool>,
+) -> Result<bool, LinkError> {
+    loop {
+        match conn.next().await {
+            ConnectionEvent::Disconnected { reason } => {
+                info!("BMS disconnected: {:?}", reason);
+                return Err(LinkError::Ble);
+            }
+            ConnectionEvent::RequestConnectionParams(req) => {
+                let p = req.params();
+                debug!(
+                    "BMS asks for a {}-{} ms interval",
+                    p.min_connection_interval.as_millis(),
+                    p.max_connection_interval.as_millis()
+                );
+                if req.accept(None, stack).await.is_err() {
+                    warn!("the BMS's connection parameters failed");
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub struct Link<'a> {
