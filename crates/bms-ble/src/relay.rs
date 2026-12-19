@@ -45,6 +45,29 @@ pub fn default_name(mac: [u8; 6]) -> Name {
     n
 }
 
+/// The stand-in's attribute table version, part of its address
+/// ([`address`]). Bump it (up to 7) whenever the table the firmware builds
+/// changes.
+const LAYOUT: u8 = 1;
+
+/// The address the stand-in advertises from (display order): a random
+/// static address made of the board's own address, the BMS kind and the
+/// [`LAYOUT`].
+///
+/// iPhones keep a peripheral's services by its address and don't look them
+/// up again on the next connection, not even when told they changed. So an
+/// app connecting to the stand-in under the board's own address looked for
+/// the services it saw there last (another BMS's, or older firmware's),
+/// never subscribed, and showed no data. One address per kind and layout
+/// gives every distinct attribute table its own address.
+pub fn address(mac: [u8; 6], kind: BmsKind) -> [u8; 6] {
+    let mut a = mac;
+    // Top two bits set: random static. The kind (1 to 4) and the layout
+    // leave the remaining bits neither all ones nor all zeros.
+    a[0] = 0xC0 | (LAYOUT & 0x07) << 3 | (kind as u8 & 0x07);
+    a
+}
+
 /// Where the stand-in's PIN comes from, as the setup app shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -337,6 +360,20 @@ mod tests {
         assert!(!to_app(BmsKind::Jbd, true, &auth));
         assert!(to_app(BmsKind::Jk, false, &data));
         assert!(to_app(BmsKind::Ant, false, &auth));
+    }
+
+    #[test]
+    fn each_kind_gets_its_own_static_address() {
+        let all = [BmsKind::Jbd, BmsKind::Jk, BmsKind::Daly, BmsKind::Ant].map(|k| address(MAC, k));
+        for (i, a) in all.iter().enumerate() {
+            // Random static: the two top bits set; the board's own bytes kept.
+            assert_eq!(a[0] & 0xC0, 0xC0);
+            assert_eq!(a[1..], MAC[1..]);
+            assert_ne!(*a, MAC);
+            assert!(all[i + 1..].iter().all(|b| b != a));
+        }
+        let ones = address([0xFF; 6], BmsKind::Ant);
+        assert_ne!(ones, [0xFF; 6]);
     }
 
     #[test]

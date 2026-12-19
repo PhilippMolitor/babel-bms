@@ -25,6 +25,7 @@ use bms_ble::{BmsKind, Pin};
 use bms_console::{RelayStatus, RelayUpdate, Reply};
 use bms_jbd::auth::{Server, Verdict};
 use bt_hci::cmd::info::ReadBdAddr;
+use bt_hci::cmd::le::LeSetRandomAddr;
 use embassy_futures::select::{Either3, select, select3};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 // TrouBLE 0.7 builds on embassy-sync 0.8: its attribute table takes that mutex.
@@ -307,12 +308,24 @@ async fn serve(
     service.build();
     let server = AttributeServer::<_, DefaultPacketPool, ATTRIBUTES, 1>::new(table);
     let adv = relay::advertisement(kind, &name);
+    // The stand-in's own address for this kind (`relay::address`); the
+    // board's link to the BMS keeps the public one.
+    let mut own = relay::address(mac, kind);
+    own.reverse();
+    stack
+        .command(LeSetRandomAddr::new(BdAddr::new(own)))
+        .await
+        .map_err(|_| warn!("relay: could not set the stand-in's address"))?;
+    let params = AdvertisementParameters {
+        own_addr_kind: Some(AddrKind::RANDOM),
+        ..AdvertisementParameters::default()
+    };
 
     loop {
         let mut peripheral = stack.peripheral();
         let advertiser = peripheral
             .advertise(
-                &AdvertisementParameters::default(),
+                &params,
                 Advertisement::ConnectableScannableUndirected {
                     adv_data: &adv,
                     scan_data: &[],
@@ -340,8 +353,13 @@ async fn serve(
         TO_APP.clear();
         let events = app_events(&conn, &notify, write_handle, &mut gate);
         let notifications = async {
+            let mut subscribed = false;
             loop {
                 let p = TO_APP.receive().await;
+                if !subscribed && notify.should_notify(&conn) {
+                    subscribed = true;
+                    info!("relay: app subscribed");
+                }
                 let n = relay::payload_len(conn.raw().att_mtu());
                 for chunk in p.chunks(n) {
                     if notify.notify_raw(&conn, chunk, false).await.is_err() {
