@@ -165,6 +165,9 @@ pub struct Status {
     pub paired: Option<(BmsKind, Addr)>,
     /// A PIN is saved with the pairing.
     pub pin: bool,
+    /// The BMS in reach can switch its FETs on request (`FET`). Firmware
+    /// older than this field can't.
+    pub fets: bool,
 }
 
 /// Why a `PAIR` failed.
@@ -301,7 +304,8 @@ impl Reply {
                         s.pin as u8
                     ),
                     None => w.write_str(" kind=none"),
-                }
+                }?;
+                write!(w, " fets={}", s.fets as u8)
             }
             Self::Device {
                 kind,
@@ -411,6 +415,7 @@ impl Reply {
                 state: LinkState::parse(arg(l, "state")?)?,
                 paired: kind_addr(l),
                 pin: arg(l, "pin").and_then(parse_bool).unwrap_or(false),
+                fets: arg(l, "fets").and_then(parse_bool).unwrap_or(false),
             }),
             "DEV" => {
                 let (kind, addr) = kind_addr(l)?;

@@ -183,6 +183,8 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 85%, #000); border-color: color-mix(in srgb, var(--bad) 85%, #000); }
 .btn.quiet { background: transparent; border-color: transparent; color: var(--ink-2); padding: 0 0.6rem; }
 .btn.quiet:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
 
@@ -301,7 +303,9 @@ input.switch:focus-visible { box-shadow: var(--focus); }
   font-size: 0.9375rem;
 }
 .alert > .icon { color: var(--tone); margin-top: 0.2rem; }
-.alert > p { flex: 1; }
+.alert > p, .alert > div { flex: 1; }
+.alert > div > p + p { margin-top: 0.35rem; }
+.alert .actions { margin-top: 0.85rem; }
 
 /* One line of state under a control: an icon in the state colour, ink text. */
 .status { display: flex; align-items: flex-start; gap: 0.55rem; margin-top: 1rem; font-size: 0.9rem; }
@@ -377,6 +381,17 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .readings dt { font-size: 0.8125rem; color: var(--ink-3); }
 .readings dd { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; }
 
+/* The FET switches, when the BMS takes them. */
+.fets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1.5rem; margin-top: 1.25rem; }
+.fet { display: flex; align-items: flex-start; gap: 0.7rem; cursor: pointer; }
+.fet input { margin-top: 0.15rem; }
+.fet span { display: flex; flex-direction: column; }
+.fet b { font-size: 0.9375rem; }
+.fet small { font-size: 0.8125rem; color: var(--ink-3); }
+.fet:has(input:disabled) { cursor: default; }
+.panel .alert { margin: 1rem 0 0; }
+@media (max-width: 560px) { .fets { grid-template-columns: 1fr; } }
+.switches:empty { display: none; }
 .switches { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin-top: 1rem; font-size: 0.875rem; color: var(--ink-2); }
 .switches span { display: inline-flex; align-items: center; gap: 0.35rem; }
 .switches .icon { color: var(--tone); }

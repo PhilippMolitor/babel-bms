@@ -370,6 +370,7 @@ impl App {
             | Command::Wifi(_)
             | Command::Link(_)
             | Command::Hid(_)
+            | Command::Fet(_)
             | Command::Relay(_) => {}
         }
     }

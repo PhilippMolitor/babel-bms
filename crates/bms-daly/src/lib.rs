@@ -52,6 +52,7 @@ pub const MANUFACTURER_MARKERS: [&[u8]; 2] = [b"DL", b"JHB"];
 pub const NAME_PREFIX: &[u8] = b"DL-";
 
 const FN_READ: u8 = 0x03;
+const FN_WRITE: u8 = 0x06;
 /// Longest frame: header, 255 data bytes, CRC.
 pub const MAX_FRAME_LEN: usize = 3 + 255 + 2;
 
@@ -135,6 +136,47 @@ pub const fn crc16(data: &[u8]) -> u16 {
         i += 1;
     }
     crc
+}
+
+/// One of the two FET switches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Switch {
+    Charge,
+    Discharge,
+}
+
+impl Switch {
+    /// The register that turns it on (`1`) or off (`0`), per variant
+    /// (register map of syssi/esphome-daly-bms).
+    pub const fn register(self, variant: Variant) -> u16 {
+        match (variant, self) {
+            (Variant::D2, Self::Charge) => 0x00A5,
+            (Variant::D2, Self::Discharge) => 0x00A6,
+            (Variant::P81, Self::Charge) => 0x0121,
+            (Variant::P81, Self::Discharge) => 0x0122,
+        }
+    }
+}
+
+/// Builds the Modbus "write single register" request that turns `switch`
+/// on or off. The BMS echoes it; [`Assembler`] drops the echo.
+pub const fn switch_request(variant: Variant, switch: Switch, on: bool) -> [u8; 8] {
+    let r = switch.register(variant).to_be_bytes();
+    let mut f = [
+        variant.request_addr(),
+        FN_WRITE,
+        r[0],
+        r[1],
+        0,
+        on as u8,
+        0,
+        0,
+    ];
+    let crc = crc16(f.split_at(6).0).to_le_bytes();
+    f[6] = crc[0];
+    f[7] = crc[1];
+    f
 }
 
 /// Builds a read request for `block`.
@@ -447,6 +489,25 @@ mod tests {
             read_request(Variant::P81, P81_STATUS),
             [0x81, 0x03, 0x00, 0x41, 0x00, 0x3E, 0x8B, 0xCE]
         );
+    }
+
+    #[test]
+    fn switch_writes() {
+        // CRC worked out separately (CRC-16/MODBUS, low byte first).
+        assert_eq!(
+            switch_request(Variant::D2, Switch::Charge, true),
+            [0xD2, 0x06, 0x00, 0xA5, 0x00, 0x01, 0x4B, 0x8A]
+        );
+        assert_eq!(
+            switch_request(Variant::P81, Switch::Discharge, false),
+            [0x81, 0x06, 0x01, 0x22, 0x00, 0x00, 0x37, 0xFC]
+        );
+        // The echo of a write is not an answer to a read.
+        let mut asm = Assembler::new();
+        let mut frames = 0;
+        let echo = switch_request(Variant::D2, Switch::Discharge, true);
+        asm.push(Variant::D2, &echo, |_| frames += 1);
+        assert_eq!(frames, 0);
     }
 
     #[test]

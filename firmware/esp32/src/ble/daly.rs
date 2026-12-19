@@ -1,17 +1,20 @@
-//! Daly: Modbus-style register reads, in the D2 or the 0x81 variant.
+//! Daly: Modbus-style register reads, in the D2 or the 0x81 variant, and
+//! register writes for the FET switches.
 
 use bms_daly::{
     Assembler, Block, D2_RATED_CAPACITY, D2_STATUS, P81_CELLS, P81_RATED_CAPACITY, P81_STATUS,
-    Status, Variant, parse_rated_d2, parse_rated_p81, read_request,
+    Status, Switch, Variant, parse_rated_d2, parse_rated_p81, read_request, switch_request,
 };
 
 use crate::log::{info, warn};
 use bms_ble::link::Misses;
 use bms_core::BatteryState;
-use embassy_time::{Instant, Timer};
+use embassy_time::Instant;
 use heapless::Vec;
 
-use super::session::{Link, LinkError, Listener, POLL_INTERVAL, on_data, receive};
+use super::session::{
+    Link, LinkError, Listener, POLL_INTERVAL, on_data, receive, send_fet_writes, wait_or_fet,
+};
 
 type Regs = Vec<u8, 256>;
 
@@ -129,6 +132,14 @@ pub async fn run(
                 }
             }
         }
-        Timer::at(started + POLL_INTERVAL).await;
+        if let Some(u) = wait_or_fet(started + POLL_INTERVAL).await {
+            let writes: Vec<[u8; 8], 2> =
+                [(Switch::Charge, u.charge), (Switch::Discharge, u.discharge)]
+                    .into_iter()
+                    .filter_map(|(s, on)| on.map(|on| switch_request(variant, s, on)))
+                    .collect();
+            let frames: Vec<&[u8], 2> = writes.iter().map(|f| &f[..]).collect();
+            send_fet_writes(link, &frames).await?;
+        }
     }
 }

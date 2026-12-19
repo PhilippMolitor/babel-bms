@@ -14,8 +14,9 @@
 //! "extra section" after the CRC of device info answers
 //! (`FF <status> 00 <len> <extra ..> <CRC> AA 55`); it is checked and dropped.
 //!
-//! Reading the status needs no password (only writes do), so this crate has
-//! no login. The older ANT protocol (`AA 55 AA FF` answers) is not handled.
+//! Reading the status needs no password. Writes, such as the FET switches
+//! ([`switch_request`]), follow [`auth_request`] with the factory password,
+//! as syssi/esphome-ant-bms does. The older ANT protocol (`AA 55 AA FF` answers) is not handled.
 //!
 //! References: syssi/esphome-ant-bms and patman15/aiobmsble, whose captured
 //! frames are used as test fixtures.
@@ -84,6 +85,42 @@ pub const fn status_request() -> [u8; 10] {
 /// Asks for the device info frame (model and firmware).
 pub const fn device_info_request() -> [u8; 10] {
     request(FN_DEVICE_INFO, 0x026C, 0x20)
+}
+
+/// Write-register function: the address picks the action, no data.
+pub const FN_WRITE: u8 = 0x51;
+const FN_AUTH: u8 = 0x23;
+/// The factory password writes need.
+const PASSWORD: &[u8; 12] = b"123456789abc";
+
+/// Logs in with the factory password, for the writes that follow.
+pub fn auth_request() -> [u8; 22] {
+    let mut f = [0u8; 22];
+    f[0] = HEAD[0];
+    f[1] = HEAD[1];
+    f[2] = FN_AUTH;
+    f[3] = 0x6A;
+    f[4] = 0x01;
+    f[5] = PASSWORD.len() as u8;
+    f[6..18].copy_from_slice(PASSWORD);
+    let crc = crc16(&f[1..18]).to_le_bytes();
+    f[18] = crc[0];
+    f[19] = crc[1];
+    f[20] = TAIL[0];
+    f[21] = TAIL[1];
+    f
+}
+
+/// Switches the charge (`charge = true`) or the discharge FET on or off.
+/// Send [`auth_request`] first.
+pub const fn switch_request(charge: bool, on: bool) -> [u8; 10] {
+    let address = match (charge, on) {
+        (false, false) => 0x0001,
+        (false, true) => 0x0003,
+        (true, false) => 0x0004,
+        (true, true) => 0x0006,
+    };
+    request(FN_WRITE, address, 0)
 }
 
 /// A checked answer frame.
@@ -399,6 +436,33 @@ mod tests {
             device_info_request(),
             [0x7E, 0xA1, 0x02, 0x6C, 0x02, 0x20, 0x58, 0xC4, 0xAA, 0x55]
         );
+    }
+
+    #[test]
+    fn switch_writes_match_known_bytes() {
+        // From esphome-ant-bms's switch documentation.
+        let f = |charge, on| switch_request(charge, on);
+        assert_eq!(
+            f(false, false),
+            [0x7E, 0xA1, 0x51, 0x01, 0x00, 0x00, 0xD8, 0xE5, 0xAA, 0x55]
+        );
+        assert_eq!(
+            f(false, true),
+            [0x7E, 0xA1, 0x51, 0x03, 0x00, 0x00, 0x79, 0x25, 0xAA, 0x55]
+        );
+        assert_eq!(
+            f(true, false),
+            [0x7E, 0xA1, 0x51, 0x04, 0x00, 0x00, 0xC8, 0xE4, 0xAA, 0x55]
+        );
+        assert_eq!(
+            f(true, true),
+            [0x7E, 0xA1, 0x51, 0x06, 0x00, 0x00, 0x69, 0x24, 0xAA, 0x55]
+        );
+        let a = auth_request();
+        assert_eq!(a[..6], [0x7E, 0xA1, 0x23, 0x6A, 0x01, 0x0C]);
+        assert_eq!(&a[6..18], b"123456789abc");
+        // CRC worked out separately.
+        assert_eq!(a[18..], [0x20, 0x62, 0xAA, 0x55]);
     }
 
     #[test]

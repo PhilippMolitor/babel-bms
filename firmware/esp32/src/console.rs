@@ -8,7 +8,7 @@
 //!
 //! Commands that need the radio are handed to the BLE task over [`COMMANDS`],
 //! CAN settings go to the CAN task, link settings to `link.rs`, battery
-//! settings to `hid.rs`. Replies and
+//! settings to `hid.rs`, FET switching to the BMS link via `fet.rs`. Replies and
 //! status changes go to every open link; `DATA` lines only to the links that
 //! asked with `WATCH`, and the firmware log (`log.rs`) only to the links that
 //! asked with `LOG`.
@@ -63,6 +63,7 @@ static STATUS: Mutex<CriticalSectionRawMutex, RefCell<Status>> = Mutex::new(RefC
     state: LinkState::Idle,
     paired: None,
     pin: false,
+    fets: false,
 }));
 static BOOTLOADER: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
@@ -92,8 +93,21 @@ pub fn update_status(f: impl FnOnce(&mut Status)) {
     }
 }
 
+/// Every BMS protocol the board speaks can switch its FETs, so the app may
+/// ask whenever the link is connected.
 pub fn set_state(state: LinkState) {
-    update_status(|s| s.state = state);
+    update_status(|s| {
+        s.state = state;
+        s.fets = state == LinkState::Connected;
+    });
+}
+
+/// Whether a `FET` request can be passed on now.
+pub fn fets_available() -> bool {
+    STATUS.lock(|s| {
+        let s = s.borrow();
+        s.fets && s.state == LinkState::Connected
+    })
 }
 
 fn status() -> Status {
@@ -164,6 +178,11 @@ fn handle(line: &str, sink: Sink) {
         // `HELLO` says `hid=0`, so the app doesn't ask.
         #[cfg(not(feature = "esp32s3"))]
         Command::Hid(_) => reply_to(sink, Reply::error("this board has no USB battery")),
+        Command::Fet(update) => {
+            if let Err(msg) = crate::fet::command(update) {
+                reply_to(sink, Reply::error(msg));
+            }
+        }
         Command::Relay(update) => {
             if crate::ble::relay::command(update).is_err() {
                 reply_to(sink, Reply::error("busy"));

@@ -1,10 +1,12 @@
 //! Wired UART link to the BMS (UART1: TX GPIO6, RX GPIO7, 9600 8N1).
 //!
 //! Polls once a second with `bms_uart::Poller` (JBD or Daly `A5`) while the
-//! link settings choose UART; idles otherwise. The BMS's UART ground is the
+//! link settings choose UART; idles otherwise. Between polls, switches the
+//! FETs when the app asks (`fet.rs`). The BMS's UART ground is the
 //! pack's B-: wire it through a digital isolator (`docs/wiring.md`).
 
 use bms_console::{LinkSettings, LinkState};
+use bms_core::BatteryState;
 use bms_uart::{BAUD, Poller};
 use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
@@ -21,6 +23,9 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Wait for one answer (a Daly cell voltage answer is up to 11 frames:
 /// about 150 ms at 9600 baud).
 const RESPONSE_TIMEOUT: Duration = Duration::from_millis(500);
+/// Time a FET write gets for its answer, which is then dropped: the next
+/// poll shows the result.
+const WRITE_SETTLE: Duration = Duration::from_millis(200);
 /// Unanswered polls in a row before the link shows as lost.
 const MAX_MISSES: u8 = 3;
 
@@ -57,6 +62,8 @@ async fn poll(uart: &mut Uart<'static, Async>, s: LinkSettings) -> Never {
     let mut poller = Poller::new(s.protocol);
     let mut misses: u8 = 0;
     let mut buf = [0u8; 64];
+    // The last reading, for FET requests that leave one FET alone.
+    let mut last: Option<BatteryState> = None;
     loop {
         let started = Instant::now();
         while let Some(req) = poller.request() {
@@ -91,6 +98,7 @@ async fn poll(uart: &mut Uart<'static, Async>, s: LinkSettings) -> Never {
             Some(state) => {
                 misses = 0;
                 on_data(&state, false);
+                last = Some(state);
             }
             None => {
                 misses = misses.saturating_add(1);
@@ -101,6 +109,24 @@ async fn poll(uart: &mut Uart<'static, Async>, s: LinkSettings) -> Never {
                 }
             }
         }
-        Timer::at(started + POLL_INTERVAL).await;
+        let deadline = Timer::at(started + POLL_INTERVAL);
+        let Either::Second(update) = select(deadline, crate::fet::next()).await else {
+            continue;
+        };
+        // Only asked for while connected, so there is a reading.
+        let reading = last.clone().unwrap_or_default();
+        let mut ok = true;
+        for req in poller.fet_requests(update, &reading) {
+            while uart.read_ready() {
+                if uart.read_buffered(&mut buf).is_err() {
+                    break;
+                }
+            }
+            if uart.write_async(&req).await.is_err() || uart.flush_async().await.is_err() {
+                ok = false;
+            }
+            Timer::after(WRITE_SETTLE).await;
+        }
+        crate::fet::done(ok);
     }
 }

@@ -18,6 +18,10 @@
 //! | `0x94` | cell count, sensor count, charger, load, DIO, cycles (u16) |
 //! | `0x95` | cell voltages: one frame per three cells, numbered from 1 |
 //! | `0x96` | temperatures (°C + 40): one frame per seven sensors, numbered from 1 |
+//!
+//! Writes: `0xD9` switches the discharge FET, `0xDA` the charge FET; data
+//! byte 0 is `1` for on, `0` for off, and the answer echoes it
+//! (dbus-serialbattery, python-daly-bms).
 
 use bms_core::{BatteryState, DeciCelsius, MAX_CELLS, MAX_TEMPS};
 
@@ -60,6 +64,28 @@ pub fn request(addr: u8, id: DataId) -> [u8; FRAME_LEN] {
     f[1] = addr;
     f[2] = id as u8;
     f[3] = DATA_LEN;
+    f[12] = sum8(&f[..12]);
+    f
+}
+
+/// Switches the discharge FET.
+pub const ID_DISCHARGE_MOS: u8 = 0xD9;
+/// Switches the charge FET.
+pub const ID_CHARGE_MOS: u8 = 0xDA;
+
+/// The write that turns the charge (`charge = true`) or the discharge FET
+/// on or off, from host address `addr`.
+pub fn mos_request(addr: u8, charge: bool, on: bool) -> [u8; FRAME_LEN] {
+    let mut f = [0u8; FRAME_LEN];
+    f[0] = START;
+    f[1] = addr;
+    f[2] = if charge {
+        ID_CHARGE_MOS
+    } else {
+        ID_DISCHARGE_MOS
+    };
+    f[3] = DATA_LEN;
+    f[4] = on as u8;
     f[12] = sum8(&f[..12]);
     f
 }
@@ -365,6 +391,16 @@ pub(crate) mod tests {
         let mut out = StdVec::new();
         r.push(bytes, |f| out.push(f));
         out
+    }
+
+    #[test]
+    fn mos_writes() {
+        assert_eq!(
+            mos_request(0x40, false, false),
+            [0xA5, 0x40, 0xD9, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0xC6]
+        );
+        let on = mos_request(0x80, true, true);
+        assert_eq!((on[2], on[4], on[12]), (0xDA, 1, 0x08));
     }
 
     #[test]
