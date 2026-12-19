@@ -13,9 +13,14 @@ use crate::log::{info, warn};
 use bms_ble::link::Misses;
 use bms_core::BatteryState;
 use embassy_futures::select::{Either, select};
+use embassy_time::{Duration, Timer};
 use heapless::Vec;
 
 use super::session::{Link, LinkError, Listener, on_data, receive, send_fet_writes};
+
+/// Wait after a write before asking for the settings (syssi/esphome-jk-bms
+/// waits 500 ms).
+const SETTINGS_AFTER_WRITE: Duration = Duration::from_millis(500);
 
 /// Waits for the next frame of one of the types in `kinds`.
 async fn next_frame(
@@ -97,7 +102,9 @@ pub async fn run(
                 let frames: Vec<&[u8], 3> = writes.iter().map(|f| &f[..]).collect();
                 send_fet_writes(link, &frames).await?;
                 if u.balancer.is_some() {
-                    // Fresh settings show whether the BMS took it.
+                    // Fresh settings show whether the BMS took it. It drops a
+                    // command that comes while it still handles the write.
+                    Timer::after(SETTINGS_AFTER_WRITE).await;
                     link.send(&request(CMD_CELL_INFO)).await?;
                 }
                 continue;
