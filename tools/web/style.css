@@ -1,6 +1,8 @@
 /* BabelBMS web app.
- * A working tool: one sans for everything, a fixed type scale, hairline rules
- * instead of boxes, colour only for actions and state. System fonts only, so
+ * A working tool: one sans for everything, a fixed type scale, colour only
+ * for actions and state. Everything sits on one of two cards (the battery,
+ * the settings) so the page reads as two clear blocks, with hairline rules
+ * inside them. System fonts only, so
  * the page also works offline when the board serves it. */
 
 :root {
@@ -36,6 +38,8 @@
   --bar-down: #9db3ab;
 
   --r: 6px;
+  --r-card: 12px;
+  --card-shadow: 0 1px 2px rgb(27 29 26 / 0.04), 0 4px 16px -8px rgb(27 29 26 / 0.08);
   --focus: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
 }
 
@@ -65,6 +69,8 @@
 
     --bar: #5fa48c;
     --bar-down: #46695d;
+
+    --card-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
   }
 }
 
@@ -96,6 +102,8 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .num { font-variant-numeric: tabular-nums; }
 .muted-text { color: var(--ink-3); }
 .hint { color: var(--ink-3); font-size: 0.875rem; }
+.hint:has(> .icon) { display: flex; align-items: flex-start; gap: 0.45rem; }
+.hint > .icon { margin-top: 0.2rem; }
 
 /* State colours, shared by dots, icons and meters. */
 .good { --tone: var(--good); }
@@ -140,6 +148,7 @@ code { font-family: var(--mono); font-size: 0.9em; }
   padding: 2rem 1.25rem 3rem;
   display: flex;
   flex-direction: column;
+  gap: 1.25rem;
 }
 
 .footer {
@@ -224,7 +233,9 @@ input.pin { width: 11rem; font-family: var(--mono); font-size: 0.875rem; }
 .field > span { font-size: 0.8125rem; font-weight: 600; color: var(--ink-2); }
 .field > small { font-size: 0.8125rem; color: var(--ink-3); }
 .field.inline { flex-direction: row; align-items: center; gap: 0.6rem; }
-.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: 1.25rem; }
+/* Fields keep one width whatever their number, so two in a row line up
+ * with three in the next section. */
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 1rem 1.25rem; margin-top: 1.25rem; }
 
 /* A switch on a real checkbox: keyboard, label click and forms keep working. */
 input.switch {
@@ -281,6 +292,7 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .fields[hidden] { display: none; }
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1.5rem; }
+.actions + .hint, .actions + p { margin-top: 0.75rem; }
 .unsaved { color: var(--warn); font-size: 0.875rem; font-weight: 600; }
 .small-link { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.8125rem; font-weight: 600; text-decoration: none; width: fit-content; }
 .small-link:hover { text-decoration: underline; }
@@ -296,7 +308,6 @@ input.switch:focus-visible { box-shadow: var(--focus); }
   align-items: flex-start;
   gap: 0.7rem;
   padding: 0.75rem 1rem;
-  margin-bottom: 1.5rem;
   border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--rule));
   background: color-mix(in srgb, var(--tone) 7%, var(--surface));
   border-radius: var(--r);
@@ -343,7 +354,18 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 
 /* --- first run -------------------------------------------------------- */
 
-.intro { max-width: 36rem; padding: 1rem 0 2.5rem; display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; border-bottom: 1px solid var(--rule); }
+.intro {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 2.25rem 2rem;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card);
+  box-shadow: var(--card-shadow);
+}
+.intro > * { max-width: 36rem; }
 .intro p { color: var(--ink-2); font-size: 1rem; }
 .intro .hint { font-size: 0.875rem; color: var(--ink-3); }
 .intro .btn { margin-top: 0.25rem; }
@@ -353,9 +375,9 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .panel {
   background: var(--surface);
   border: 1px solid var(--rule);
-  border-radius: 10px;
+  border-radius: var(--r-card);
+  box-shadow: var(--card-shadow);
   padding: 1.5rem 1.75rem 1.75rem;
-  margin-bottom: 0.75rem;
 }
 .panel-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 1rem; margin-bottom: 1.5rem; }
 .panel-head .conn { margin-left: auto; font-size: 0.875rem; color: var(--ink-2); }
@@ -443,11 +465,19 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 
 /* --- settings tabs ---------------------------------------------------- */
 
-.settings { margin-top: 2rem; }
+.settings {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card);
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+}
 .tabs {
   display: flex;
   gap: 0.25rem;
+  padding: 0 1rem;
   border-bottom: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--ground) 55%, var(--surface));
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -456,7 +486,7 @@ input.switch:focus-visible { box-shadow: var(--focus); }
   align-items: center;
   gap: 0.45rem;
   flex: none;
-  padding: 0.7rem 0.9rem;
+  padding: 0.85rem 0.8rem;
   margin-bottom: -1px;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -475,23 +505,42 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .tab[aria-selected="true"] .icon { color: var(--accent); }
 .tabpanel[hidden] { display: none; }
 .tabpanel > .section:last-child { border-bottom: 0; }
+.tabpanel > .section:first-child { border-top: 0; }
 
 /* --- settings sections ------------------------------------------------ */
 
 .section {
   display: grid;
-  grid-template-columns: 15rem minmax(0, 1fr);
-  gap: 1rem 3rem;
-  padding: 2.5rem 0;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  gap: 1rem 2.5rem;
+  padding: 2rem 1.75rem;
   border-bottom: 1px solid var(--rule);
 }
+/* A section whose body needs the full width (the log). */
+.section.stacked { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
 .section-head p { margin-top: 0.4rem; color: var(--ink-3); font-size: 0.875rem; }
+.section-head .small-link { margin-top: 0.6rem; }
+.section-body > :first-child { margin-top: 0; }
 
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; min-height: 2.25rem; }
-.row-label { width: 7.5rem; color: var(--ink-3); font-size: 0.875rem; flex: none; }
+/* The state of what a section sets up, in a quiet box at its top. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1rem;
+  min-height: 2.25rem;
+  padding: 0.6rem 0.6rem 0.6rem 1rem;
+  background: color-mix(in srgb, var(--ground) 70%, var(--surface));
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+}
+.row-label { width: 6.5rem; color: var(--ink-3); font-size: 0.8125rem; flex: none; }
 .row-value { flex: 1; min-width: 0; }
+.row + * { margin-top: 1.25rem; }
+.row .btn.quiet { margin-left: auto; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; margin-top: 1.25rem; }
+.row + .toolbar { margin-top: 1.25rem; }
 .toolbar + .hint { margin-top: 0.5rem; }
 
 .table { width: 100%; border-collapse: collapse; margin-top: 1.25rem; font-size: 0.9rem; }
@@ -510,64 +559,86 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .bars i:nth-child(4) { height: 100%; }
 .bars i.on { background: var(--ink-2); }
 
-/* --- device log ------------------------------------------------------- */
+/* --- log ------------------------------------------------------------- */
 
-.devlog {
+.logbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; margin-bottom: 0.75rem; }
+.logbar-note { font-size: 0.875rem; }
+.logbar-note:empty { display: none; }
+.logbar .btn.quiet { margin-left: auto; }
+.logview + .hint { margin-top: 0.75rem; }
+
+/* Two or three choices side by side, one of them on. */
+.segmented { display: inline-flex; padding: 3px; gap: 2px; background: color-mix(in srgb, var(--ink) 6%, transparent); border-radius: calc(var(--r) + 2px); }
+.segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2rem;
+  padding: 0 0.8rem;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.segment:hover { color: var(--ink); }
+.segment:focus-visible { outline: none; box-shadow: var(--focus); }
+.segment[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.segment .count { font-weight: 500; color: var(--ink-3); font-size: 0.8125rem; }
+
+.logview {
   display: flex;
   flex-direction: column-reverse;
-  max-height: 22rem;
+  min-height: 9rem;
+  max-height: min(26rem, 60vh);
   overflow: auto;
   padding: 0.6rem 0;
-  background: var(--surface);
-  border: 1px solid var(--rule);
-  border-radius: var(--r);
-  font: 0.75rem/1.55 var(--mono);
-}
-.devlog-line { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.05rem 1rem; color: var(--ink-2); }
-.devlog-line.warn, .devlog-line.bad { color: var(--tone); background: color-mix(in srgb, var(--tone) 8%, transparent); }
-.devlog-line > .icon { width: 0.85rem; height: 0.85rem; flex: none; align-self: center; margin-right: -0.4rem; }
-.devlog-time { color: var(--ink-3); flex: none; min-width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; }
-.devlog-msg { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.devlog + .toolbar { margin-top: 0.75rem; }
-
-/* --- board messages --------------------------------------------------- */
-
-.log { margin-top: 2rem; font-size: 0.875rem; }
-.log summary { color: var(--ink-2); font-weight: 600; cursor: pointer; width: fit-content; }
-.log .count { color: var(--ink-3); font-weight: 400; font-variant-numeric: tabular-nums; margin-left: 0.25rem; }
-.log pre {
-  margin: 0.75rem 0 0;
-  padding: 0.9rem 1rem;
-  background: var(--surface);
+  margin: 0;
+  background: color-mix(in srgb, var(--ground) 70%, var(--surface));
   border: 1px solid var(--rule);
   border-radius: var(--r);
   font: 0.75rem/1.6 var(--mono);
-  color: var(--ink-2);
-  max-height: 18rem;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
 }
+.logview-empty { display: grid; place-items: center; color: var(--ink-3); font-family: var(--font); font-size: 0.875rem; }
+.logline { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.05rem 1rem; color: var(--ink-2); }
+.logline.warn, .logline.bad { color: var(--tone); background: color-mix(in srgb, var(--tone) 8%, transparent); }
+.logline-time { color: var(--ink-3); flex: none; min-width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+.logline-mark { flex: none; width: 0.85rem; align-self: center; display: inline-flex; }
+.logline-mark .icon { width: 0.85rem; height: 0.85rem; }
+.logline-kind { flex: none; min-width: 4.5rem; color: var(--ink); font-weight: 600; }
+.logline-msg { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* --- narrow screens --------------------------------------------------- */
 
 @media (max-width: 760px) {
-  .section { grid-template-columns: 1fr; gap: 1rem; padding: 2rem 0; }
-  .fields { grid-template-columns: 1fr 1fr; }
+  .section { grid-template-columns: 1fr; gap: 1rem; padding: 1.75rem 1.25rem; }
 }
 
 @media (max-width: 520px) {
   .topbar-inner, .page, .footer { padding-left: 1rem; padding-right: 1rem; }
   .topbar .conn-sub { display: none; }
   .page { padding-top: 1.25rem; }
-  .panel { padding: 1.25rem 1rem 1.5rem; border-radius: 8px; }
+  .panel { padding: 1.25rem 1rem 1.5rem; }
+  .intro { padding: 1.5rem 1.25rem; }
+  .section { padding: 1.5rem 1rem; }
+  .tabs { padding: 0 0.5rem; }
+  .logline { gap: 0.6rem; padding: 0.05rem 0.75rem; }
+  .logline-time { min-width: 0; }
+  .logline-kind { min-width: 3.5rem; }
+  .logbar-note { order: 3; width: 100%; }
+  .logbar { gap: 0.5rem; }
+  .segment { padding: 0 0.6rem; }
+  .logbar .btn.quiet { padding: 0 0.4rem; }
+  .row { padding-left: 0.85rem; }
+  .row-label { width: 100%; }
   .readings { grid-template-columns: 1fr 1fr; column-gap: 1rem; }
   .charge-figure b { font-size: 3rem; }
   .chart { grid-template-columns: 3rem 1fr; column-gap: 0.35rem; }
   .chart-x.dense span:nth-child(even) { visibility: hidden; }
-  .fields { grid-template-columns: 1fr; }
   .hide-sm { display: none; }
-  .row-label { width: auto; }
   .tab { padding: 0.65rem 0.6rem; }
   .tab .icon { display: none; }
 }

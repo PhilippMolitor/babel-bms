@@ -68,7 +68,8 @@ pub(crate) struct Ui {
     /// The Bluetooth passthrough; `None` from firmware without it.
     pub(crate) relay: RwSignal<Option<RelayStatus>>,
     pub(crate) error: RwSignal<String>,
-    /// Protocol lines, for the "Board messages" box (without `LOG` lines).
+    /// Protocol lines and installer output, for the log tab's messages
+    /// (without `LOG` lines).
     pub(crate) log: RwSignal<Vec<String>>,
     /// The firmware's log (`LOG` lines).
     pub(crate) logs: RwSignal<Vec<LogLine>>,
@@ -80,6 +81,17 @@ pub(crate) struct Ui {
 }
 
 impl Ui {
+    /// Keeps one line for the log tab's messages; older ones scroll away.
+    pub(crate) fn message(&self, line: String) {
+        self.log.update(|l| {
+            l.push(line);
+            let n = l.len();
+            if n > crate::logs::MAX_MESSAGES {
+                l.drain(..n - crate::logs::MAX_MESSAGES);
+            }
+        });
+    }
+
     pub(crate) fn on_line(&self, line: String) {
         let reply = Reply::parse(&line);
         if let Some(Reply::Log(l)) = reply {
@@ -91,13 +103,7 @@ impl Ui {
                 }
             });
         }
-        self.log.update(|l| {
-            l.push(line.clone());
-            let n = l.len();
-            if n > 40 {
-                l.drain(..n - 40);
-            }
-        });
+        self.message(line.clone());
         let Some(reply) = reply else {
             return;
         };

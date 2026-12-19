@@ -17,7 +17,7 @@
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
 //! `settings` (the tabs under the battery panel), `usb` (the USB IDs the
 //! port picker lists), and one per panel: `live`,
-//! `link`, `pairing`, `can`, `firmware`, `onboard`, `logs`.
+//! `link`, `pairing`, `can`, `firmware`, `onboard`, `logs` (the log tab).
 
 mod board;
 mod can;
@@ -234,14 +234,6 @@ fn App() -> impl IntoView {
                 <LiveData ui=ui />
             </Show>
             <Settings ui=ui index=index onboard=Signal::derive(onboard) wired=Signal::derive(wired) />
-
-            <details class="log">
-                <summary>"Board messages" <span class="count">{move || ui.log.get().len()}</span></summary>
-                <pre>{move || {
-                    let l = ui.log.get();
-                    if l.is_empty() { "Nothing yet.".to_string() } else { l.join("\n") }
-                }}</pre>
-            </details>
         </main>
 
         <footer class="footer">

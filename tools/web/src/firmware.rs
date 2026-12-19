@@ -205,8 +205,7 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
                 )));
             });
             let on_log = Closure::<dyn FnMut(String)>::new(move |l: String| {
-                ui.log
-                    .update(|log| log.push(format!("esptool: {}", l.trim_end())));
+                ui.message(format!("esptool: {}", l.trim_end()));
             });
             let array = js_sys::Uint8Array::from(bytes.as_slice());
             let result = flash_image(&port, &array, entry.offset, &on_progress, &on_log).await;

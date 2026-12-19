@@ -1,6 +1,6 @@
 //! The settings under the battery panel, one tab each: the BMS link, the
 //! battery the computer sees, the VESC link, the hotspot, firmware and the
-//! device log.
+//! log (the firmware's own log and the raw board messages).
 //!
 //! Every panel stays mounted and hidden tabs are only `hidden`, so a draft
 //! typed into one tab survives a look at another.
@@ -12,7 +12,7 @@ use crate::can::CanPanel;
 use crate::computer::ComputerPanel;
 use crate::firmware::{Firmware, Index};
 use crate::link::LinkPanel;
-use crate::logs::DeviceLog;
+use crate::logs::LogPanel;
 use crate::pairing::Pairing;
 use crate::relay::RelayPanel;
 use crate::state::{Conn, Ui};
@@ -75,8 +75,8 @@ impl Tab {
 /// The tabs there is something to show in. Board settings need a board;
 /// the computer tab a board that has the battery setting (it answered `HID`);
 /// firmware is always there, since installing it is how an old or silent
-/// board gets fixed; the log shows once there are lines (and stays after a
-/// disconnect: the last lines may say why).
+/// board gets fixed; the log shows with a board or once there are lines
+/// (and stays after a disconnect: the last lines may say why).
 pub(crate) fn tabs(connected: bool, hid: bool, log: bool) -> Vec<Tab> {
     Tab::ALL
         .into_iter()
@@ -127,9 +127,7 @@ pub(crate) fn Settings(
 ) -> impl IntoView {
     let picked = RwSignal::new(Tab::Bms);
     let connected = move || matches!(ui.conn.get(), Conn::Connected { .. });
-    let log = move || {
-        matches!(ui.conn.get(), Conn::Connected { logs: true, .. }) || !ui.logs.with(Vec::is_empty)
-    };
+    let log = move || connected() || !ui.logs.with(Vec::is_empty) || !ui.log.with(Vec::is_empty);
     let hid = move || ui.hid.with(Option::is_some);
     let list = Memo::new(move |_| tabs(connected(), hid(), log()));
     let active = Memo::new(move |_| list.with(|l| shown(picked.get(), l)));
@@ -206,7 +204,7 @@ pub(crate) fn Settings(
                 }}
             }.into_any())}
             <Show when=log>
-                {panel(Tab::Log, view! { <DeviceLog ui=ui /> }.into_any())}
+                {panel(Tab::Log, view! { <LogPanel ui=ui /> }.into_any())}
             </Show>
         </div>
     }
