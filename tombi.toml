@@ -1,0 +1,3 @@
+[files]
+# Vendored third-party code keeps its upstream formatting.
+exclude = ["firmware/esp32/vendor/**"]

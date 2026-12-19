@@ -962,9 +962,12 @@ where
     pub(crate) async fn send_conn_param_update_res(
         &self,
         handle: ConnHandle,
+        identifier: Option<u8>,
         param: &ConnParamUpdateRes,
     ) -> Result<(), BleHostError<T::Error>> {
-        self.channels.send_conn_param_update_res(handle, self, param).await
+        self.channels
+            .send_conn_param_update_res(handle, self, identifier, param)
+            .await
     }
 
     /// Read current host metrics
@@ -1354,6 +1357,7 @@ impl<'d, C: Controller, P: PacketPool> RxRunner<'d, C, P> {
                                             ..Default::default()
                                         },
                                         event.handle,
+                                        None,
                                         #[cfg(feature = "connection-params-update")]
                                         false,
                                     );
@@ -1785,5 +1789,58 @@ impl<F: FnOnce()> OnDrop<F> {
 impl<F: FnOnce()> Drop for OnDrop<F> {
     fn drop(&mut self) {
         unsafe { self.f.as_ptr().read()() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::task::Poll;
+
+    use bt_hci::param::{AddrKind, BdAddr, ConnHandle, LeConnRole};
+
+    use super::InitialState;
+    use crate::connection::ConnectionEvent;
+    use crate::mock_controller::MockController;
+    use crate::prelude::{ConnParams, DefaultPacketPool};
+    use crate::{Address, HostResources};
+
+    /// The response to an L2CAP Connection Parameter Update Request uses the identifier of the request.
+    #[cfg(feature = "central")]
+    #[test]
+    fn conn_param_update_response_uses_request_identifier() {
+        use embassy_futures::block_on;
+
+        let mut resources: HostResources<MockController, DefaultPacketPool, 2, 2> = HostResources::new();
+        let stack = crate::new(MockController::new(), &mut resources).build();
+        let ble = &stack.host;
+        let _ = ble.initialized.init(InitialState { acl_max: 27 });
+        ble.connections.set_link_credits(1);
+
+        let conn = ConnHandle::new(33);
+        ble.connections
+            .connect(
+                conn,
+                Address::new(AddrKind::PUBLIC, BdAddr::new([0; 6])),
+                LeConnRole::Central,
+                ConnParams::new(),
+            )
+            .unwrap();
+        let Poll::Ready(connection) = ble.connections.poll_accept(LeConnRole::Central, &[], None) else {
+            panic!("connection not accepted");
+        };
+
+        // Connection Parameter Update Request: code 0x12, identifier 7, length 8,
+        // interval min 24, interval max 40, latency 0, timeout 400.
+        ble.channels
+            .signal(conn, &[0x12, 7, 8, 0, 24, 0, 40, 0, 0, 0, 0x90, 0x01], &ble.connections)
+            .unwrap();
+        let ConnectionEvent::RequestConnectionParams(request) = block_on(connection.next()) else {
+            panic!("no connection parameters request");
+        };
+        block_on(request.reject(&stack)).unwrap();
+
+        // L2CAP header (length 6, CID 5), then the response: code 0x13, identifier 7, length 2, result 1.
+        let acl = ble.controller.acl.borrow();
+        assert_eq!(acl.as_slice(), &[[6, 0, 0x05, 0, 0x13, 7, 2, 0, 1, 0]]);
     }
 }

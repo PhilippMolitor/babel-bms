@@ -11,6 +11,8 @@ use anyhow::{Context as _, bail};
 use crate::{cmd::Cmd, firmware};
 
 pub const WEB: &str = "tools/web";
+/// TrouBLE with a fix of ours (its `PATCHED.md`).
+const TROUBLE: &str = "firmware/esp32/vendor/trouble-host";
 
 type Step = fn(&Path) -> anyhow::Result<()>;
 
@@ -82,14 +84,16 @@ const CI_EXTRA: &[(&str, Step)] = &[
     }),
     ("web tests", |r| {
         // The web app builds for wasm32 by default; its tests run on the host.
-        let host = Cmd::new("rustc", r).args(["-vV"]).read()?;
-        let host = host
-            .lines()
-            .find_map(|l| l.strip_prefix("host: "))
-            .context("rustc -vV names no host")?
-            .to_owned();
         Cmd::new("cargo", &r.join(WEB))
-            .args(["test", "--locked", "--target", &host])
+            .args(["test", "--locked", "--target", &host_target(r)?])
+            .run()
+    }),
+    ("trouble tests", |r| {
+        // The vendored TrouBLE's own tests, the regression test of its
+        // patch included. The firmware's cargo config would build them for
+        // the chip; they run on the host.
+        Cmd::new("cargo", &r.join(TROUBLE))
+            .args(["test", "--locked", "--lib", "--target", &host_target(r)?])
             .run()
     }),
     ("doctests", |r| {
@@ -143,6 +147,16 @@ pub fn check(repo: &Path) -> anyhow::Result<()> {
 pub fn ci(repo: &Path) -> anyhow::Result<()> {
     let steps: Vec<_> = CHECK.iter().chain(CI_EXTRA).copied().collect();
     run_steps(repo, &steps)
+}
+
+/// The target triple of the host toolchain.
+fn host_target(repo: &Path) -> anyhow::Result<String> {
+    let info = Cmd::new("rustc", repo).args(["-vV"]).read()?;
+    Ok(info
+        .lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .context("rustc -vV names no host")?
+        .to_owned())
 }
 
 /// No unfinished-work markers in tracked files: open work goes to

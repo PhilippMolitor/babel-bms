@@ -321,3 +321,7 @@ default-features = false
 
 [dev-dependencies.tokio-serial]
 version = "5.4"
+
+# Added for BabelBMS (PATCHED.md): its own workspace, so `cargo xtask ci`
+# can run its tests on the host.
+[workspace]

@@ -83,6 +83,10 @@ trouble-host = {
     "default-packet-pool",
     "default-packet-pool-mtu-251",
     "central",
+    # A BMS asks for connection parameters over L2CAP (JK does) or at the
+    # link layer; without this TrouBLE answers both over L2CAP
+    # (src/ble/session.rs).
+    "connection-params-update",
     "defmt",
     "gatt",
     # JK sends a 300-byte frame as a burst of notifications; queue them.
@@ -116,6 +120,8 @@ unwrap_used = "warn"
 # riscv32imc-unknown-none-elf (ESP32-C3) with the `esp` toolchain (see
 # rust-toolchain.toml and .cargo/config.toml; xtask passes the target).
 [workspace]
+# The vendored TrouBLE is a patch, not a member.
+exclude = ["vendor"]
 
 [profile.dev]
 opt-level = "s"
@@ -125,3 +131,10 @@ opt-level = "s"
 debug = 2
 lto = "fat"
 codegen-units = 1
+
+# TrouBLE 0.7.0 with embassy-rs/trouble#731: it answered an L2CAP connection
+# parameter update request under a new identifier, so a JK BMS never got its
+# answer and hung up after 30 s. No release has the fix for bt-hci 0.9, which
+# esp-radio speaks (vendor/trouble-host/PATCHED.md).
+[patch.crates-io]
+trouble-host = { path = "vendor/trouble-host" }

@@ -1,6 +1,6 @@
 [files]
 # Vendored third-party code keeps its upstream spelling.
-extend-exclude = ["Cargo.lock", "mise.lock", "target/", "*.uf2", "*.bin", "tools/web/vendor/"]
+extend-exclude = ["Cargo.lock", "mise.lock", "target/", "*.uf2", "*.bin", "tools/web/vendor/", "firmware/esp32/vendor/"]
 
 [default.extend-words]
 # JBD register names and BMS jargon that look like typos.
