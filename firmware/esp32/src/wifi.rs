@@ -45,8 +45,12 @@ pub const URL: &str = "http://192.168.4.1/";
 /// The hotspot switches off after this long without any device joined.
 const IDLE_OFF: Duration = Duration::from_secs(10 * 60);
 
-/// DHCP, DNS and one socket per web server task.
-const SOCKETS: usize = 2 + web::TASKS;
+/// DHCP, DNS and one socket per web server task, plus one that embassy-net
+/// takes for its own DNS client: its `dns` feature is on through other
+/// crates (edge-nal-embassy), and without the extra slot the DHCP server's
+/// socket overflowed the set and the board panicked whenever the hotspot
+/// started (seen on an ESP32-C3 with v0.0.6).
+const SOCKETS: usize = 2 + web::TASKS + 1;
 
 static ON: AtomicBool = AtomicBool::new(false);
 /// `WIFI` commands from the console, handled by [`settings_task`].
