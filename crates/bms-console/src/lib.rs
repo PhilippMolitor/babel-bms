@@ -29,7 +29,7 @@
 //! | `RELAY` | → `RELAY on=0\|1 name=.. custom=0\|1 pin=none\|bms\|own adv=0\|1 app=0\|1`: the Bluetooth passthrough for phone apps: its name, whether the name was set, where a JBD app's PIN comes from, whether it advertises now and whether an app is connected |
 //! | `RELAY on=1 name=Pack pin=123456` | change and save any of those (empty `name` = default, empty `pin` = the BMS's own); applies at once → `RELAY ..` |
 //! | `WIFI` | → `WIFI name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
-//! | `FET chg=1 dsg=0` | switch the BMS's charge and/or discharge FET (`1` on, `0` off; either may be left out) → `OK` once the BMS was sent the write, or `ERR`. `DATA` shows the result; `STATUS ... fets=1` says the BMS in reach takes it |
+//! | `FET chg=1 dsg=0 bal=1` | switch the BMS's charge and/or discharge FET, or its balancer (`1` on, `0` off; any may be left out) → `OK` once the BMS was sent the write, or `ERR`. `DATA` shows the result; `STATUS ... fets=1` says the BMS in reach takes the FET switches, and `bal=` in `DATA` that it takes the balancer switch too |
 //! | `WIFI name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `WIFI ..` |
 //!
 //! The same lines travel over the board's WiFi hotspot, one per WebSocket
@@ -172,11 +172,26 @@ mod tests {
     #[test]
     fn fet() {
         use bms_core::FetUpdate;
-        let u = |charge, discharge| Command::Fet(FetUpdate { charge, discharge });
+        let u = |charge, discharge| {
+            Command::Fet(FetUpdate {
+                charge,
+                discharge,
+                balancer: None,
+            })
+        };
+        let bal = |on| {
+            Command::Fet(FetUpdate {
+                balancer: Some(on),
+                ..FetUpdate::default()
+            })
+        };
         roundtrip_cmd(u(Some(true), Some(false)));
         roundtrip_cmd(u(None, Some(true)));
         roundtrip_cmd(u(Some(false), None));
+        roundtrip_cmd(bal(false));
         assert_eq!(Command::parse("FET dsg=0"), Ok(u(None, Some(false))));
+        assert_eq!(Command::parse("FET bal=1"), Ok(bal(true)));
+        assert_eq!(Command::parse("FET bal=x"), Err(Error::BadArgument));
         // Nothing to do, or a value that isn't 0 or 1.
         assert_eq!(Command::parse("FET"), Err(Error::BadArgument));
         assert_eq!(Command::parse("FET chg=2"), Err(Error::BadArgument));
@@ -439,6 +454,14 @@ mod tests {
         let l = Reply::Data(s.clone()).to_line();
         assert!(l.len() < MAX_LINE, "{}", l.len());
         assert!(l.ends_with('\n'));
+        // No balancer switch reported, none on the line.
+        assert!(!l.contains("bal="));
+        assert_eq!(Reply::parse(&l), Some(Reply::Data(s.clone())));
+
+        s.balancer_enabled = Some(false);
+        let l = Reply::Data(s.clone()).to_line();
+        assert!(l.len() < MAX_LINE, "{}", l.len());
+        assert!(l.trim_end().ends_with(" bal=0"));
         assert_eq!(Reply::parse(&l), Some(Reply::Data(s)));
     }
 

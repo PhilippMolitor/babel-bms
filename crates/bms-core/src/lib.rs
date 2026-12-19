@@ -99,6 +99,9 @@ pub struct BatteryState {
     /// One bit per cell (bit 0 = cell 1) that is being balanced, if the BMS
     /// reports it per cell. Zero when unknown, even while `balancing` is set.
     pub balancing_cells: u64,
+    /// The BMS's balancer switch: whether it may balance at all. `None` when
+    /// the BMS doesn't report it, which also means it can't be switched.
+    pub balancer_enabled: Option<bool>,
     /// State of health as reported by the BMS, 0..=100, if it reports one.
     pub soh_percent: Option<u8>,
 }
@@ -178,8 +181,9 @@ impl BatteryState {
     }
 }
 
-/// A request to switch the pack's charge and discharge FETs; `None` leaves
-/// one as it is. Each BMS crate turns it into its own write command.
+/// A request to switch the pack's charge and discharge FETs, and its
+/// balancer; `None` leaves one as it is. Each BMS crate turns it into its
+/// own write command.
 ///
 /// Switching discharge off cuts the pack's output: anything the pack
 /// powers, the computer included, loses power.
@@ -188,11 +192,19 @@ impl BatteryState {
 pub struct FetUpdate {
     pub charge: Option<bool>,
     pub discharge: Option<bool>,
+    /// The balancer switch, for a BMS that reports
+    /// [`BatteryState::balancer_enabled`]. Others ignore it.
+    pub balancer: Option<bool>,
 }
 
 impl FetUpdate {
     pub const fn is_empty(&self) -> bool {
-        self.charge.is_none() && self.discharge.is_none()
+        self.charge.is_none() && self.discharge.is_none() && self.balancer.is_none()
+    }
+
+    /// Whether the update switches a FET, not only the balancer.
+    pub const fn has_fets(&self) -> bool {
+        self.charge.is_some() || self.discharge.is_some()
     }
 
     /// Both FETs after this update, from their states `(charge, discharge)`
@@ -273,12 +285,19 @@ mod tests {
         let u = FetUpdate {
             charge: None,
             discharge: Some(false),
+            balancer: None,
         };
-        assert!(!u.is_empty());
+        assert!(!u.is_empty() && u.has_fets());
         assert_eq!(u.resolve((true, true)), (true, false));
         assert_eq!(u.resolve((false, true)), (false, false));
         assert!(FetUpdate::default().is_empty());
         assert_eq!(FetUpdate::default().resolve((false, true)), (false, true));
+        let bal = FetUpdate {
+            balancer: Some(false),
+            ..FetUpdate::default()
+        };
+        assert!(!bal.is_empty() && !bal.has_fets());
+        assert_eq!(bal.resolve((true, false)), (true, false));
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! Requests from the setup app to switch the BMS's charge and discharge
-//! FETs (`FET` command), handed to whichever task talks to the BMS: a BLE
-//! session (`ble/*.rs`) or the UART poller (`uart.rs`).
+//! FETs, or its balancer (`FET` command), handed to whichever task talks to
+//! the BMS: a BLE session (`ble/*.rs`) or the UART poller (`uart.rs`).
 //!
 //! The console only takes a request while the BMS link is connected and
-//! says it can switch (`STATUS ... fets=1`). A request the link doesn't
+//! says it can switch (`STATUS ... fets=1`), and a balancer request only
+//! while the BMS reports its balancer switch (JK). A request the link doesn't
 //! pick up soon is dropped, so a link that comes back later never acts on
 //! an old click.
 
@@ -26,9 +27,12 @@ pub fn command(update: FetUpdate) -> Result<(), &'static str> {
     if !console::fets_available() {
         return Err("no BMS connected that can switch its FETs");
     }
+    if update.balancer.is_some() && crate::current().is_none_or(|s| s.balancer_enabled.is_none()) {
+        return Err("the BMS can't switch its balancer");
+    }
     info!(
-        "app: FETs charge {:?} discharge {:?}",
-        update.charge, update.discharge
+        "app: FETs charge {:?} discharge {:?} balancer {:?}",
+        update.charge, update.discharge, update.balancer
     );
     REQUEST.signal((update, Instant::now()));
     Ok(())

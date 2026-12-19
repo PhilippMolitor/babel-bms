@@ -12,6 +12,10 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 - **BLE-2 Copy the BMS's manufacturer data into the stand-in's advertisement (S).** Apps that pick devices by manufacturer data rather than service UUID or name (possibly JK's) won't list the stand-in. The board would keep the BMS's advertisement from discovery and reuse that field, if real apps turn out to need it.
 - **BLE-3 Drop the vendored TrouBLE (S).** `firmware/esp32/vendor/trouble-host` is TrouBLE 0.7.0 with the connection parameter fix of embassy-rs/trouble#731, without which a JK BMS drops the link every 30 s. Once esp-radio speaks the bt-hci of a TrouBLE release that has the fix, move to that release and delete the folder and its `[patch.crates-io]`.
 
+## BMS controls
+
+- **CTL-1 Balancer switch for JBD, ANT and Daly (M).** The setup app's balancing switch shows only for JK, the one BMS here that reports its balancer switch and takes a plain write for it (register `0x1F`, state in the settings frame). JBD keeps it in the function configuration register (`0x2D`), written only in factory mode, which some firmware answers by dropping the FETs. ANT's "balancer" write (`0x000D`/`0x000E`) reads back only as balancing being active, so the app couldn't tell the switch from the balancer being idle. Daly's protocols here have no known balancer write. Each needs captures from a real BMS first.
+
 ## Computer (USB HID)
 
 - **HID-2 Accessory battery on macOS (M).** macOS types a HID power device whose top-level usage is `0x84:0x06` Peripheral Device as an accessory battery, not a UPS: no "on UPS power" alert, and no UPS shutdown either (which Macs with their own battery skip anyway). Windows' `hidbatt` only takes the UPS collection, so this would be a second descriptor behind a setting. Check how macOS shows it before offering it.

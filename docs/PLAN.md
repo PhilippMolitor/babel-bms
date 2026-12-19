@@ -39,8 +39,10 @@ hardware or a real OS before we rely on them.
 
 **Non-goals for now**
 
-- Changing BMS settings. The one control is switching the charge and discharge
-  FETs from the setup app (`FET` command, Phil, 2026-12-18); everything else stays read-only.
+- Changing BMS settings. The controls are switching the charge and discharge
+  FETs from the setup app (`FET` command, Phil, 2026-12-18) and the balancer on a
+  BMS that reports its switch, JK so far (`FET bal=`, Phil, 2026-12-19);
+  everything else stays read-only.
 - A vendor host app. The OS's own battery UI is the UI.
 - Wi-Fi or cloud features.
 

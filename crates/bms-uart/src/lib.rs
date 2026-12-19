@@ -283,7 +283,8 @@ impl Poller {
         let mut out = Vec::new();
         match self.protocol {
             Protocol::Jbd => {
-                if !update.is_empty() {
+                // JBD has no balancer write; a request for that alone writes nothing.
+                if update.has_fets() {
                     let f = self.jbd_mos.request(update, reading);
                     let _ = out.push(Vec::from_slice(&f).unwrap_or_default());
                 }
@@ -554,17 +555,29 @@ mod tests {
         let dsg_off = FetUpdate {
             charge: None,
             discharge: Some(false),
+            balancer: None,
         };
         let mut jbd = Poller::new(Protocol::Jbd);
         let w = jbd.fet_requests(dsg_off, &reading);
         assert_eq!(w.len(), 1);
         assert_eq!(w[0][..], bms_jbd::mos_control_request(true, false));
         assert!(jbd.fet_requests(FetUpdate::default(), &reading).is_empty());
+        let bal_only = FetUpdate {
+            balancer: Some(false),
+            ..FetUpdate::default()
+        };
+        assert!(jbd.fet_requests(bal_only, &reading).is_empty());
+        assert!(
+            Poller::new(Protocol::DalyA5)
+                .fet_requests(bal_only, &reading)
+                .is_empty()
+        );
 
         let mut daly = Poller::new(Protocol::DalyA5);
         let both = FetUpdate {
             charge: Some(true),
             discharge: Some(false),
+            balancer: None,
         };
         let w = daly.fet_requests(both, &reading);
         assert_eq!(w.len(), 2);
