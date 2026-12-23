@@ -57,7 +57,8 @@ fn tables_hold_each_pin_once_and_only_pins_of_the_chip() {
         let all: Vec<u8> = b.gpios().collect();
         let set: HashSet<u8> = all.iter().copied().collect();
         assert_eq!(all.len(), set.len(), "{}", b.name);
-        for g in all {
+        // The light's pin may not reach a pad (the S3-Zero's doesn't).
+        for g in all.into_iter().chain(b.led_gpio()) {
             let exists = match b.chip {
                 // 22 to 25 don't exist; 26 to 32 are the flash's.
                 "ESP32-S3" => g <= 21 || (33..=48).contains(&g),
@@ -71,9 +72,7 @@ fn tables_hold_each_pin_once_and_only_pins_of_the_chip() {
         for (g, _) in b.care.iter().chain(b.reserved) {
             assert!(set.contains(g), "{}: GPIO{g}", b.name);
         }
-        for g in b.led.iter().chain([&b.log]) {
-            assert!(set.contains(g), "{}: GPIO{g}", b.name);
-        }
+        assert!(set.contains(&b.log), "{}", b.name);
     }
 }
 
@@ -82,8 +81,8 @@ fn a_new_board_uses_only_its_light() {
     for b in BOARDS {
         let p = Pins::default();
         assert_eq!(p.check(b), Ok(()));
-        let used: Vec<u8> = b.gpios().filter(|g| p.owner(b, *g).is_some()).collect();
-        assert_eq!(used, b.led.as_slice(), "{}", b.name);
+        let used: Vec<u8> = (0..=48).filter(|g| p.owner(b, *g).is_some()).collect();
+        assert_eq!(used, b.led_gpio().as_slice(), "{}", b.name);
     }
 }
 
@@ -148,6 +147,18 @@ fn the_lights_pin_is_free_once_the_light_is_off() {
     p.light = false;
     assert_eq!(p.check(s3()), Ok(()));
     assert_eq!(p.owner(s3(), 48), Some((Feature::Log, "TX")));
+}
+
+#[test]
+fn a_light_off_the_headers_keeps_its_pin() {
+    // GPIO21 reaches no pad of the S3-Zero, so nothing else can have it.
+    let zero = board("esp32s3-zero").unwrap();
+    let mut p = Pins::default();
+    assert_eq!(p.check(zero), Ok(()));
+    assert_eq!(p.owner(zero, 21), Some((Feature::Light, "")));
+    p.light = false;
+    let log = p.with(wires(Wiring::Log, &[21]));
+    assert_eq!(log.check(zero), Err(PinError::Unavailable(21)));
 }
 
 #[test]
@@ -313,7 +324,7 @@ fn built_in_parts_are_sound() {
         let mut on = Pins::default();
         // No pin goes to two parts, or to a part and the light.
         let all = b.built_in.iter().flat_map(|p| p.gpios());
-        let all: Vec<u8> = all.chain(b.led).collect();
+        let all: Vec<u8> = all.chain(b.led_gpio()).collect();
         let set: HashSet<u8> = all.iter().copied().collect();
         assert_eq!(all.len(), set.len(), "{}", b.name);
         for part in b.built_in {

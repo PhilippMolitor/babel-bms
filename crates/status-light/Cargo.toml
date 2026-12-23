@@ -1,0 +1,18 @@
+[package]
+name = "status-light"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std status light: the kinds of LED a board can have, and the one set of patterns they all show"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt"]
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+
+[lints]
+workspace = true

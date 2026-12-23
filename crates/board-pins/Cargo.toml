@@ -17,6 +17,8 @@ example = []
 # What a built-in display is.
 bms-display.workspace = true
 defmt = { workspace = true, optional = true }
+# What kind of light a board has.
+status-light.workspace = true
 
 [dev-dependencies]
 checked-bytes = { workspace = true, features = ["garbage"] }

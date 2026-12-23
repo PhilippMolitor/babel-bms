@@ -11,6 +11,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-core` | The generic battery state everything shares | `no_std`, host-tested |
 | `crates/checked-bytes` | Reads and writes on byte buffers that return `None` instead of panicking, the checksums and the text cleaner more than one BMS protocol uses. With its `garbage` feature: hostile input for the tests of the other crates | `no_std`, host-tested |
 | `crates/board-pins` | Every board's pins and what each can do, the parts built into it, which feature uses which pin (`Pins`, saved in flash and sent as `PINS`), conflict checks and suggestions. Shared by the firmware and the setup app | `no_std`, host-tested |
+| `crates/status-light` | The status light: which kinds of LED there are and the patterns they all show | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly, register parsing, and the PIN handshake from both sides (unlocking a module, answering an app) | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
 | `crates/bms-daly` | Daly BLE (Modbus style) frames, D2 and 0x81 variants; the older `A5` UART protocol (`a5`) | `no_std`, host-tested (BLE on real captures, `A5` on frames built from the documented layout) |
@@ -39,6 +40,7 @@ cargo xtask setup       # Xtensa Rust toolchain and linker for the firmware (esp
 cargo xtask check       # fast gate; runs before every commit
 cargo xtask ci          # full gate; runs before every push and in CI
 cargo xtask flash       # build and flash a board in download mode (espflash)
+cargo xtask flash --board esp32s3-zero      # the Waveshare ESP32-S3-Zero
 cargo xtask flash --board esp32s3-devkitc   # the same for the DevKitC-1
 cargo xtask flash --board esp32c3-supermini # the ESP32-C3 SuperMini
 cd tools/web && trunk serve --features site   # the setup app on http://localhost:8080
@@ -63,10 +65,17 @@ The RTC watchdog restarts the board 10 s after the firmware stops running (`firm
 | Board | `--board` | Chip | Flash | LED |
 | --- | --- | --- | --- | --- |
 | ESP32-S3 SuperMini | `esp32s3-supermini` (default) | ESP32-S3 | 4 MB | WS2812, GPIO48 |
+| Waveshare ESP32-S3-Zero | `esp32s3-zero` | ESP32-S3 | 4 MB | WS2812 that takes red first, GPIO21 |
 | ESP32-S3-DevKitC-1 v1.1 | `esp32s3-devkitc` | ESP32-S3 | 8 MB or more | WS2812, GPIO38 |
-| ESP32-C3 SuperMini | `esp32c3-supermini` | ESP32-C3 | 4 MB | blue, GPIO8 |
+| ESP32-C3 SuperMini | `esp32c3-supermini` | ESP32-C3 | 4 MB | plain blue, GPIO8, lit when low |
 
-Each board is a Cargo feature of the firmware (`board-supermini`, `board-devkitc`, `board-c3-supermini`) that also picks its chip (`esp32s3`, `esp32c3`); `firmware/esp32/src/board.rs` picks its pin table from `crates/board-pins` (name, pads, LED), and xtask builds it for the chip's Rust target (`xtensa-esp32s3-none-elf`, `riscv32imc-unknown-none-elf`). A new board also needs a pin table there; an xtask test checks that each one has it.
+Each board is a Cargo feature of the firmware (`board-supermini`, `board-s3-zero`, `board-devkitc`, `board-c3-supermini`) that also picks its chip (`esp32s3`, `esp32c3`); `firmware/esp32/src/board.rs` picks its pin table from `crates/board-pins` (name, pads, LED), and xtask builds it for the chip's Rust target (`xtensa-esp32s3-none-elf`, `riscv32imc-unknown-none-elf`). A new board also needs a pin table there; an xtask test checks that each one has it.
+
+### The status light
+
+What the light shows is one table in `crates/status-light`, the same for every board ([for users](wiring.md#status-led)). A pattern has to be recognizable by its rhythm alone, because a single-color LED shows only that; a test compares them. A new state gets a rhythm and a color of its own there, and a line in `docs/wiring.md`.
+
+A board's table says which light it has: `Light::rgb(gpio, order)` for a WS2812, with the order it takes its colors in (`Grb` for most; red and green are swapped if it is wrong), or `Light::lit_low(gpio)` for a plain LED between its pin and 3V3. A board without a light has `led: None`. The firmware (`firmware/esp32/src/led.rs`) drives either kind on either chip.
 
 ### Boards with parts of their own
 
@@ -85,7 +94,7 @@ built_in: &[
 ],
 ```
 
-That is all a board has to say; the rest follows from it. The part's pins can't be changed or given to anything else, whether the feature is on or not. A display is the one listed, with the settings listed: only its orientation, brightness and layout are the user's. The feature is still off until someone switches it on, which takes one click, as the setup app shows no pins, display list or connection to choose. Pins listed with `holding` are driven to their level at start-up while the part is on, and left alone while it is off (the Heltec WiFi LoRa 32 V3, for example, powers its OLED only while GPIO36 is low). A board without a light has `led: None`. `EXAMPLE` in `crates/board-pins/src/board.rs` is a complete table, used by the tests; no such board is built. List a UART port only if its isolator is on the board, because the setup app then doesn't ask for one.
+That is all a board has to say; the rest follows from it. The part's pins can't be changed or given to anything else, whether the feature is on or not. A display is the one listed, with the settings listed: only its orientation, brightness and layout are the user's. The feature is still off until someone switches it on, which takes one click, as the setup app shows no pins, display list or connection to choose. Pins listed with `holding` are driven to their level at start-up while the part is on, and left alone while it is off (the Heltec WiFi LoRa 32 V3, for example, powers its OLED only while GPIO36 is low). `EXAMPLE` in `crates/board-pins/src/board.rs` is a complete table, used by the tests; no such board is built. List a UART port only if its isolator is on the board, because the setup app then doesn't ask for one.
 
 The ESP32-C3 has no USB device controller, so it has no HID battery. Its setup console runs on the chip's USB-Serial-JTAG port, the same USB ID (303A:1001) its ROM download mode uses: the setup app asks a port with that ID `HELLO` and treats one that doesn't answer as download mode. `HELLO` says `hid=0`, so the app hides the battery settings. Before it writes an image, the app checks that the chip esptool finds matches the chip in the image's header. The firmware reports its board in `HELLO`, and the setup app picks that board's image. All use the 4 MB flash layout, so a bigger chip leaves the rest unused. The DevKitC-1 v1.0 had its LED on GPIO48: with the DevKitC-1 image it stays dark, the rest works.
 

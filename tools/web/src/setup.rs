@@ -662,7 +662,7 @@ fn BoardTab(ctx: Ctx) -> impl IntoView {
             <div class="features">
                 <section class="group">
                     <h2>{ctx.board.label}</h2>
-                    {ctx.board.led.map(|led| view! { <LightRow ctx=ctx led=led /> })}
+                    {ctx.board.led_gpio().map(|led| view! { <LightRow ctx=ctx led=led /> })}
                     <FeatureRow ctx=ctx row=Row::Hotspot fixed=true info=Signal::derive(move || hotspot_info(ui))>
                         <Hotspot ctx=ctx />
                     </FeatureRow>
