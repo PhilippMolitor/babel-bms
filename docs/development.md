@@ -50,6 +50,8 @@ The setup app shows the firmware log in its Log tab under "Device log", over USB
 
 The full defmt log, debug lines included, goes out on a UART pin once **Debug log on a pin** is set up in the setup app's Board tab (suggested: GPIO43, GPIO21 on the ESP32-C3), at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board, on GPIO43: with that pin its port marked UART carries the logs, the port marked USB the battery and setup port.
 
+The RTC watchdog restarts the board 10 s after the firmware stops running (`firmware/esp32/src/watchdog.rs`): after a panic, which prints its backtrace to the log pin and then loops, or when a task never yields. The next start logs "restarted by the watchdog", so the setup app's Log tab shows that it happened. Such a restart doesn't count towards the three quick resets. Nothing here notices one task waiting forever while the others run; that is what the stale-data limits are for (`STALE_AFTER` in `main.rs`, `FRESH` in `can.rs`).
+
 ## Boards
 
 | Board | `--board` | Chip | Flash | LED |

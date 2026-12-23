@@ -55,6 +55,7 @@ mod storage;
 mod uart;
 #[cfg(feature = "esp32c3")]
 mod uart_log;
+mod watchdog;
 mod web;
 mod wifi;
 
@@ -129,20 +130,29 @@ async fn main(spawner: Spawner) -> ! {
     esp_alloc::heap_allocator!(size: HEAP_SIZE);
     let timg0 = TimerGroup::new(p.TIMG0);
     esp_rtos::start(timg0.timer0);
+    watchdog::start(&spawner, p.RTC_TIMER);
     info!("BabelBMS starting");
+    let recovered = watchdog::recovered();
+    if recovered {
+        warn!("restarted by the watchdog: the firmware had crashed or hung");
+    }
 
     match esp_hal::flash::Flash::new(p.FLASH, Default::default()) {
         Ok(flash) => *storage::STORAGE.lock().await = Some(storage::Storage::new(flash)),
         Err(e) => warn!("flash driver: {}, settings are not saved", e),
     }
     let quick_boots = match storage::STORAGE.lock().await.as_mut() {
-        Some(s) => s.count_boot(),
+        // A watchdog restart is the board recovering, not somebody asking
+        // for the hotspot.
+        Some(s) => s.count_boot(!recovered),
         None => 0,
     };
     let hotspot = onboard_web::boots::hotspot(quick_boots);
     info!("quick boots before this one: {}", quick_boots);
 
     let wiring = pins::load().await;
+    // Flash work is done; the radios come next.
+    watchdog::feed();
     let pair = |w: Option<(u8, u8)>| w.map(|(tx, rx)| (pins::take(tx), pins::take(rx)));
     pins::route_log(wiring.log());
     spawner.spawn(pins::settings_task(wiring).unwrap_or_else(spawn_failed));
@@ -170,8 +180,10 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(display::display_task(wires, wiring.display()).unwrap_or_else(spawn_failed));
     spawner.spawn(boot_counter_task(hotspot).unwrap_or_else(spawn_failed));
     spawner.spawn(wifi::settings_task().unwrap_or_else(spawn_failed));
+    watchdog::feed();
     if hotspot {
         wifi::start(&spawner, p.WIFI).await;
+        watchdog::feed();
     }
 
     #[cfg(feature = "esp32c3")]
