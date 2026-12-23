@@ -21,6 +21,8 @@ use crate::board::send;
 use crate::can::{CanForm, can_info, can_power};
 use crate::computer::{ComputerForm, computer_info, computer_power};
 use crate::display::{DisplayForm, Views, display_info, display_power, wiring_for};
+use crate::home_assistant::{HomeAssistantForm, bthome_info, bthome_power};
+use crate::home_wifi::{HomeWifiForm, wifi_info, wifi_power};
 use crate::link::{UartForm, uart_info, uart_power};
 use crate::onboard::{Hotspot, hotspot_info};
 use crate::pairing::{BluetoothPanel, bluetooth_info};
@@ -42,6 +44,8 @@ pub(crate) enum Row {
     PhoneApp,
     Light,
     Hotspot,
+    HomeWifi,
+    HomeAssistant,
     Log,
     Switch(Function),
 }
@@ -57,6 +61,8 @@ impl Row {
             Row::PhoneApp => "phone-app",
             Row::Light => "light",
             Row::Hotspot => "hotspot",
+            Row::HomeWifi => "home-wifi",
+            Row::HomeAssistant => "home-assistant",
             Row::Log => "log",
             Row::Switch(Function::Charge) => "charge-switch",
             Row::Switch(Function::Discharge) => "discharge-switch",
@@ -73,7 +79,9 @@ impl Row {
             Row::Display => "Display",
             Row::PhoneApp => "Phone app",
             Row::Light => "Status light",
-            Row::Hotspot => "WiFi hotspot",
+            Row::Hotspot => "Hotspot",
+            Row::HomeWifi => "Home WiFi",
+            Row::HomeAssistant => "Home Assistant",
             Row::Log => "Debug log on a pin",
             Row::Switch(Function::Charge) => "Charging",
             Row::Switch(Function::Discharge) => "Discharging",
@@ -91,6 +99,7 @@ impl Row {
             Row::PhoneApp => "phone",
             Row::Light => "light",
             Row::Hotspot => "wifi",
+            Row::HomeWifi | Row::HomeAssistant => "home",
             Row::Log => "terminal",
             Row::Switch(_) => "switch",
         }
@@ -632,6 +641,25 @@ pub(crate) fn poll_can(ui: Ui) {
     }
 }
 
+/// How often the signal of the home network is asked for.
+const WIFI_POLL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Asks for the home network while it is on: the board says when its state
+/// changes, not when the signal does.
+pub(crate) fn poll_wifi(ui: Ui) {
+    if let Ok(poll) = set_interval_with_handle(
+        move || {
+            let on = ui.wifi.with_untracked(|w| w.as_ref().is_some_and(|w| w.on));
+            if on && !ui.restarting.get_untracked() {
+                send(Command::Wifi(Default::default()));
+            }
+        },
+        WIFI_POLL,
+    ) {
+        on_cleanup(move || poll.clear());
+    }
+}
+
 /// What a tab with a single feature says about it, also as a dot on the tab.
 pub(crate) fn tab_info(ui: Ui, tab: Tab) -> Option<Info> {
     match tab {
@@ -681,6 +709,9 @@ pub(crate) fn SetupTab(
                 </Page>
             }
             .into_any()
+        }
+        Tab::Network => {
+            view! { <NetworkTab ctx=Ctx::new(ui, board, RwSignal::new(None), busy) /> }.into_any()
         }
         Tab::Board => {
             view! { <BoardTab ctx=Ctx::new(ui, board, RwSignal::new(None), busy) /> }.into_any()
@@ -760,6 +791,34 @@ fn BmsTab(ctx: Ctx) -> impl IntoView {
     }
 }
 
+/// What goes over the air: the networks the board is on, and where it sends
+/// the battery from there.
+#[component]
+fn NetworkTab(ctx: Ctx) -> impl IntoView {
+    let ui = ctx.ui;
+    view! {
+        <div class="setup wide">
+            <div class="features">
+                <section class="group">
+                    <h2>"WiFi"</h2>
+                    <FeatureRow ctx=ctx row=Row::HomeWifi power=wifi_power(ctx) info=Signal::derive(move || wifi_info(ui))>
+                        <HomeWifiForm ctx=ctx />
+                    </FeatureRow>
+                    <FeatureRow ctx=ctx row=Row::Hotspot info=Signal::derive(move || hotspot_info(ui))>
+                        <Hotspot ctx=ctx />
+                    </FeatureRow>
+                </section>
+                <section class="group">
+                    <h2>"Sends the battery to"</h2>
+                    <FeatureRow ctx=ctx row=Row::HomeAssistant power=bthome_power(ctx) info=Signal::derive(move || bthome_info(ui))>
+                        <HomeAssistantForm ctx=ctx />
+                    </FeatureRow>
+                </section>
+            </div>
+        </div>
+    }
+}
+
 /// The board itself, and which feature uses which pin.
 #[component]
 fn BoardTab(ctx: Ctx) -> impl IntoView {
@@ -772,9 +831,6 @@ fn BoardTab(ctx: Ctx) -> impl IntoView {
                     {ctx.board.led_gpio().map(|led| view! {
                         <FeatureRow ctx=ctx row=Row::Light power=light_power(ctx) info=Signal::derive(move || light_info(ui, ctx.board, led)) />
                     })}
-                    <FeatureRow ctx=ctx row=Row::Hotspot info=Signal::derive(move || hotspot_info(ui))>
-                        <Hotspot ctx=ctx />
-                    </FeatureRow>
                     <FeatureRow ctx=ctx row=Row::Log power=Power::pins(ctx, Feature::Log, "Choose its pin") info=Signal::derive(move || log_info(ui))>
                         <LogForm ctx=ctx />
                     </FeatureRow>
@@ -824,6 +880,8 @@ pub(crate) fn all_off(ui: Ui) -> bool {
         && wires.all(|f| pins.get(f).is_none())
         && !ui.hid.get().is_some_and(|h| h.settings.enabled)
         && !ui.relay.with(|r| r.as_ref().is_some_and(|r| r.enabled))
+        && !ui.bthome.with(|b| b.as_ref().is_some_and(|b| b.on))
+        && !ui.wifi.with(|w| w.as_ref().is_some_and(|w| w.on))
 }
 
 /// Waits a little; saves check their result this often.

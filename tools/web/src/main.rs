@@ -9,7 +9,7 @@
 //!     Installs firmware from the latest GitHub Release, served next to this
 //!     page: the board restarts into the ESP32-S3 ROM download mode and
 //!     esptool-js writes the image (`src/platform.js`).
-//!   - served by the board on its WiFi hotspot (on-board mode), over a
+//!   - served by the board on its WiFi hotspot or the home network (on-board mode), over a
 //!     WebSocket. Installs firmware by uploading the same image to the board
 //!     (`src/onboard.rs`).
 //!
@@ -19,7 +19,7 @@
 //! their panels), `header` (the pack at a glance in the top bar), `pinmap`
 //! (choosing pins on a drawing of the board), `usb`
 //! (the USB IDs the port picker lists), and `number` (number fields), and one per panel: `live`, `pairing`,
-//! `link` (UART), `computer`, `can`, `relay`, `onboard`, `firmware`, `logs`,
+//! `link` (UART), `computer`, `can`, `relay`, `home_wifi`, `home_assistant`, `onboard`, `firmware`, `logs`,
 //! `display` (with `editor`, the layout editor, and `screen`, which keeps the
 //! layout in step with the board).
 //!
@@ -30,6 +30,7 @@
 mod board;
 mod can;
 mod computer;
+mod copy;
 #[cfg(feature = "site")]
 mod demo;
 mod display;
@@ -37,6 +38,8 @@ mod editor;
 mod fets;
 mod firmware;
 mod header;
+mod home_assistant;
+mod home_wifi;
 #[cfg(feature = "site")]
 mod landing;
 mod link;
@@ -95,6 +98,11 @@ fn App() -> impl IntoView {
         clock: RwSignal::new(now()),
         can: RwSignal::new(None),
         hotspot: RwSignal::new(None),
+        wifi: RwSignal::new(None),
+        wifi_at: RwSignal::new(0.0),
+        networks: RwSignal::new(Vec::new()),
+        wifi_scan: RwSignal::new(false),
+        bthome: RwSignal::new(None),
         link: RwSignal::new(None),
         hid: RwSignal::new(None),
         relay: RwSignal::new(None),
@@ -231,7 +239,7 @@ fn App() -> impl IntoView {
                     view! {
                         <div class="intro">
                             <h1>"Connecting to the board"</h1>
-                            <p>"This page comes from the board itself, over its WiFi. If it doesn't connect, check that this device is still on the board's network “BabelBMS-…”."</p>
+                            <p>"This page comes from the board itself, over WiFi. If it doesn't connect, check that this device is on the board's network “BabelBMS-…”, or on the home network the board has joined."</p>
                             <button class="btn primary" on:click=reconnect disabled=busy>
                                 {icon("plug")}
                                 {if busy { "Connecting…" } else { "Reconnect" }}

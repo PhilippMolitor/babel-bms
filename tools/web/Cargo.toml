@@ -18,6 +18,7 @@ bms-console = { path = "../../crates/bms-console" }
 bms-core = { path = "../../crates/bms-core" }
 bms-display = { path = "../../crates/bms-display" }
 board-pins = { path = "../../crates/board-pins" }
+bthome = { path = "../../crates/bthome" }
 console_error_panic_hook = "0.1"
 gloo-timers = { version = "0.4", features = ["futures"] }
 js-sys = "0.3"

@@ -158,6 +158,8 @@ The web app is built twice from the same source. The build for the public site h
 - the landing page (`tools/web/src/landing.rs`), shown while no board is connected: what BabelBMS is for, on a simulated pack,
 - the demo (`tools/web/src/demo`), opened with `?demo`. `demo/board.rs` is a board that exists only in the page. It takes the lines of the setup protocol and answers as the firmware does, so every panel works on it unchanged, and `demo/pack.rs` simulates the batteries behind it. The firmware tab doesn't install anything there.
 
+The demo's board sends to Home Assistant and finds four WiFi networks; any password works on them.
+
 A new command in the setup protocol needs an answer in `demo/board.rs` too; the compiler points at the missing match arm.
 
 ## Setup protocol

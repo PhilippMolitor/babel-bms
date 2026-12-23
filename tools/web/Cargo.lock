@@ -127,6 +127,7 @@ dependencies = [
  "bms-core",
  "bms-display",
  "board-pins",
+ "bthome",
  "console_error_panic_hook",
  "gloo-timers",
  "js-sys",
