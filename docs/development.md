@@ -12,6 +12,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/checked-bytes` | Reads and writes on byte buffers that return `None` instead of panicking, the checksums and the text cleaner more than one BMS protocol uses. With its `garbage` feature: hostile input for the tests of the other crates | `no_std`, host-tested |
 | `crates/board-pins` | Every board's pins and what each can do, the parts built into it, which feature uses which pin (`Pins`, saved in flash and sent as `PINS`), conflict checks and suggestions. Shared by the firmware and the setup app | `no_std`, host-tested |
 | `crates/bms-switches` | The switches and buttons on pins that switch the BMS: debouncing, and when a flip or press counts | `no_std`, host-tested |
+| `crates/bms-alarms` | Alarms: the rules (saved in flash and sent as `ALARMS`), when one starts and ends, and what the buzzer and the alarm output do meanwhile | `no_std`, host-tested |
 | `crates/status-light` | The status light: which kinds of LED there are and the patterns they all show | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly, register parsing, and the PIN handshake from both sides (unlocking a module, answering an app) | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
@@ -110,7 +111,11 @@ JK support covers the JK02 protocol: firmware 10.x (24S layout) and 11.x or newe
 
 ## Features and pins
 
-Every feature is off on a new board. `PINS` (`crates/board-pins`, `firmware/esp32/src/pins.rs`) says which pins CAN, the wired UART, the display, the switches and buttons and the debug log use; a feature without pins doesn't run. The board checks each change (no pin twice, none the board needs itself, a built-in part only on its own pins), saves it, and restarts by itself when a running driver would have to move: esp-hal gives each pin away once, at start. Changes that need no restart, such as switching a feature off, apply at once.
+Every feature is off on a new board. `PINS` (`crates/board-pins`, `firmware/esp32/src/pins.rs`) says which pins CAN, the wired UART, the display, the switches and buttons, the alarms' buzzer and output, and the debug log use; a feature without pins doesn't run. The board checks each change (no pin twice, none the board needs itself, a built-in part only on its own pins), saves it, and restarts by itself when a running driver would have to move: esp-hal gives each pin away once, at start. Changes that need no restart, such as switching a feature off, apply at once.
+
+## Alarms
+
+`ALARMS` carries the whole list of rules in one line, so an edit is one write to flash and the numbers in `active` always belong to the rules next to them. The board sends the line again whenever an alarm starts or ends. The board checks the rules twice a second and moves the pins every 50 ms. An edit doesn't restart the alarms of the rules it leaves alone. Without a fresh reading (30 s, as for the USB battery) alarms on readings end, and only `no-data` rules run.
 
 ## VESC CAN
 

@@ -6,7 +6,7 @@ use bms_console::{Command, LineReader, Reply, decode, parse_addr, parse_kind};
 use bms_core::BatteryState;
 
 /// One line of each command, as the setup app sends it.
-const COMMANDS: [&str; 18] = [
+const COMMANDS: [&str; 19] = [
     "HELLO",
     "STATUS",
     "SCAN secs=5",
@@ -20,7 +20,9 @@ const COMMANDS: [&str; 18] = [
     "HID on=1 when=low warn=20 shut=5",
     "LINK via=uart proto=jbd",
     "RELAY on=1 name=JK-Pack%202 pin=123456",
-    "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 light=1 restart=0",
+    "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 buzzer=tone:2 alarm-out=low:3 light=1 restart=0",
+    // Also what the board answers.
+    "ALARMS on=1 rules=cell>3600,3550,5s,repeat,out;fault,0s,once do=silence active=0 ringing=1",
     "DISP panel=none rot=1 bright=80 offset=1,2",
     "LAYOUT bg=102030 accent=FFAA00 fahrenheit=1",
     "BLOCK n=1 kind=bar metric=soc x=0 y=0 w=9 h=4 text=Pack%201",

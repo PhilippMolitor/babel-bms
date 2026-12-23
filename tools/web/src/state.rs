@@ -227,6 +227,8 @@ impl Ui {
             Reply::Display(d) => self.screen.on_display(d),
             Reply::Layout(l) => self.screen.on_layout(&l),
             Reply::Block(n, b) => self.screen.on_block(n, b),
+            // No tab shows the alarms yet.
+            Reply::Alarms(_) => {}
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
