@@ -27,8 +27,8 @@ use esp_hal::gpio::{AnyPin, DriveMode, Level, Output, OutputConfig};
 use esp_hal::i2c::master::{self as i2c, I2c, Operation};
 use esp_hal::ledc::channel::{self as pwm, ChannelIFace};
 use esp_hal::ledc::timer::{self, TimerIFace};
-use esp_hal::ledc::{LSGlobalClkSource, Ledc, LowSpeed};
-use esp_hal::peripherals::{DMA_CH0, I2C0, LEDC, SPI2};
+use esp_hal::ledc::{Ledc, LowSpeed};
+use esp_hal::peripherals::{DMA_CH0, I2C0, SPI2};
 use esp_hal::spi;
 use esp_hal::spi::master::{Spi, SpiDma};
 use esp_hal::time::Rate;
@@ -52,7 +52,7 @@ pub struct Peripherals {
     pub spi: SPI2<'static>,
     pub dma: DMA_CH0<'static>,
     pub i2c: I2C0<'static>,
-    pub ledc: LEDC<'static>,
+    pub ledc: &'static Ledc<'static>,
 }
 
 /// A command from the setup app.
@@ -333,7 +333,7 @@ pub async fn display_task(mut p: Peripherals, wires: Option<DisplayPins>) {
                     }
                 };
                 let (rst, bl) = (rst.map(take), bl.map(take));
-                run(bus, rst, bl, p.ledc.reborrow(), &mut screen, panel).await
+                run(bus, rst, bl, p.ledc, &mut screen, panel).await
             }
             // LCDs have no I²C.
             Some(DisplayPins::I2c { sda, scl, rst }) if !panel.color => {
@@ -350,7 +350,7 @@ pub async fn display_task(mut p: Peripherals, wires: Option<DisplayPins>) {
                     }
                 };
                 let rst = rst.map(take);
-                run(bus, rst, None, p.ledc.reborrow(), &mut screen, panel).await
+                run(bus, rst, None, p.ledc, &mut screen, panel).await
             }
             _ => {
                 screen.enter(DisplayState::NoPins);
@@ -386,13 +386,11 @@ async fn run<B: Bus<Error: defmt::Format + core::fmt::Debug>>(
     mut bus: B,
     rst: Option<AnyPin<'static>>,
     backlight: Option<AnyPin<'static>>,
-    ledc: LEDC<'_>,
+    pwm: &Ledc<'static>,
     screen: &mut Screen,
     panel: &'static Panel,
 ) -> Result<(), Failed> {
     // Off until there is a picture.
-    let mut pwm = Ledc::new(ledc);
-    pwm.set_global_slow_clock(LSGlobalClkSource::APBClk);
     let mut clock = pwm.timer::<LowSpeed>(timer::Number::Timer0);
     let configured = clock.configure(timer::config::Config {
         duty: timer::config::Duty::Duty8Bit,

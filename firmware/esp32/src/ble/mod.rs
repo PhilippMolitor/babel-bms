@@ -350,7 +350,8 @@ impl App {
             | Command::ReadBlock(_)
             | Command::SetBlock(..)
             | Command::Pins(_)
-            | Command::Relay(_) => {}
+            | Command::Relay(_)
+            | Command::Alarms(_) => {}
         }
     }
 

@@ -60,6 +60,7 @@ checksum = "7b7e4c2464d97fe331d41de9d5db0def0a96f4d823b8b32a2efd503578988973"
 name = "babel-bms"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-ant",
  "bms-ble",
  "bms-console",
@@ -160,6 +161,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-alarms"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
+]
+
+[[package]]
 name = "bms-ant"
 version = "0.1.0"
 dependencies = [
@@ -186,6 +196,7 @@ dependencies = [
 name = "bms-console"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-ble",
  "bms-core",
  "bms-display",
@@ -270,6 +281,7 @@ dependencies = [
 name = "board-pins"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-display",
  "bms-switches",
  "defmt 1.2.0",

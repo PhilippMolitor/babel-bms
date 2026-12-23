@@ -4,8 +4,8 @@
 
 use bms_core::BatteryState;
 
+use crate::MAX_RULES;
 use crate::rule::{Rule, Settings, Sound};
-use crate::{MAX_RULES, Trigger};
 
 /// A beep and the pause after it.
 const BEEP_MS: u64 = 150;
@@ -190,11 +190,6 @@ impl Alarms {
             buzzer: beep,
             out: matches!(test, Some((Output::Out, _))) || self.active_rules().any(|(r, ..)| r.out),
         }
-    }
-
-    /// The trigger of rule `i`, for the log.
-    pub fn trigger(&self, i: usize) -> Option<&Trigger> {
-        self.settings.rules.0.get(i).map(|r| &r.trigger)
     }
 }
 
