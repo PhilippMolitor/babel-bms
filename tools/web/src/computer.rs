@@ -130,12 +130,14 @@ pub(crate) fn computer_info(ui: Ui) -> Info {
 pub(crate) fn ComputerForm(ctx: Ctx) -> impl IntoView {
     let ui = ctx.ui;
     let on = Signal::derive(move || computer_info(ui).is_on());
-    let draft = RwSignal::new(
-        ui.hid
-            .get_untracked()
-            .map(|h| h.settings)
-            .unwrap_or_default(),
-    );
+    let draft = RwSignal::new(HidSettings::default());
+    // What the board has, once it says so and whenever that changes.
+    let board = Memo::new(move |_| ui.hid.get().map(|h| h.settings));
+    Effect::new(move || {
+        if let Some(s) = board.get() {
+            draft.set(s);
+        }
+    });
     let os = Memo::new(move |_| this_computer(ui.onboard.get()));
     let edit = move |f: &dyn Fn(&mut HidSettings)| draft.update(|d| f(d));
     let save = move |enabled: bool| {

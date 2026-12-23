@@ -39,12 +39,12 @@ The ESP32-S3 and ESP32-C3 have a CAN controller (TWAI) but no transceiver. An SN
 
 - The bus needs 120 Ω between CANH and CANL at both ends. Most SN65HVD230 boards have one fitted (often a jumper or a 120 Ω resistor marked `121`); VESCs usually do too. With exactly two devices, keep both.
 - Share GND with the VESC. Without it the transceivers see no common reference.
-- Default bitrate 500 kbit/s and node ID 10 (VESC Tool's default bitrate). Change both in the setup app, under **VESC motor controller**.
+- Default bitrate 500 kbit/s and node ID 10 (VESC Tool's default bitrate). Change both in the setup app's **VESC** tab.
 - In VESC Tool, set the motor's BMS limit mode if the controller should limit current by cell voltage and temperature.
 
 ## Wired UART to the BMS (optional)
 
-Bluetooth needs no wires and is the better choice where it works. A JBD board without its Bluetooth module, or an older Daly board, can be read over its UART port instead: set up **Wired UART** in the setup app and choose its pins and protocol. Both protocols run at 9600 baud, 8N1, 3.3 V logic. Check your board's port: some JBD and Daly ports run at 5 V, which then needs an isolator rated for 5 V on that side.
+Bluetooth needs no wires and is the better choice where it works. A JBD board without its Bluetooth module, or an older Daly board, can be read over its UART port instead: set up **Wired UART** in the setup app's **BMS** tab and choose its pins and protocol. Both protocols run at 9600 baud, 8N1, 3.3 V logic. Check your board's port: some JBD and Daly ports run at 5 V, which then needs an isolator rated for 5 V on that side.
 
 > **Isolate the link.** The BMS's UART ground is the pack's **B−**, on the cell side of the BMS's low-side switches. If the computer or the VESC runs from the same pack (through P−), a plain wire from that ground to the board's ground bridges those switches: over-current and short-circuit protection stop working. Always go through a digital isolator.
 
@@ -79,13 +79,13 @@ LCDs are on SPI. OLEDs are on I²C, or on SPI if the module has those pins. All 
 
 An I²C module needs SDA and SCL, and pull-up resistors, which nearly every module has fitted. Its address is `0x3C`, on some modules `0x3D`.
 
-Choose the display in the setup app under Display. It suggests pins, and you can move each wire to any free one. The layout can be arranged before anything is wired.
+Choose the display in the setup app's **Display** tab. It suggests pins, and you can move each wire to any free one. The layout can be arranged before anything is wired.
 
-Modules sold under one name differ. If the picture is shifted, has red and blue swapped, or looks like a negative, change that under the display's settings in the setup app. Not every display in the list has been tried on hardware.
+Modules sold under one name differ. If the picture is shifted, has red and blue swapped, or looks like a negative, change that in the same tab under **Display and pins**. Not every display in the list has been tried on hardware.
 
 ## Status LED
 
-The light can be switched off in the setup app.
+The light can be switched off in the setup app's **Board** tab.
 
 | Colour | Meaning |
 | --- | --- |

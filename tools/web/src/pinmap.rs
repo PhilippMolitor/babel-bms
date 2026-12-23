@@ -78,6 +78,15 @@ impl Draft {
         self.wiring.roles().get(i)
     }
 
+    /// Whether no other feature has one of the chosen pins in `pins`.
+    pub(crate) fn fits(&self, board: &Board, pins: &Pins) -> bool {
+        let own = self.wiring.feature();
+        self.slots
+            .iter()
+            .flatten()
+            .all(|&g| pins.owner(board, g).is_none_or(|(f, _)| f == own))
+    }
+
     /// What to know about the chosen pins, one line each.
     fn cares(&self, board: &Board) -> Vec<String> {
         self.slots
@@ -375,6 +384,19 @@ mod tests {
         // A wire that needs a pin.
         d.clear(0);
         assert!(d.wires().is_none());
+    }
+
+    #[test]
+    fn a_choice_stands_until_another_feature_takes_its_pin() {
+        let mut d = Draft::new(Wiring::Uart, &S3, &Pins::default());
+        d.pick(1);
+        assert!(d.fits(&S3, &can(4, 5)));
+        assert!(!d.fits(&S3, &can(1, 5)));
+        // The light is a feature too.
+        d.pick(S3.led);
+        assert!(!d.fits(&S3, &Pins::default()));
+        // Its own saved pins are no conflict.
+        assert!(Draft::new(Wiring::Can, &S3, &can(1, 2)).fits(&S3, &can(1, 2)));
     }
 
     #[test]

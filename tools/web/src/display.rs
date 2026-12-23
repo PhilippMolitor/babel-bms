@@ -30,30 +30,64 @@ pub(crate) fn display_info(ui: Ui) -> Info {
     let Some(panel) = ui.screen.panel() else {
         return Info::On(Tone::Warn, "Choose which display it is".into());
     };
+    // Between saving its pins and the restart, the board still has none.
+    if ui.restarting.get() {
+        return Info::On(Tone::Busy, format!("Restarting · {}", panel.name));
+    }
     let state = ui.screen.status.with(|s| s.as_ref().map(|s| s.state));
     let (tone, title, _) = state_text(state.unwrap_or(DisplayState::Off));
     Info::On(tone, format!("{title} · {}", panel.name))
 }
 
+/// The two halves of the tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    Layout,
+    Hardware,
+}
+
+/// Which half shows. Once the display is set up, the tab opens on the layout.
+#[derive(Clone, Copy)]
+pub(crate) struct Views {
+    picked: RwSignal<View>,
+    /// There is a layout to edit: the display is chosen and has its pins.
+    ready: Memo<bool>,
+}
+
+impl Views {
+    pub(crate) fn new(ui: Ui) -> Self {
+        Self {
+            picked: RwSignal::new(View::Layout),
+            ready: Memo::new(move |_| {
+                pin_list(ui, Feature::Display).is_some() && ui.screen.panel().is_some()
+            }),
+        }
+    }
+
+    pub(crate) fn layout(self) -> bool {
+        self.ready.get() && self.picked.get() == View::Layout
+    }
+}
+
 #[component]
-pub(crate) fn DisplayForm(ctx: Ctx) -> impl IntoView {
+pub(crate) fn DisplayForm(ctx: Ctx, views: Views) -> impl IntoView {
     let ui = ctx.ui;
     let screen = ui.screen;
     let panel = Memo::new(move |_| screen.panel());
     let on = Memo::new(move |_| pin_list(ui, Feature::Display).is_some());
     let read = Memo::new(move |_| screen.layout.with(Option::is_some));
-    let state = move || {
+    // What to do when it doesn't run; the heading says that it does.
+    let problem = move || {
         let state = screen.status.with(|s| s.as_ref().map(|s| s.state));
-        state.filter(|_| on.get() && panel.get().is_some()).map(|s| {
+        let state = state.filter(|s| {
+            matches!(s, DisplayState::NoPins | DisplayState::Failed)
+                && views.ready.get()
+                && !ui.restarting.get()
+        });
+        state.map(|s| {
             let (tone, title, detail) = state_text(s);
             view! {
-                <div class="row">
-                    <span class="row-label">"Display"</span>
-                    <span class="row-value">
-                        <span class=format!("state {}", tone.class())><i class="dot"></i>{title}</span>
-                        <span class="muted-text">" " {detail}</span>
-                    </span>
-                </div>
+                <p class=format!("status {}", tone.class())>{icon("alert")}<span>{title} ". " {detail}</span></p>
             }
         })
     };
@@ -78,8 +112,22 @@ pub(crate) fn DisplayForm(ctx: Ctx) -> impl IntoView {
                 on:click=move |_| wire(w)>{label}</button>
         }
     };
+    let half = move |v: View, label: &'static str| {
+        view! {
+            <button type="button" class="segment"
+                aria-pressed=move || (views.layout() == (v == View::Layout)).to_string()
+                on:click=move |_| views.picked.set(v)>{label}</button>
+        }
+    };
     view! {
-        {state}
+        <Show when=move || views.ready.get()>
+            <div class="segmented" role="group" aria-label="Display settings">
+                {half(View::Layout, "Layout")}
+                {half(View::Hardware, "Display and pins")}
+            </div>
+        </Show>
+        {problem}
+        <div class="half" hidden=move || views.layout()>
         <label class="field">
             <span>"Your display"</span>
             <select disabled=move || ctx.saving() on:change=move |ev| {
@@ -109,15 +157,18 @@ pub(crate) fn DisplayForm(ctx: Ctx) -> impl IntoView {
             ctx=ctx
             on=on
             ready=Signal::derive(move || panel.get().is_some() && ctx.pins_ready())
-            save=move |()| ctx.run_open(ctx.save_pins())
+            save=move |()| ctx.run(ctx.save_pins())
             off=move |()| ctx.turn_off(Feature::Display)
             note=Signal::derive(move || if ctx.pins_changed() || !on.get() { RESTARTS } else { "" })
         />
         {move || panel.get().map(|p| view! {
             <h3>"Picture"</h3>
-            <p class="hint">"Changes here and in the layout show on the display at once."</p>
+            <p class="hint">"Changes here show on the display at once."</p>
             <PanelFields ui=ui panel=p />
-            <h3>"Layout"</h3>
+        })}
+        </div>
+        <div class="half" hidden=move || !views.layout()>
+        {move || panel.get().map(|_| view! {
             <p class="hint">"This is what the display shows, pixel by pixel. Move the blocks around, and pick one to change it."</p>
             <div class="osd-box">
                 <Show
@@ -132,6 +183,7 @@ pub(crate) fn DisplayForm(ctx: Ctx) -> impl IntoView {
                 </Show>
             </div>
         })}
+        </div>
     }
 }
 

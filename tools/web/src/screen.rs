@@ -361,7 +361,7 @@ pub(crate) fn state_text(s: DisplayState) -> (crate::view::Tone, &'static str, &
         DisplayState::NoPins => (
             Tone::Warn,
             "No pins for it",
-            "The pins in use are for an I²C display, and this one is on SPI. Save its pins below.",
+            "The pins in use are for an I²C display, and this one is on SPI. Save its pins under Display and pins.",
         ),
         DisplayState::Running => (Tone::Good, "On", "Changes show on it at once."),
         DisplayState::Failed => (

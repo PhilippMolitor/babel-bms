@@ -69,7 +69,7 @@ fn App() -> impl IntoView {
         caps: RwSignal::new(None),
         pins: RwSignal::new(None),
         display: RwSignal::new(false),
-        tab: RwSignal::new(Tab::Setup),
+        tab: RwSignal::new(Tab::Bms),
         open: RwSignal::new(None),
         answers: RwSignal::new(0),
         status: RwSignal::new(None),

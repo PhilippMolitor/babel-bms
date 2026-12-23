@@ -81,7 +81,7 @@ pub(crate) fn icon(name: &'static str) -> impl IntoView {
         "plug" => "M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8z",
         "bluetooth" => "m7 7 10 10-5 5V2l5 5L7 17",
         "battery" => {
-            "M5 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM22 11v2"
+            "M4 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM23 10.5v3M6.5 10v4M10.5 10v4"
         }
         "bolt" => "M13 2 4 14h8l-1 8 9-12h-8z",
         "chip" => {

@@ -1,14 +1,17 @@
-//! The Setup tab: every feature the board has, each off until switched on
-//! here, next to a map of the board's pins.
+//! The setup tabs: where the data comes from (BMS), a tab for each thing it
+//! goes to (computer, VESC, display), and the board itself. Every feature is
+//! off until switched on here.
 //!
-//! A row opens a panel with what the feature needs. Saving sends the
+//! A feature with a tab of its own shows its settings right away; the BMS
+//! and Board tabs have a row per feature that opens them. Features that
+//! need pins have a map of the board next to them. Saving sends the
 //! feature's settings, then its pins (`PINS`); the board restarts when it
 //! has to hand out new pins, and the page waits for it.
 
 use std::future::Future;
 
 use bms_console::{Command, LinkState};
-use board_pins::{Board, Feature, PinsUpdate, Wiring};
+use board_pins::{Board, Feature, Pins, PinsUpdate, Wiring};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -17,7 +20,7 @@ use wasm_bindgen::JsCast;
 use crate::board::send;
 use crate::can::{CanForm, can_info};
 use crate::computer::{ComputerForm, computer_info};
-use crate::display::{DisplayForm, display_info, wiring_for};
+use crate::display::{DisplayForm, Views, display_info, wiring_for};
 use crate::link::{UartForm, uart_info};
 use crate::onboard::{Hotspot, hotspot_info};
 use crate::pairing::{BluetoothPanel, bluetooth_info};
@@ -27,7 +30,7 @@ use crate::settings::Tab;
 use crate::state::Ui;
 use crate::view::{Tone, icon};
 
-/// A row of the Setup tab.
+/// A feature to set up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Row {
     Bluetooth,
@@ -117,10 +120,15 @@ impl Info {
 enum Work {
     Idle,
     Saving,
+    /// Said only where the panel stays open.
+    Saved,
     Failed(String),
 }
 
-/// What the open panel works with.
+/// How long "Saved" shows.
+const SAVED_MS: u32 = 4000;
+
+/// What the open panel works with; every tab has its own.
 #[derive(Clone, Copy)]
 pub(crate) struct Ctx {
     pub(crate) ui: Ui,
@@ -128,20 +136,91 @@ pub(crate) struct Ctx {
     pub(crate) draft: RwSignal<Option<Draft>>,
     /// The pin last tapped on the map.
     seen: RwSignal<Option<u8>>,
+    /// The row that is open.
+    open: RwSignal<Option<Row>>,
+    /// The tab is about one feature: there is no row to close.
+    fixed: bool,
     work: RwSignal<Work>,
+    /// A save is under way in any tab: another one would run into its restart.
+    busy: RwSignal<bool>,
 }
 
 impl Ctx {
+    fn new(
+        ui: Ui,
+        board: &'static Board,
+        open: RwSignal<Option<Row>>,
+        busy: RwSignal<bool>,
+    ) -> Self {
+        let ctx = Self {
+            ui,
+            board,
+            draft: RwSignal::new(None),
+            seen: RwSignal::new(None),
+            open,
+            fixed: false,
+            work: RwSignal::new(Work::Idle),
+            busy,
+        };
+        // Whoever opens a row (also the battery card).
+        Effect::new(move || {
+            open.track();
+            ctx.seen.set(None);
+            ctx.work.set(Work::Idle);
+        });
+        ctx.follow_pins();
+        ctx
+    }
+
+    /// For a tab that is about `row` alone.
+    fn fixed(ui: Ui, board: &'static Board, row: Row, busy: RwSignal<bool>) -> Self {
+        Self {
+            fixed: true,
+            ..Self::new(ui, board, RwSignal::new(Some(row)), busy)
+        }
+    }
+
+    /// Starts the pins being chosen from the board's, and again when those
+    /// change under them: another tab may have taken one.
+    fn follow_pins(self) {
+        let Self {
+            ui, board, open, ..
+        } = self;
+        let pins = Memo::new(move |_| ui.pins.get().map(|p| p.pins).unwrap_or_default());
+        let panel = Memo::new(move |_| ui.screen.panel());
+        Effect::new(move |before: Option<(Option<Row>, Pins)>| {
+            let (row, pins) = (open.get(), pins.get());
+            let next = row.and_then(Row::feature).map(|(f, usual)| {
+                let saved = pins.get(f);
+                let wiring = saved.map(|w| w.wiring());
+                let wiring = if f == Feature::Display {
+                    wiring_for(panel.get(), wiring)
+                } else {
+                    wiring.unwrap_or(usual)
+                };
+                let same = before.is_some_and(|(r, p)| r == row && p.get(f) == saved);
+                let kept = self.draft.get_untracked();
+                kept.filter(|d| same && d.wiring == wiring && d.fits(board, &pins))
+                    .unwrap_or_else(|| Draft::new(wiring, board, &pins))
+            });
+            self.draft.set(next);
+            (row, pins)
+        });
+    }
+
     pub(crate) fn saving(self) -> bool {
-        self.work.get() == Work::Saving
+        self.busy.get()
     }
 
     /// Closes the panel; the keyboard goes back to the row's button.
     fn close(self) {
-        let Some(row) = self.ui.open.get_untracked() else {
+        if self.fixed {
+            return;
+        }
+        let Some(row) = self.open.get_untracked() else {
             return;
         };
-        self.ui.open.set(None);
+        self.open.set(None);
         if let Some(el) = document()
             .get_element_by_id(&format!("open-{}", row.id()))
             .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
@@ -153,24 +232,28 @@ impl Ctx {
     /// Runs a save; closes the panel when it worked, else says why not.
     pub(crate) fn run(self, save: impl Future<Output = Result<(), String>> + 'static) {
         spawn_local(async move {
-            if self.finish(save).await {
-                self.close();
+            if !self.finish(save).await {
+                return;
+            }
+            self.close();
+            if self.fixed {
+                self.work.set(Work::Saved);
+                TimeoutFuture::new(SAVED_MS).await;
+                // The tab may be gone with its board by now.
+                if self.work.try_get_untracked() == Some(Work::Saved) {
+                    self.work.set(Work::Idle);
+                }
             }
         });
     }
 
-    /// Runs a save and leaves the panel open: there is more to set up in it.
-    pub(crate) fn run_open(self, save: impl Future<Output = Result<(), String>> + 'static) {
-        spawn_local(async move {
-            self.finish(save).await;
-        });
-    }
-
     async fn finish(self, save: impl Future<Output = Result<(), String>>) -> bool {
+        self.busy.set(true);
         self.work.set(Work::Saving);
         let done = save.await;
         let ok = done.is_ok();
         self.work.set(done.err().map_or(Work::Idle, Work::Failed));
+        self.busy.set(false);
         ok
     }
 
@@ -237,9 +320,9 @@ pub(crate) fn Actions(
         <div class="actions">
             <button type="button" class="btn primary" disabled=move || ctx.saving() || !ready.get()
                 on:click=move |_| save.run(())>
-                {move || if ui.restarting.get() {
+                {move || if ui.restarting.get() && ctx.work.get() == Work::Saving {
                     "Restarting the board…"
-                } else if ctx.saving() {
+                } else if ctx.work.get() == Work::Saving {
                     "Saving…"
                 } else if on.get() {
                     "Save"
@@ -247,12 +330,17 @@ pub(crate) fn Actions(
                     start.get()
                 }}
             </button>
-            <button type="button" class="btn quiet" disabled=move || ctx.saving() on:click=move |_| ctx.close()>"Cancel"</button>
+            {(!ctx.fixed).then(|| view! {
+                <button type="button" class="btn quiet" disabled=move || ctx.saving() on:click=move |_| ctx.close()>"Cancel"</button>
+            })}
             {off.map(|off| view! {
                 <Show when=move || on.get()>
                     <button type="button" class="btn quiet" disabled=move || ctx.saving() on:click=move |_| off.run(())>"Turn off"</button>
                 </Show>
             })}
+            <span class="saved" role="status">
+                {move || (ctx.work.get() == Work::Saved).then(|| view! { {icon("check")}"Saved" })}
+            </span>
         </div>
         {move || (!note.get().is_empty()).then(|| view! { <p class="hint">{note.get()}</p> })}
     }
@@ -298,14 +386,13 @@ fn FeatureRow(
     fixed: bool,
     children: ChildrenFn,
 ) -> impl IntoView {
-    let ui = ctx.ui;
     let na = move || matches!(info.get(), Info::Unavailable(_));
-    let open = Memo::new(move |_| ui.open.get() == Some(row) && !na());
+    let open = Memo::new(move |_| ctx.open.get() == Some(row) && !na());
     let toggle = move |_| {
         if open.get_untracked() {
             ctx.close();
         } else {
-            ui.open.set(Some(row));
+            ctx.open.set(Some(row));
         }
     };
     let action = move || {
@@ -410,32 +497,9 @@ fn LightRow(ctx: Ctx) -> impl IntoView {
 /// How often the CAN bus state is asked for.
 const CAN_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
-#[component]
-pub(crate) fn Setup(ui: Ui, board: &'static Board) -> impl IntoView {
-    let ctx = Ctx {
-        ui,
-        board,
-        draft: RwSignal::new(None),
-        seen: RwSignal::new(None),
-        work: RwSignal::new(Work::Idle),
-    };
-    // Whoever opens a row (also the battery card): start from its pins.
-    Effect::new(move || {
-        let wiring = ui.open.get().and_then(Row::feature);
-        let pins = ui.pins.get_untracked().map(|p| p.pins).unwrap_or_default();
-        ctx.draft.set(wiring.map(|(f, usual)| {
-            let saved = pins.get(f).map(|w| w.wiring());
-            let w = if f == Feature::Display {
-                wiring_for(ui.screen.panel_untracked().map(|(p, _)| p), saved)
-            } else {
-                saved.unwrap_or(usual)
-            };
-            Draft::new(w, board, &pins)
-        }));
-        ctx.seen.set(None);
-        ctx.work.set(Work::Idle);
-    });
-    // The bus state changes without the board saying so.
+/// Asks for the bus state while CAN is on: it changes without the board
+/// saying so.
+pub(crate) fn poll_can(ui: Ui) {
     if let Ok(poll) = set_interval_with_handle(
         move || {
             let on = ui
@@ -449,9 +513,110 @@ pub(crate) fn Setup(ui: Ui, board: &'static Board) -> impl IntoView {
     ) {
         on_cleanup(move || poll.clear());
     }
+}
 
+/// What a tab with a single feature says about it, also as a dot on the tab.
+pub(crate) fn tab_info(ui: Ui, tab: Tab) -> Option<Info> {
+    match tab {
+        Tab::Computer => Some(computer_info(ui)),
+        Tab::Vesc => Some(can_info(ui)),
+        Tab::Display => Some(display_info(ui)),
+        _ => None,
+    }
+}
+
+/// The body of a setup tab.
+#[component]
+pub(crate) fn SetupTab(
+    ui: Ui,
+    board: &'static Board,
+    tab: Tab,
+    /// A save is under way in any of the tabs.
+    busy: RwSignal<bool>,
+) -> impl IntoView {
+    match tab {
+        Tab::Bms => view! { <BmsTab ctx=Ctx::new(ui, board, ui.open, busy) /> }.into_any(),
+        Tab::Computer => {
+            let ctx = Ctx::fixed(ui, board, Row::Computer, busy);
+            view! {
+                <Page ctx=ctx row=Row::Computer info=Signal::derive(move || computer_info(ui))>
+                    <ComputerForm ctx=ctx />
+                </Page>
+            }
+            .into_any()
+        }
+        Tab::Vesc => {
+            let ctx = Ctx::fixed(ui, board, Row::Can, busy);
+            view! {
+                <Page ctx=ctx row=Row::Can info=Signal::derive(move || can_info(ui))>
+                    <CanForm ctx=ctx />
+                </Page>
+            }
+            .into_any()
+        }
+        Tab::Display => {
+            let ctx = Ctx::fixed(ui, board, Row::Display, busy);
+            // The layout takes the whole width; pins aren't chosen there.
+            let views = Views::new(ui);
+            view! {
+                <Page ctx=ctx row=Row::Display info=Signal::derive(move || display_info(ui)) wide=Signal::derive(move || views.layout())>
+                    <DisplayForm ctx=ctx views=views />
+                </Page>
+            }
+            .into_any()
+        }
+        Tab::Board => {
+            view! { <BoardTab ctx=Ctx::new(ui, board, RwSignal::new(None), busy) /> }.into_any()
+        }
+        Tab::Firmware | Tab::Log => ().into_any(),
+    }
+}
+
+/// The board's pins, next to what uses them.
+#[component]
+fn BoardSide(ctx: Ctx) -> impl IntoView {
     view! {
-        <div class="setup" class:editing=move || ctx.draft.with(Option::is_some)>
+        <aside class="board-side" aria-label="Board pins">
+            <PinMap ui=ctx.ui board=ctx.board draft=ctx.draft seen=ctx.seen />
+        </aside>
+    }
+}
+
+/// A tab with one feature: its settings, without a row to open first.
+#[component]
+fn Page(
+    ctx: Ctx,
+    row: Row,
+    #[prop(into)] info: Signal<Info>,
+    /// No pins to choose here now.
+    #[prop(into, default = false.into())]
+    wide: Signal<bool>,
+    children: Children,
+) -> impl IntoView {
+    let pins = Memo::new(move |_| ctx.draft.with(Option::is_some) && !wide.get());
+    view! {
+        <div class="setup" class:editing=pins class:wide=move || !pins.get()>
+            <section class="features">
+                <div class="group page-feature" class:on=move || info.get().is_on()>
+                    <div class="feat-head">
+                        {icon(row.icon())}
+                        {feat_name(row, info)}
+                    </div>
+                    <div class="feat-body">{children()}</div>
+                </div>
+            </section>
+            <Show when=move || pins.get()><BoardSide ctx=ctx /></Show>
+        </div>
+    }
+}
+
+/// Where the data comes from: one BMS, over Bluetooth or a wire.
+#[component]
+fn BmsTab(ctx: Ctx) -> impl IntoView {
+    let ui = ctx.ui;
+    let pins = Memo::new(move |_| ctx.draft.with(Option::is_some));
+    view! {
+        <div class="setup" class:editing=pins class:wide=move || !pins.get()>
             <div class="features">
                 <section class="group">
                     <h2>"Read the battery from"</h2>
@@ -464,25 +629,28 @@ pub(crate) fn Setup(ui: Ui, board: &'static Board) -> impl IntoView {
                     </FeatureRow>
                 </section>
                 <section class="group">
-                    <h2>"Send it to"</h2>
-                    <p>"Turn on as many as you like."</p>
-                    <FeatureRow ctx=ctx row=Row::Computer info=Signal::derive(move || computer_info(ui))>
-                        <ComputerForm ctx=ctx />
-                    </FeatureRow>
-                    <FeatureRow ctx=ctx row=Row::Can info=Signal::derive(move || can_info(ui))>
-                        <CanForm ctx=ctx />
-                    </FeatureRow>
-                    <Show when=move || ui.display.get()>
-                        <FeatureRow ctx=ctx row=Row::Display info=Signal::derive(move || display_info(ui))>
-                            <DisplayForm ctx=ctx />
-                        </FeatureRow>
-                    </Show>
+                    <h2>"Share the connection"</h2>
+                    <p>"A BMS takes one Bluetooth connection, and the board holds it."</p>
                     <FeatureRow ctx=ctx row=Row::PhoneApp info=Signal::derive(move || relay_info(ui))>
                         <RelayForm ctx=ctx />
                     </FeatureRow>
                 </section>
+            </div>
+            <Show when=move || pins.get()><BoardSide ctx=ctx /></Show>
+        </div>
+    }
+}
+
+/// The board itself, and which feature uses which pin.
+#[component]
+fn BoardTab(ctx: Ctx) -> impl IntoView {
+    let ui = ctx.ui;
+    view! {
+        <div class="setup" class:editing=move || ctx.draft.with(Option::is_some)>
+            <div class="features">
                 <section class="group">
-                    <h2>"On the board"</h2>
+                    <h2>{ctx.board.label}</h2>
+                    <p>"What the board does by itself."</p>
                     <LightRow ctx=ctx />
                     <FeatureRow ctx=ctx row=Row::Hotspot fixed=true info=Signal::derive(move || hotspot_info(ui))>
                         <Hotspot ctx=ctx />
@@ -492,9 +660,7 @@ pub(crate) fn Setup(ui: Ui, board: &'static Board) -> impl IntoView {
                     </FeatureRow>
                 </section>
             </div>
-            <aside class="board-side" aria-label="Board pins">
-                <PinMap ui=ui board=board draft=ctx.draft seen=ctx.seen />
-            </aside>
+            <BoardSide ctx=ctx />
         </div>
     }
 }

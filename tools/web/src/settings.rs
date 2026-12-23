@@ -1,5 +1,6 @@
-//! What sits under the battery card: the board's features and pins, its
-//! firmware, and the log (the firmware's own and the raw board messages).
+//! What sits under the battery card: a tab for the BMS, one for each thing
+//! its data goes to, the board, its firmware, and the log (the firmware's own
+//! and the raw board messages).
 //!
 //! Every panel stays mounted and hidden tabs are only `hidden`, so what was
 //! typed into one tab survives a look at another.
@@ -9,23 +10,39 @@ use wasm_bindgen::JsCast;
 
 use crate::firmware::{Firmware, Index};
 use crate::logs::LogPanel;
-use crate::setup::{Mismatch, Setup};
+use crate::setup::{Info, Mismatch, SetupTab, poll_can, tab_info};
 use crate::state::Ui;
 use crate::view::icon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Tab {
-    Setup,
+    Bms,
+    Computer,
+    Vesc,
+    Display,
+    Board,
     Firmware,
     Log,
 }
 
 impl Tab {
-    const ALL: [Tab; 3] = [Tab::Setup, Tab::Firmware, Tab::Log];
+    const ALL: [Tab; 7] = [
+        Tab::Bms,
+        Tab::Computer,
+        Tab::Vesc,
+        Tab::Display,
+        Tab::Board,
+        Tab::Firmware,
+        Tab::Log,
+    ];
 
     fn label(self) -> &'static str {
         match self {
-            Tab::Setup => "Setup",
+            Tab::Bms => "BMS",
+            Tab::Computer => "Computer",
+            Tab::Vesc => "VESC",
+            Tab::Display => "Display",
+            Tab::Board => "Board",
             Tab::Firmware => "Firmware",
             Tab::Log => "Log",
         }
@@ -33,7 +50,11 @@ impl Tab {
 
     fn icon(self) -> &'static str {
         match self {
-            Tab::Setup => "chip",
+            Tab::Bms => "battery",
+            Tab::Computer => "laptop",
+            Tab::Vesc => "bus",
+            Tab::Display => "display",
+            Tab::Board => "chip",
             Tab::Firmware => "download",
             Tab::Log => "terminal",
         }
@@ -41,22 +62,43 @@ impl Tab {
 
     fn id(self) -> &'static str {
         match self {
-            Tab::Setup => "setup",
+            Tab::Bms => "bms",
+            Tab::Computer => "computer",
+            Tab::Vesc => "vesc",
+            Tab::Display => "display",
+            Tab::Board => "board",
             Tab::Firmware => "firmware",
             Tab::Log => "log",
         }
     }
 }
 
+/// What the connected board can be set up for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Offer {
+    NoBoard,
+    /// The page and the board's firmware don't fit together.
+    Mismatch,
+    Setup {
+        /// It can be a USB battery.
+        hid: bool,
+        display: bool,
+    },
+}
+
 /// The tabs there is something to show in. Setup needs a board; firmware is
 /// always there, since installing it is how an old or silent board gets
 /// fixed; the log shows with a board or once there are lines (and stays
 /// after a disconnect: the last lines may say why).
-pub(crate) fn tabs(connected: bool, log: bool) -> Vec<Tab> {
+pub(crate) fn tabs(offer: Offer, log: bool) -> Vec<Tab> {
+    let setup = matches!(offer, Offer::Setup { .. });
     Tab::ALL
         .into_iter()
         .filter(|t| match t {
-            Tab::Setup => connected,
+            Tab::Bms | Tab::Vesc => setup,
+            Tab::Computer => matches!(offer, Offer::Setup { hid: true, .. }),
+            Tab::Display => matches!(offer, Offer::Setup { display: true, .. }),
+            Tab::Board => offer != Offer::NoBoard,
             Tab::Firmware => true,
             Tab::Log => log,
         })
@@ -103,7 +145,17 @@ pub(crate) fn Settings(
     let log = move || connected() || !ui.logs.with(Vec::is_empty) || !ui.log.with(Vec::is_empty);
     // Only a different board starts the tab over, not its return from a restart.
     let caps = Memo::new(move |_| ui.caps.get());
-    let list = Memo::new(move |_| tabs(connected(), log()));
+    let offer = Memo::new(move |_| match caps.get() {
+        None => Offer::NoBoard,
+        Some(c) if !c.pins || board_pins::board(&c.board).is_none() => Offer::Mismatch,
+        Some(c) => Offer::Setup {
+            hid: c.hid,
+            display: ui.display.get(),
+        },
+    });
+    let list = Memo::new(move |_| tabs(offer.get(), log()));
+    let busy = RwSignal::new(false);
+    poll_can(ui);
     let active = Memo::new(move |_| list.with(|l| shown(picked.get(), l)));
 
     let keydown = move |ev: leptos::ev::KeyboardEvent| {
@@ -150,22 +202,32 @@ pub(crate) fn Settings(
                     >
                         {icon(tab.icon())}
                         {tab.label()}
+                        // What is on shows without opening its tab.
+                        {move || match tab_info(ui, tab) {
+                            Some(Info::On(tone, text)) => Some(view! {
+                                <i class=format!("dot {}", tone.class()) title=text></i>
+                                <span class="sr-only">", on"</span>
+                            }),
+                            _ => None,
+                        }}
                     </button>
                 </For>
             </div>
 
-            <Show when=connected>
-                {panel(Tab::Setup, view! {
-                    {move || {
-                        let c = caps.get()?;
-                        Some(match board_pins::board(&c.board) {
-                            _ if !c.pins => view! { <Mismatch ui=ui old_firmware=true /> }.into_any(),
-                            Some(board) => view! { <Setup ui=ui board=board /> }.into_any(),
-                            None => view! { <Mismatch ui=ui old_firmware=false /> }.into_any(),
-                        })
-                    }}
-                }.into_any())}
-            </Show>
+            {move || {
+                let c = caps.get()?;
+                let Some(board) = board_pins::board(&c.board).filter(|_| c.pins) else {
+                    return Some(panel(Tab::Board, view! { <Mismatch ui=ui old_firmware=!c.pins /> }.into_any()).into_any());
+                };
+                Some(Tab::ALL.into_iter().filter(|t| !matches!(t, Tab::Firmware | Tab::Log)).map(|tab| {
+                    let there = Memo::new(move |_| list.with(|l| l.contains(&tab)));
+                    view! {
+                        <Show when=move || there.get()>
+                            {panel(tab, view! { <SetupTab ui=ui board=board tab=tab busy=busy /> }.into_any())}
+                        </Show>
+                    }
+                }).collect_view().into_any())
+            }}
             {panel(Tab::Firmware, view! {
                 {move || if onboard.get() {
                     view! { <crate::onboard::Firmware ui=ui index=index /> }.into_any()
@@ -184,28 +246,51 @@ pub(crate) fn Settings(
 mod tests {
     use super::*;
 
+    const ALL: Offer = Offer::Setup {
+        hid: true,
+        display: true,
+    };
+
     #[test]
     fn offers_setup_only_with_a_board() {
-        assert_eq!(tabs(false, false), [Tab::Firmware]);
-        assert_eq!(tabs(false, true), [Tab::Firmware, Tab::Log]);
-        assert_eq!(tabs(true, true), Tab::ALL);
+        assert_eq!(tabs(Offer::NoBoard, false), [Tab::Firmware]);
+        assert_eq!(tabs(Offer::NoBoard, true), [Tab::Firmware, Tab::Log]);
+        assert_eq!(
+            tabs(Offer::Mismatch, true),
+            [Tab::Board, Tab::Firmware, Tab::Log]
+        );
+        assert_eq!(tabs(ALL, true), Tab::ALL);
+    }
+
+    #[test]
+    fn offers_only_what_the_board_can_do() {
+        let c3 = Offer::Setup {
+            hid: false,
+            display: false,
+        };
+        assert_eq!(
+            tabs(c3, false),
+            [Tab::Bms, Tab::Vesc, Tab::Board, Tab::Firmware]
+        );
     }
 
     #[test]
     fn falls_back_to_the_first_tab_when_the_picked_one_goes() {
-        assert_eq!(shown(Tab::Setup, &tabs(true, false)), Tab::Setup);
+        assert_eq!(shown(Tab::Vesc, &tabs(ALL, false)), Tab::Vesc);
         // The board went away.
-        assert_eq!(shown(Tab::Setup, &tabs(false, true)), Tab::Firmware);
+        assert_eq!(shown(Tab::Vesc, &tabs(Offer::NoBoard, true)), Tab::Firmware);
+        // An old board says so first.
+        assert_eq!(shown(Tab::Bms, &tabs(Offer::Mismatch, true)), Tab::Board);
         assert_eq!(shown(Tab::Log, &[]), Tab::Firmware);
     }
 
     #[test]
     fn arrow_keys_wrap_around() {
-        let t = tabs(true, true);
-        assert_eq!(step(&t, Tab::Setup, "ArrowRight"), Some(Tab::Firmware));
-        assert_eq!(step(&t, Tab::Log, "ArrowRight"), Some(Tab::Setup));
-        assert_eq!(step(&t, Tab::Setup, "ArrowLeft"), Some(Tab::Log));
-        assert_eq!(step(&t, Tab::Firmware, "Home"), Some(Tab::Setup));
+        let t = tabs(ALL, true);
+        assert_eq!(step(&t, Tab::Bms, "ArrowRight"), Some(Tab::Computer));
+        assert_eq!(step(&t, Tab::Log, "ArrowRight"), Some(Tab::Bms));
+        assert_eq!(step(&t, Tab::Bms, "ArrowLeft"), Some(Tab::Log));
+        assert_eq!(step(&t, Tab::Firmware, "Home"), Some(Tab::Bms));
         assert_eq!(step(&t, Tab::Firmware, "End"), Some(Tab::Log));
         assert_eq!(step(&t, Tab::Firmware, "a"), None);
         assert_eq!(step(&[], Tab::Firmware, "End"), None);
