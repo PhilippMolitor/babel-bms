@@ -44,7 +44,7 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 - name the Bluetooth stand-in phone apps connect to, and set its PIN,
 - switch charging and discharging off and on (JBD, JK, Daly and ANT, over Bluetooth or UART). Discharging off cuts the pack's output, the computer's power too if the pack runs it, so the app asks first,
 - switch the BMS's balancing off and on (JK),
-- choose a display, its pins and arrange what it shows: drag numbers, bars, gauges and graphs around on a pixel-exact preview, and set their size, colors, decimals, smoothing and update rate,
+- choose a display, its pins and arrange what it shows: add numbers, bars, gauges and graphs, move them around on a pixel-exact preview by dragging or with buttons, and set their size, colors, decimals, smoothing and update rate,
 - set up VESC CAN (pins, node ID, speed, update rate) and see whether the VESC answers,
 - switch the status light off,
 - update the firmware. Your settings are kept.
