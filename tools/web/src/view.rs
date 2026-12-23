@@ -114,6 +114,8 @@ pub(crate) fn icon(name: &'static str) -> impl IntoView {
         "phone" => "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2",
         "light" => "M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z",
         "switch" => "M8 6h8a6 6 0 0 1 0 12H8A6 6 0 0 1 8 6zM16 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+        "bell" => "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a2 2 0 0 0 3.4 0",
+        "sound" => "M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.7 5.3a9 9 0 0 1 0 13.4",
         "plus" => "M12 5v14M5 12h14",
         "minus" => "M5 12h14",
         "trash" => "M3 6h18M8 6V3h8v3M6 6l1 15h10l1-15M10 11v5M14 11v5",

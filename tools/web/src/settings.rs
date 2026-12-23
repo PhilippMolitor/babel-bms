@@ -21,18 +21,20 @@ pub(crate) enum Tab {
     Can,
     Display,
     Network,
+    Alarms,
     Board,
     Firmware,
     Log,
 }
 
 impl Tab {
-    const ALL: [Tab; 8] = [
+    const ALL: [Tab; 9] = [
         Tab::Bms,
         Tab::Computer,
         Tab::Can,
         Tab::Display,
         Tab::Network,
+        Tab::Alarms,
         Tab::Board,
         Tab::Firmware,
         Tab::Log,
@@ -45,6 +47,7 @@ impl Tab {
             Tab::Can => "CAN",
             Tab::Display => "Display",
             Tab::Network => "Network",
+            Tab::Alarms => "Alarms",
             Tab::Board => "Board",
             Tab::Firmware => "Firmware",
             Tab::Log => "Log",
@@ -58,6 +61,7 @@ impl Tab {
             Tab::Can => "bus",
             Tab::Display => "display",
             Tab::Network => "wifi",
+            Tab::Alarms => "bell",
             Tab::Board => "chip",
             Tab::Firmware => "download",
             Tab::Log => "terminal",
@@ -71,6 +75,7 @@ impl Tab {
             Tab::Can => "can",
             Tab::Display => "display",
             Tab::Network => "network",
+            Tab::Alarms => "alarms",
             Tab::Board => "board",
             Tab::Firmware => "firmware",
             Tab::Log => "log",
@@ -99,7 +104,7 @@ pub(crate) fn tabs(offer: Offer, log: bool) -> Vec<Tab> {
     Tab::ALL
         .into_iter()
         .filter(|t| match t {
-            Tab::Bms | Tab::Can | Tab::Display | Tab::Network => setup,
+            Tab::Bms | Tab::Can | Tab::Display | Tab::Network | Tab::Alarms => setup,
             Tab::Computer => offer == Offer::Setup { hid: true },
             Tab::Board => offer != Offer::NoBoard,
             Tab::Firmware => true,
@@ -290,6 +295,7 @@ mod tests {
                 Tab::Can,
                 Tab::Display,
                 Tab::Network,
+                Tab::Alarms,
                 Tab::Board,
                 Tab::Firmware
             ]

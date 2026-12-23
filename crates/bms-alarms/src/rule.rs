@@ -156,6 +156,12 @@ impl Limit {
         ordered && range.contains(&self.at) && range.contains(&self.clear)
     }
 
+    /// The reading the limit is about, if the BMS reports it: what the setup
+    /// app shows next to the limit.
+    pub fn reading(&self, s: &BatteryState) -> Option<i32> {
+        self.metric.read(self.side, s)
+    }
+
     /// Whether the reading is past the limit, or, for an alarm that is
     /// `active`, not yet back.
     fn holds(&self, s: &BatteryState, active: bool) -> bool {
@@ -164,7 +170,7 @@ impl Limit {
             Side::Above => v > limit,
             Side::Below => v < limit,
         };
-        self.metric.read(self.side, s).is_some_and(past)
+        self.reading(s).is_some_and(past)
     }
 }
 

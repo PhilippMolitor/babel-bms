@@ -5,6 +5,7 @@ BabelBMS turns a small ESP32-S3 or ESP32-C3 board into a translator for your bat
 - **To your computer.** Plug the board in over USB and Windows shows the pack as a system battery, macOS and Linux (after a one-time UPower setup) as a UPS, with percentage, charging state, low-battery warnings and automatic shutdown. You choose when the computer is told it runs on the pack, or switch the battery off.
 - **To a small display.** A monochrome OLED or a color LCD on the board shows charge, voltage, current, graphs and more, in a layout you arrange in the setup app.
 - **To Home Assistant.** The board broadcasts charge, voltage, current, power and temperature over Bluetooth, encrypted. Home Assistant finds it by itself; no WiFi needed.
+- **To a buzzer or a relay.** Set alarms such as "charge below 10 %" or "a cell above 3.6 V": a buzzer beeps, and an output pin switches a relay, a lamp or a fan for as long as the alarm lasts.
 - **To a VESC motor controller.** Wire it to the CAN bus and the VESC sees a VESC BMS, with cell voltages, current, temperatures and charge, and can limit current by them.
 - **To a solar inverter.** On the same CAN pins, instead of a VESC, the board is a Pylontech battery: the inverter gets charge, voltage, current and temperature, and charges and discharges within the limits you enter.
 - **To a drone's autopilot.** Also on the CAN pins: ArduPilot and PX4 see a DroneCAN smart battery with charge, voltage, current and temperature.
@@ -35,7 +36,7 @@ A new board does nothing until you switch something on. In the setup app you pic
 
 1. **Install the firmware.** Open the [setup app](https://babel-bms.molitor.dev/) in Chrome or Edge. Hold the board's **BOOT** button while you plug it in, then click **Install** and pick "USB JTAG/serial debug unit". No other tools needed.
 2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), connect the setup app to the board and click **Pair a BMS over Bluetooth**. Pick yours from the list, enter its PIN if it has one, and check the reading. The board never pairs by itself, so it can't pick up a neighbour's pack.
-3. **Switch on what you want.** Each has its own tab: **Computer**, **CAN** and **Display**; Home Assistant and WiFi are under **Network**. The BMS's own phone app is switched on in the **BMS** tab. Everything else stays off, and a dot on a tab shows what is on.
+3. **Switch on what you want.** Each has its own tab: **Computer**, **CAN**, **Display** and **Alarms**; Home Assistant and WiFi are under **Network**. The BMS's own phone app is switched on in the **BMS** tab. Everything else stays off, and a dot on a tab shows what is on.
 
 The board remembers all of it and reconnects by itself on every start. The light on the board tells you what it is doing: a short flash with no BMS set up, a fast blink while it searches or pairs, a slow blink while it connects, steady when data is flowing. RGB lights add a color to each. The full list is in [wiring](docs/wiring.md#status-led).
 
@@ -51,6 +52,7 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 - switch charging and discharging off and on (JBD, JK, Daly and ANT, over Bluetooth or UART). Discharging off cuts the pack's output, the computer's power too if the pack runs it, so the app asks first,
 - switch the BMS's balancing off and on (JK),
 - give charging, discharging and balancing a [switch or button](docs/wiring.md#switches-and-buttons-optional) of their own on the board's pins,
+- set alarms on charge, cell voltages, currents, temperatures, a BMS protection or missing BMS data, each with its own limit, and choose which beep the [buzzer](docs/wiring.md#alarm-buzzer-and-relay-optional) and which switch the output; test both pins, and silence an alarm that is beeping,
 - choose a display, its pins and arrange what it shows: add numbers, bars, gauges and graphs, move them around on a pixel-exact preview by dragging or with buttons, and set their size, colors, decimals, smoothing and update rate,
 - set up the CAN bus for a VESC, a solar inverter or an autopilot, and see whether it answers,
 - send the readings to Home Assistant, and copy the key it asks for,

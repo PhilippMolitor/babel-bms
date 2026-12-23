@@ -17,6 +17,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
+use crate::alarms::{self, AlarmsTab, alarms_info};
 use crate::board::send;
 use crate::can::{CanForm, can_info, can_power};
 use crate::computer::{ComputerForm, computer_info, computer_power};
@@ -48,6 +49,9 @@ pub(crate) enum Row {
     HomeAssistant,
     Log,
     Switch(Function),
+    Alarms,
+    Buzzer,
+    AlarmOut,
 }
 
 impl Row {
@@ -67,6 +71,9 @@ impl Row {
             Row::Switch(Function::Charge) => "charge-switch",
             Row::Switch(Function::Discharge) => "discharge-switch",
             Row::Switch(Function::Balancer) => "balancer-switch",
+            Row::Alarms => "alarms",
+            Row::Buzzer => "buzzer",
+            Row::AlarmOut => "alarm-out",
         }
     }
 
@@ -86,6 +93,9 @@ impl Row {
             Row::Switch(Function::Charge) => "Charging",
             Row::Switch(Function::Discharge) => "Discharging",
             Row::Switch(Function::Balancer) => "Balancing",
+            Row::Alarms => "Alarms",
+            Row::Buzzer => "Buzzer",
+            Row::AlarmOut => "Relay or other output",
         }
     }
 
@@ -102,6 +112,9 @@ impl Row {
             Row::HomeWifi | Row::HomeAssistant => "home",
             Row::Log => "terminal",
             Row::Switch(_) => "switch",
+            Row::Alarms => "bell",
+            Row::Buzzer => "sound",
+            Row::AlarmOut => "bolt",
         }
     }
 
@@ -113,6 +126,8 @@ impl Row {
             Row::Display => Some((Feature::Display, Wiring::Spi)),
             Row::Log => Some((Feature::Log, Wiring::Log)),
             Row::Switch(f) => Some((Feature::Switch(f), Wiring::Contact(f, switches::USUAL))),
+            Row::Buzzer => Some((Feature::Buzzer, Wiring::Buzzer(alarms::BUZZER))),
+            Row::AlarmOut => Some((Feature::AlarmOut, Wiring::AlarmOut(alarms::OUT))),
             _ => None,
         }
     }
@@ -248,10 +263,10 @@ impl Ctx {
                 };
                 let same = before.is_some_and(|(r, p)| r == row && p.get(f) == saved);
                 let kept = self.draft.get_untracked();
-                // A switch's wiring is chosen right in the draft.
+                // The kind of switch, buzzer or output is chosen right in
+                // the draft; a display's wiring comes with its panel.
                 let fits = |d: &Draft| {
-                    d.wiring == wiring
-                        || (matches!(f, Feature::Switch(_)) && d.wiring.feature() == f)
+                    d.wiring == wiring || (f != Feature::Display && d.wiring.feature() == f)
                 };
                 kept.filter(|d| same && fits(d) && d.fits(board, &pins))
                     .unwrap_or_else(|| Draft::new(wiring, board, &pins))
@@ -453,7 +468,7 @@ pub(crate) fn Slots(ctx: Ctx) -> impl IntoView {
 
 /// The one switch of a feature, at the end of its head.
 #[component]
-fn PowerSwitch(
+pub(crate) fn PowerSwitch(
     ctx: Ctx,
     row: Row,
     #[prop(into)] info: Signal<Info>,
@@ -524,7 +539,7 @@ fn head_info(ctx: Ctx, row: Row, info: Signal<Info>, power: Option<Power>) -> Si
 /// One feature in a list: what it does or is doing, its switch, and its
 /// settings once opened.
 #[component]
-fn FeatureRow(
+pub(crate) fn FeatureRow(
     ctx: Ctx,
     row: Row,
     #[prop(into)] info: Signal<Info>,
@@ -587,7 +602,7 @@ fn FeatureRow(
     }
 }
 
-fn feat_name(row: Row, info: Signal<Info>) -> impl IntoView {
+pub(crate) fn feat_name(row: Row, info: Signal<Info>) -> impl IntoView {
     view! {
         <span class="feat-name">
             <b>{row.name()}</b>
@@ -669,6 +684,7 @@ pub(crate) fn tab_info(ui: Ui, tab: Tab) -> Option<Info> {
         Tab::Computer => Some(computer_info(ui)),
         Tab::Can => Some(can_info(ui)),
         Tab::Display => Some(display_info(ui)),
+        Tab::Alarms => Some(alarms_info(ui)),
         _ => None,
     }
 }
@@ -716,6 +732,9 @@ pub(crate) fn SetupTab(
         Tab::Network => {
             view! { <NetworkTab ctx=Ctx::new(ui, board, RwSignal::new(None), busy) /> }.into_any()
         }
+        Tab::Alarms => {
+            view! { <AlarmsTab ctx=Ctx::new(ui, board, RwSignal::new(None), busy) /> }.into_any()
+        }
         Tab::Board => {
             view! { <BoardTab ctx=Ctx::new(ui, board, RwSignal::new(None), busy) /> }.into_any()
         }
@@ -725,7 +744,7 @@ pub(crate) fn SetupTab(
 
 /// The board's pins, next to what uses them.
 #[component]
-fn BoardSide(ctx: Ctx) -> impl IntoView {
+pub(crate) fn BoardSide(ctx: Ctx) -> impl IntoView {
     view! {
         <aside class="board-side" aria-label="Board pins">
             <PinMap ui=ctx.ui board=ctx.board draft=ctx.draft seen=ctx.seen />
@@ -877,7 +896,14 @@ pub(crate) fn has_bms(ui: Ui) -> bool {
 /// Whether nothing at all is switched on, as on a new board.
 pub(crate) fn all_off(ui: Ui) -> bool {
     let pins = ui.pins.get().map(|p| p.pins).unwrap_or_default();
-    let wires = [Feature::Can, Feature::Uart, Feature::Display, Feature::Log];
+    let wires = [
+        Feature::Can,
+        Feature::Uart,
+        Feature::Display,
+        Feature::Log,
+        Feature::Buzzer,
+        Feature::AlarmOut,
+    ];
     let mut wires = wires.into_iter().chain(Function::ALL.map(Feature::Switch));
     !has_bms(ui)
         && wires.all(|f| pins.get(f).is_none())
@@ -885,6 +911,9 @@ pub(crate) fn all_off(ui: Ui) -> bool {
         && !ui.relay.with(|r| r.as_ref().is_some_and(|r| r.enabled))
         && !ui.bthome.with(|b| b.as_ref().is_some_and(|b| b.on))
         && !ui.wifi.with(|w| w.as_ref().is_some_and(|w| w.on))
+        && !ui
+            .alarms
+            .with(|a| a.as_ref().is_some_and(|a| a.settings.enabled))
 }
 
 /// Waits a little; saves check their result this often.
