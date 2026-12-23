@@ -17,6 +17,7 @@ bms-ant = { path = "crates/bms-ant" }
 bms-ble = { path = "crates/bms-ble" }
 bms-core = { path = "crates/bms-core" }
 bms-daly = { path = "crates/bms-daly" }
+bms-display = { path = "crates/bms-display" }
 bms-jbd = { path = "crates/bms-jbd" }
 bms-jk = { path = "crates/bms-jk" }
 bms-uart = { path = "crates/bms-uart" }

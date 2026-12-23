@@ -12,7 +12,7 @@
 //!
 //! | Line | Does |
 //! |---|---|
-//! | `HELLO` | → `HELLO version=.. link=ble\|uart board=esp32s3-supermini logs=1 hid=1 relay=1` (`link`: the link in use; `logs=1`: it knows `LOG`; `hid=0`: no USB battery, no `HID`; `relay=1`: it knows `RELAY`) |
+//! | `HELLO` | → `HELLO version=.. link=ble\|uart board=esp32s3-supermini logs=1 hid=1 relay=1 display=1` (`link`: the link in use; `logs=1`: it knows `LOG`; `hid=0`: no USB battery, no `HID`; `relay=1`: it knows `RELAY`; `display=1`: it knows `DISP`, `LAYOUT` and `BLOCK`) |
 //! | `STATUS` | → `STATUS ..` (also sent on every change) |
 //! | `SCAN secs=8` | scan for BMSes: one `DEV ..` per BMS, then `SCAN count=N` |
 //! | `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456` | connect, unlock, read once; on success save → `PAIR ok=1 ..` or `PAIR ok=0 reason=..` |
@@ -28,6 +28,13 @@
 //! | `HID on=1 when=low warn=20 shut=5` | change and save any of those; `when` and the levels apply at once, `on` restarts the board → `HID ..` |
 //! | `RELAY` | → `RELAY on=0\|1 name=.. custom=0\|1 pin=none\|bms\|own adv=0\|1 app=0\|1`: the Bluetooth passthrough for phone apps: its name, whether the name was set, where a JBD app's PIN comes from, whether it advertises now and whether an app is connected |
 //! | `RELAY on=1 name=Pack pin=123456` | change and save any of those (empty `name` = default, empty `pin` = the BMS's own); applies at once → `RELAY ..` |
+//! | `DISP` | → `DISP panel=none\|st7789-284x76 rot=1 bright=80 inv=auto\|0\|1 bgr=auto\|0\|1 mirror=0 offset=auto\|<x>,<y> mhz=0 addr=3c bl-low=0 state=off\|no-pins\|running\|failed`: the display (`crates/bms-display`, `panel.rs` lists the panels): quarter turns, brightness in percent, what differs from the usual module (`auto`, `mhz=0`: as usual), the I²C address, whether the backlight is on while its pin is low |
+//! | `DISP panel=st7789-284x76 rot=1` | change and save any of those; a new panel starts with its usual settings → `DISP ..` |
+//! | `LAYOUT` | → `LAYOUT light=0\|1 bg=auto\|<rrggbb> accent=<rrggbb> fahrenheit=0\|1 count=7 saved=0\|1`: the screen's theme and how many blocks it has |
+//! | `LAYOUT accent=ff8800 count=5` | change any of those (`count` drops the blocks from that number on). Shows at once, lasts once saved → `LAYOUT ..` |
+//! | `LAYOUT do=save` | save the layout (`do=revert`: back to the saved one, `do=default`: to the one the panel starts with) → `LAYOUT ..` |
+//! | `BLOCK n=0` | → `BLOCK n=0 kind=value metric=soc x=0 y=0 w=20 h=8 ..`: one block of the layout (`src/display.rs` has every key) |
+//! | `BLOCK n=0 kind=bar metric=power x=0 y=0 w=20 h=4` | set block `n`, or add it if `n` is the count. Shows at once, lasts once saved → `OK` |
 //! | `WIFI` | → `WIFI name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
 //! | `FET chg=1 dsg=0 bal=1` | switch the BMS's charge and/or discharge FET, or its balancer (`1` on, `0` off; any may be left out) → `OK` once the BMS was sent the write, or `ERR`. `DATA` shows the result; `STATUS ... fets=1` says the BMS in reach takes the FET switches, and `bal=` in `DATA` that it takes the balancer switch too |
 //! | `WIFI name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `WIFI ..` |
@@ -71,12 +78,16 @@ impl Error {
 
 mod codec;
 mod command;
+mod display;
 mod line_reader;
 pub mod log;
 mod reply;
 
 pub use codec::{DisplayAddr, decode, kind_str, parse_addr, parse_kind};
 pub use command::{CanUpdate, Command, HidUpdate, LinkUpdate, RelayUpdate, WifiUpdate};
+pub use display::{
+    DisplayState, DisplayStatus, DisplayUpdate, LayoutAction, LayoutStatus, LayoutUpdate,
+};
 pub use line_reader::LineReader;
 pub use log::{Level, LogLine, LogRing, MsgWriter};
 pub use reply::{
@@ -363,6 +374,7 @@ mod tests {
                 // Nor `hid=`: every board then had the USB battery.
                 hid: true,
                 relay: false,
+                display: false,
             })
         );
     }
@@ -376,6 +388,7 @@ mod tests {
             logs: true,
             hid: true,
             relay: false,
+            display: false,
         });
         roundtrip_reply(Reply::Hello {
             version: Name::try_from("v0.4.0").unwrap(),
@@ -384,6 +397,7 @@ mod tests {
             logs: true,
             hid: false,
             relay: true,
+            display: true,
         });
         roundtrip_reply(Reply::Log(LogLine {
             ms: 123_456,
