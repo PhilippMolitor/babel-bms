@@ -61,7 +61,8 @@ static DEVICES: AtomicU8 = AtomicU8::new(0);
 /// `HOTSPOT` commands from the console, handled by [`settings_task`].
 static UPDATES: Channel<CriticalSectionRawMutex, HotspotUpdate, 2> = Channel::new();
 
-/// The access point's MAC address (the names on both networks come from it).
+/// The access point's MAC address (the names on both networks come from it,
+/// and a DroneCAN node's unique ID).
 pub fn mac() -> [u8; 6] {
     let mac =
         esp_hal::efuse::interface_mac_address(esp_hal::efuse::InterfaceMacAddress::AccessPoint);

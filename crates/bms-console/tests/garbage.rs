@@ -6,7 +6,7 @@ use bms_console::{Command, LineReader, Reply, decode, parse_addr, parse_kind};
 use bms_core::BatteryState;
 
 /// One line of each command, as the setup app sends it.
-const COMMANDS: [&str; 21] = [
+const COMMANDS: [&str; 22] = [
     "HELLO",
     "STATUS",
     "SCAN secs=5",
@@ -15,7 +15,7 @@ const COMMANDS: [&str; 21] = [
     "WATCH on=1",
     "LOG on=1",
     "FET chg=1 dsg=0 bal=1",
-    "CAN on=1 id=10 kbps=500 hz=10",
+    "CAN on=1 proto=inverter id=10 kbps=500 hz=10 chgdv=560 disdv=480 chgda=500 disda=1000",
     "HOTSPOT name=My%20Pack pass=12345678",
     "WIFI on=1 ssid=My%20Home pass=12345678 web=1",
     "WIFISCAN",
@@ -23,7 +23,9 @@ const COMMANDS: [&str; 21] = [
     "HID on=1 when=low warn=20 shut=5",
     "LINK via=uart proto=jbd",
     "RELAY on=1 name=JK-Pack%202 pin=123456",
-    "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 light=1 restart=0",
+    "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 buzzer=tone:2 alarm-out=low:3 light=1 restart=0",
+    // Also what the board answers.
+    "ALARMS on=1 rules=cell>3600,3550,5s,repeat,out;fault,0s,once do=silence active=0 ringing=1",
     "DISP panel=none rot=1 bright=80 offset=1,2",
     "LAYOUT bg=102030 accent=FFAA00 fahrenheit=1",
     "BLOCK n=1 kind=bar metric=soc x=0 y=0 w=9 h=4 text=Pack%201",

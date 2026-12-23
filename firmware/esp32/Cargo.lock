@@ -81,6 +81,7 @@ checksum = "7b7e4c2464d97fe331d41de9d5db0def0a96f4d823b8b32a2efd503578988973"
 name = "babel-bms"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-ant",
  "bms-ble",
  "bms-console",
@@ -94,8 +95,10 @@ dependencies = [
  "board-pins",
  "bt-hci",
  "bthome",
+ "can-bus",
  "critical-section",
  "defmt 1.2.0",
+ "dronecan-battery",
  "edge-dhcp",
  "edge-nal",
  "edge-nal-embassy",
@@ -116,6 +119,7 @@ dependencies = [
  "esp-wifi-sys-esp32s3",
  "heapless 0.9.4",
  "hid-power",
+ "inverter-can",
  "onboard-web",
  "picoserve",
  "static_cell",
@@ -184,6 +188,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-alarms"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
+]
+
+[[package]]
 name = "bms-ant"
 version = "0.1.0"
 dependencies = [
@@ -210,17 +223,18 @@ dependencies = [
 name = "bms-console"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-ble",
  "bms-core",
  "bms-display",
  "bms-uart",
  "board-pins",
  "bthome",
+ "can-bus",
  "defmt 1.2.0",
  "heapless 0.9.4",
  "hid-power",
  "onboard-web",
- "vesc-can",
 ]
 
 [[package]]
@@ -295,6 +309,7 @@ dependencies = [
 name = "board-pins"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-display",
  "bms-switches",
  "defmt 1.2.0",
@@ -366,6 +381,13 @@ name = "byteorder"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
+
+[[package]]
+name = "can-bus"
+version = "0.1.0"
+dependencies = [
+ "defmt 1.2.0",
+]
 
 [[package]]
 name = "ccm"
@@ -726,6 +748,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
+]
+
+[[package]]
+name = "dronecan-battery"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
 ]
 
 [[package]]
@@ -1952,6 +1984,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "inverter-can"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2878,6 +2920,7 @@ name = "vesc-can"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "can-bus",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]

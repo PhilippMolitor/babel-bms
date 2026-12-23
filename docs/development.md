@@ -12,6 +12,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/checked-bytes` | Reads and writes on byte buffers that return `None` instead of panicking, the checksums and the text cleaner more than one BMS protocol uses. With its `garbage` feature: hostile input for the tests of the other crates | `no_std`, host-tested |
 | `crates/board-pins` | Every board's pins and what each can do, the parts built into it, which feature uses which pin (`Pins`, saved in flash and sent as `PINS`), conflict checks and suggestions. Shared by the firmware and the setup app | `no_std`, host-tested |
 | `crates/bms-switches` | The switches and buttons on pins that switch the BMS: debouncing, and when a flip or press counts | `no_std`, host-tested |
+| `crates/bms-alarms` | Alarms: the rules (saved in flash and sent as `ALARMS`), when one starts and ends, and what the buzzer and the alarm output do meanwhile | `no_std`, host-tested |
 | `crates/status-light` | The status light: which kinds of LED there are and the patterns they all show | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly, register parsing, and the PIN handshake from both sides (unlocking a module, answering an app) | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
@@ -21,9 +22,12 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing, the rules a live link follows (when to give up, PIN order), the phone app passthrough (`relay`: its settings, advertisement and what crosses) | `no_std`, host-tested |
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
 | `crates/onboard-web` | WiFi and on-board web UI: hotspot and home network settings, asset bundle format, update checks, captive DNS, `.local` name, request checks, quick-reset counter | `no_std`, host-tested |
-| `crates/hid-power` | HID Power Device report descriptor, reports, and the computer-side settings (when to claim battery power) | `no_std`, host-tested |
-| `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state, CAN settings | `no_std`, host-tested against a port of VESC's decoder |
 | `crates/bthome` | The battery as BTHome v2 broadcasts for Home Assistant: packets, encryption, the packet counter, settings | `no_std`, host-tested on the published encryption example and packets read by Home Assistant's own parser |
+| `crates/dronecan-battery` | The battery state as a DroneCAN smart battery for autopilots | `no_std`, host-tested against frames from pydronecan, DroneCAN's own encoder |
+| `crates/hid-power` | HID Power Device report descriptor, reports, and the computer-side settings (when to claim battery power) | `no_std`, host-tested |
+| `crates/can-bus` | What every CAN output shares: the frame, the choice of protocol, the CAN settings with an inverter's limits | `no_std`, host-tested |
+| `crates/inverter-can` | The battery state as a Pylontech low voltage battery for solar inverters | `no_std`, host-tested on frames worked out by hand from Pylontech's document |
+| `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state | `no_std`, host-tested against a port of VESC's decoder |
 | `crates/bms-display` | Displays: the layout and its blocks, drawing for OLEDs and LCDs, graphs, default layouts, and the panels with their start-up commands. Drawn on the board and in the setup app's preview | `no_std`, host-tested |
 | `firmware/esp32` | Embassy firmware: BLE central, the passthrough's stand-in peripheral and the Home Assistant broadcast, wired UART poller, USB HID + serial, TWAI, WiFi hotspot and home network + web server | own workspace, `esp` toolchain |
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
@@ -111,11 +115,21 @@ JK support covers the JK02 protocol: firmware 10.x (24S layout) and 11.x or newe
 
 ## Features and pins
 
-Every feature is off on a new board. `PINS` (`crates/board-pins`, `firmware/esp32/src/pins.rs`) says which pins CAN, the wired UART, the display, the switches and buttons and the debug log use; a feature without pins doesn't run. The board checks each change (no pin twice, none the board needs itself, a built-in part only on its own pins), saves it, and restarts by itself when a running driver would have to move: esp-hal gives each pin away once, at start. Changes that need no restart, such as switching a feature off, apply at once.
+Every feature is off on a new board. `PINS` (`crates/board-pins`, `firmware/esp32/src/pins.rs`) says which pins CAN, the wired UART, the display, the switches and buttons, the alarms' buzzer and output, and the debug log use; a feature without pins doesn't run. The board checks each change (no pin twice, none the board needs itself, a built-in part only on its own pins), saves it, and restarts by itself when a running driver would have to move: esp-hal gives each pin away once, at start. Changes that need no restart, such as switching a feature off, apply at once.
 
-## VESC CAN
+## Alarms
 
-The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages, current, Ah/Wh counters, balancing, temperatures, SOC/SOH and charge state) and answers pings, so VESC Tool lists it as a BMS. The setup app shows the bus state (sending, no acknowledgement, bus-off), the VESCs heard and node ID conflicts. Details are in `crates/vesc-can/src/lib.rs`.
+`ALARMS` carries the whole list of rules in one line, so an edit is one write to flash and the numbers in `active` always belong to the rules next to them. The board sends the line again whenever an alarm starts or ends. The board checks the rules twice a second and moves the pins every 50 ms. An edit doesn't restart the alarms of the rules it leaves alone. Without a fresh reading (30 s, as for the USB battery) alarms on readings end, and only `no-data` rules run.
+
+## CAN
+
+The chips have one CAN controller, so the bus runs one protocol at a time (`can_bus::Protocol`), chosen in the setup app. A new one is a crate that turns a `BatteryState` into `can_bus::Frame`s, a variant of `Protocol` and one of `Output` in `firmware/esp32/src/can.rs`.
+
+**VESC.** The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages, current, Ah/Wh counters, balancing, temperatures, SOC/SOH and charge state) and answers pings, so VESC Tool lists it as a BMS. The setup app shows the bus state (sending, no acknowledgement, bus-off), the VESCs heard and node ID conflicts. Details are in `crates/vesc-can/src/lib.rs`.
+
+**Solar inverter.** The board sends the six frames of Pylontech's low voltage protocol once a second and listens for the inverter's `0x305`. The charge and discharge limits come from the user and have no defaults; without them the inverter output can't be switched on. A charge or discharge current limit goes to zero while the BMS's switch for it is open or one of its protections blocks it. Details are in `crates/inverter-can/src/lib.rs`.
+
+**DroneCAN.** The board is a node with a fixed ID. Once a second it sends its status, `BatteryInfo` and ArduPilot's `BatteryInfoAux` with the cells, and it answers `GetNodeInfo`. With stale BMS data only the status goes out, with a warning. Details are in `crates/dronecan-battery/src/lib.rs`.
 
 ## Display
 
@@ -164,7 +178,7 @@ A new command in the setup protocol needs an answer in `demo/board.rs` too; the 
 
 ## Setup protocol
 
-The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 id=10 kbps=500 hz=10`, `HOTSPOT name=Garage%20pack pass=secret123`, `WIFI on=1 ssid=Home pass=secret123`, `BOOTLOADER`.
+The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 proto=vesc id=10 kbps=500 hz=10`, `HOTSPOT name=Garage%20pack pass=secret123`, `WIFI on=1 ssid=Home pass=secret123`, `BOOTLOADER`.
 
 ## Releases
 

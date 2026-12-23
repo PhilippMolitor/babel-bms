@@ -8,7 +8,7 @@
 //!
 //! Commands that need the radio are handed to the BLE task over [`COMMANDS`],
 //! CAN settings go to the CAN task, link settings to `link.rs`, battery
-//! settings to `hid.rs`, pins to `pins.rs`, the display's to `display.rs`, FET
+//! settings to `hid.rs`, pins to `pins.rs`, alarms to `alarms.rs`, the display's to `display.rs`, FET
 //! switching to the BMS link via `fet.rs`. Replies and
 //! status changes go to every open link; `DATA` lines only to the links that
 //! asked with `WATCH`, and the firmware log (`log.rs`) only to the links that
@@ -246,6 +246,11 @@ fn handle(line: &str, sink: Sink) {
         }
         Command::Pins(update) => {
             if crate::pins::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
+        Command::Alarms(update) => {
+            if crate::alarms::command(update).is_err() {
                 reply_to(sink, Reply::error("busy"));
             }
         }

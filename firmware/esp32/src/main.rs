@@ -10,7 +10,8 @@
 //!   (TWAI + SN65HVD230 transceiver, `can.rs`), and
 //! - shows it on a small OLED or LCD, if one is set up (`display.rs`).
 //!
-//! Switches and buttons on its pins can switch the BMS (`switches.rs`).
+//! Switches and buttons on its pins can switch the BMS (`switches.rs`), and
+//! alarms can sound a buzzer or switch a relay (`alarms.rs`).
 //!
 //! A new board does nothing until it is set up: every feature is switched on
 //! in the setup app, and so is pairing with a BMS. The board remembers both
@@ -32,7 +33,7 @@
 //! | Pin | Use |
 //! |---|---|
 //! | GPIO19 / GPIO20 (GPIO18 / GPIO19 on the ESP32-C3) | USB D- / D+ |
-//! | GPIO0 (GPIO9 on the ESP32-C3) | BOOT button: hold 3 s to forget the BMS |
+//! | GPIO0 (GPIO9 on the ESP32-C3) | BOOT button: press to silence an alarm, hold 3 s to forget the BMS |
 //! | GPIO48 (S3 SuperMini), GPIO21 (S3-Zero), GPIO38 (DevKitC-1, S3-LCD-1.47), GPIO8 (C3 SuperMini) | Status LED, free when switched off |
 #![no_std]
 #![no_main]
@@ -43,6 +44,7 @@
     reason = "mem::forget is not safe with esp-hal types that hold buffers for a transfer"
 )]
 
+mod alarms;
 mod ble;
 mod board;
 mod boot;
@@ -77,6 +79,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
+use esp_hal::ledc::{LSGlobalClkSource, Ledc};
 use esp_hal::timer::timg::TimerGroup;
 #[cfg(feature = "esp32s3")]
 use esp_println as _;
@@ -178,11 +181,17 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(uart::uart_task(p.UART1, pair(wiring.uart())).unwrap_or_else(spawn_failed));
     spawner.spawn(can::can_task(p.TWAI0, pair(wiring.can())).unwrap_or_else(spawn_failed));
     spawner.spawn(switches::switches_task(wiring).unwrap_or_else(spawn_failed));
+    // Shared: the display's backlight and the buzzer's tone.
+    static PWM: static_cell::StaticCell<Ledc> = static_cell::StaticCell::new();
+    let ledc = PWM.init(Ledc::new(p.LEDC));
+    ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
+    let ledc: &'static Ledc = ledc;
+    spawner.spawn(alarms::alarms_task(wiring, ledc).unwrap_or_else(spawn_failed));
     let wires = display::Peripherals {
         spi: p.SPI2,
         dma: p.DMA_CH0,
         i2c: p.I2C0,
-        ledc: p.LEDC,
+        ledc,
     };
     spawner.spawn(display::display_task(wires, wiring.display()).unwrap_or_else(spawn_failed));
     spawner.spawn(boot_counter_task(hotspot).unwrap_or_else(spawn_failed));

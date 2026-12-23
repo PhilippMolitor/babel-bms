@@ -9,6 +9,7 @@ use core::net::Ipv4Addr;
 use heapless::Vec;
 use onboard_web::home::{HostName, Network};
 
+use crate::alarms::AlarmsStatus;
 use crate::codec::{
     DisplayAddr, arg, args, decode, encode_into, kind_str, line, parse_addr, parse_bool,
     parse_kind, word,
@@ -17,8 +18,8 @@ use crate::command::{parse_via, via_str};
 use crate::display::{DisplayStatus, LayoutStatus, parse_block, write_block};
 use crate::log::{Level, LogLine};
 use crate::{
-    BthomeKey, CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, PinSource, Pins,
-    PinsUpdate, RelayName, UartProtocol, WifiName,
+    BthomeKey, CanLimits, CanProtocol, CanSettings, HidSettings, Line, LinkSettings, Name,
+    OnBattery, PinSource, Pins, PinsUpdate, RelayName, UartProtocol, WifiName,
 };
 
 /// The hotspot's settings and state, as in a `HOTSPOT` line.
@@ -186,7 +187,7 @@ pub struct PinsStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum CanBus {
-    /// Emulation switched off in the settings.
+    /// Switched off in the settings.
     Off,
     /// On, but no BMS data to send yet.
     Waiting,
@@ -223,7 +224,7 @@ impl CanBus {
     }
 }
 
-/// Settings and state of the VESC BMS emulation, as in a `CAN` line.
+/// Settings and state of the CAN bus, as in a `CAN` line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CanStatus {
@@ -231,8 +232,8 @@ pub struct CanStatus {
     pub bus: CanBus,
     /// Another device on the bus sends with our node ID.
     pub id_conflict: bool,
-    /// VESC controllers heard on the bus (node IDs that sent a status).
-    pub vescs: u8,
+    /// Devices of the chosen protocol heard on the bus.
+    pub heard: u8,
 }
 
 /// What the board's link to the BMS is doing.
@@ -376,6 +377,7 @@ pub enum Reply {
     /// Block `n` of the layout.
     Block(u8, Block),
     Pins(PinsStatus),
+    Alarms(AlarmsStatus),
     /// A firmware log line (after `LOG on=1`).
     Log(LogLine),
     Ok,
@@ -450,14 +452,19 @@ impl Reply {
             Self::Data(s) => write_data(w, s),
             Self::Can(c) => write!(
                 w,
-                "CAN on={} id={} kbps={} hz={} bus={} conflict={} vescs={}",
+                "CAN on={} proto={} id={} kbps={} hz={} chgdv={} disdv={} chgda={} disda={} bus={} conflict={} heard={}",
                 c.settings.enabled as u8,
+                c.settings.protocol.as_str(),
                 c.settings.node_id,
                 c.settings.kbps,
                 c.settings.rate_hz,
+                c.settings.limits.charge_dv,
+                c.settings.limits.discharge_dv,
+                c.settings.limits.charge_da,
+                c.settings.limits.discharge_da,
                 c.bus.as_str(),
                 c.id_conflict as u8,
-                c.vescs
+                c.heard
             ),
             Self::Wifi(s) => {
                 write!(w, "WIFI on={} ssid=", s.on as u8)?;
@@ -545,6 +552,10 @@ impl Reply {
                 p.pins.write(w)?;
                 write!(w, " restart={}", p.restart as u8)
             }
+            Self::Alarms(s) => {
+                w.write_str("ALARMS")?;
+                s.write(w)
+            }
             Self::Log(l) => {
                 write!(w, "LOG t={} lvl={} msg=", l.ms, l.level.as_str())?;
                 encode_into(w, &l.msg)
@@ -608,13 +619,20 @@ impl Reply {
             "CAN" => Self::Can(CanStatus {
                 settings: CanSettings {
                     enabled: parse_bool(arg(l, "on")?)?,
+                    protocol: CanProtocol::parse(arg(l, "proto")?)?,
                     node_id: arg(l, "id")?.parse().ok()?,
                     kbps: arg(l, "kbps")?.parse().ok()?,
                     rate_hz: arg(l, "hz")?.parse().ok()?,
+                    limits: CanLimits {
+                        charge_dv: arg(l, "chgdv")?.parse().ok()?,
+                        discharge_dv: arg(l, "disdv")?.parse().ok()?,
+                        charge_da: arg(l, "chgda")?.parse().ok()?,
+                        discharge_da: arg(l, "disda")?.parse().ok()?,
+                    },
                 },
                 bus: CanBus::parse(arg(l, "bus")?)?,
                 id_conflict: parse_bool(arg(l, "conflict")?)?,
-                vescs: arg(l, "vescs")?.parse().ok()?,
+                heard: arg(l, "heard")?.parse().ok()?,
             }),
             "WIFI" => Self::Wifi(WifiStatus {
                 on: parse_bool(arg(l, "on")?)?,
@@ -669,6 +687,7 @@ impl Reply {
                 pins: PinsUpdate::parse(|k| arg(l, k))?.apply(Pins::default()),
                 restart: parse_bool(arg(l, "restart")?)?,
             }),
+            "ALARMS" => Self::Alarms(AlarmsStatus::parse(l)?),
             "LINK" => Self::Link(LinkSettings {
                 wired: parse_via(arg(l, "via")?)?,
                 protocol: UartProtocol::parse(arg(l, "proto")?)?,

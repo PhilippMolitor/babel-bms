@@ -31,9 +31,9 @@ const BOARD: &Board = &board_pins::ESP32S3_SUPERMINI;
 /// Names the stand-in and the hotspot (`BabelBMS-1A2B`).
 const MAC: [u8; 6] = [0x24, 0x58, 0x7C, 0xD0, 0x1A, 0x2B];
 
-/// The VESC on the demo's CAN bus.
-const VESC_ID: u8 = 1;
-const VESC_KBPS: u16 = 500;
+/// The node ID of what is on the demo's CAN bus: a VESC, or the inverter or
+/// autopilot once that is chosen.
+const OTHER_ID: u8 = 1;
 
 /// How long things take on a real board, more or less.
 const CONNECT_MS: u64 = 1_200;
@@ -424,6 +424,7 @@ impl DemoBoard {
             }
             Command::Pins(u) => self.set_pins(&u),
             Command::Display(u) => self.set_display(&u),
+            Command::Alarms(_) => Reply::error("the demo has no alarms yet"),
             Command::Layout(u) => self.screen.layout(&u),
             Command::ReadBlock(n) => self.screen.block(n),
             Command::SetBlock(n, b) => self.screen.set_block(n, b),
@@ -620,7 +621,7 @@ impl DemoBoard {
     }
 
     fn can_status(&self) -> Reply {
-        let heard = self.can.kbps == VESC_KBPS;
+        let heard = self.can.kbps == self.can.protocol.default_kbps();
         let running = self.can.enabled && self.pins.can().is_some();
         let bus = match self.status.state {
             _ if !running => CanBus::Off,
@@ -631,21 +632,25 @@ impl DemoBoard {
         Reply::Can(CanStatus {
             settings: self.can,
             bus,
-            id_conflict: running && heard && self.can.node_id == VESC_ID,
-            vescs: u8::from(running && heard),
+            id_conflict: running
+                && heard
+                && self.can.protocol.node_ids().is_some()
+                && self.can.node_id == OTHER_ID,
+            heard: u8::from(running && heard),
         })
     }
 
     fn log_can(&mut self) {
         let CanSettings {
             enabled,
-            node_id,
+            protocol,
             kbps,
-            rate_hz,
+            ..
         } = self.can;
         self.info(format_args!(
-            "CAN: {} id {node_id} at {kbps} kbit/s, {rate_hz} Hz",
-            if enabled { "on" } else { "off" }
+            "CAN: {} for {} at {kbps} kbit/s",
+            if enabled { "on" } else { "off" },
+            protocol.as_str()
         ));
     }
 
@@ -772,7 +777,7 @@ impl DemoBoard {
 
 #[cfg(test)]
 mod tests {
-    use bms_console::{CanUpdate, HidUpdate, LinkUpdate};
+    use bms_console::{CanProtocol, CanUpdate, HidUpdate, LinkUpdate};
     use bms_core::FetUpdate;
 
     use super::*;
@@ -829,7 +834,7 @@ mod tests {
             b.send(Command::Can(CanUpdate::default())),
             Reply::Can(CanStatus {
                 bus: CanBus::Ok,
-                vescs: 1,
+                heard: 1,
                 id_conflict: false,
                 ..
             })
@@ -929,7 +934,36 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(set(10, 250), (CanBus::NoAck, false));
-        assert_eq!(set(VESC_ID, VESC_KBPS), (CanBus::Ok, true));
+        assert_eq!(set(OTHER_ID, 500), (CanBus::Ok, true));
+    }
+
+    #[test]
+    fn an_inverter_needs_its_limits() {
+        let mut b = Bench::new();
+        let mut send = |u| b.send(Command::Can(u));
+        let inverter = CanUpdate {
+            protocol: Some(CanProtocol::Inverter),
+            ..CanUpdate::default()
+        };
+        assert!(matches!(send(inverter), Reply::Err(_)));
+        let with_limits = CanUpdate {
+            charge_dv: Some(560),
+            discharge_dv: Some(480),
+            charge_da: Some(300),
+            discharge_da: Some(600),
+            // Taken, but an inverter's bus has no node IDs.
+            node_id: Some(OTHER_ID),
+            ..inverter
+        };
+        assert!(matches!(
+            send(with_limits),
+            Reply::Can(CanStatus {
+                bus: CanBus::Ok,
+                id_conflict: false,
+                heard: 1,
+                ..
+            })
+        ));
     }
 
     #[test]

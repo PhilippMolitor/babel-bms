@@ -14,6 +14,8 @@ defmt = ["dep:defmt"]
 example = []
 
 [dependencies]
+# What a buzzer or a relay on a pin needs.
+bms-alarms.workspace = true
 # What a built-in display is.
 bms-display.workspace = true
 # What a switch or button on a pin is.

@@ -6,9 +6,11 @@ You choose the pins in the setup app: every feature that needs wires is off unti
 
 | Feature | Pins | Suggested |
 | --- | --- | --- |
-| VESC motor controller (CAN) | TX, RX | GPIO4, GPIO5 |
+| VESC, solar inverter or autopilot (CAN) | TX, RX | GPIO4, GPIO5 |
 | Wired UART to the BMS | TX, RX | GPIO6, GPIO7 |
 | Switch or button for charging, discharging or balancing | 1 each | any free pin no other feature usually takes |
+| Alarm buzzer | 1 | any free pin no other feature usually takes |
+| Alarm output (relay, lamp, fan) | 1 | any free pin no other feature usually takes |
 | Debug log (defmt, 115200 baud) | TX | GPIO43 (GPIO21 on the C3 SuperMini; on the S3-DevKitC-1, GPIO43 is also its port marked UART). The setup app shows the log without it |
 
 On a board that comes with a display or a CAN transceiver, there is nothing to wire or choose for that part: switch it on in its tab.
@@ -25,7 +27,7 @@ Some pins have a job on the board already:
 | GPIO39 to GPIO42, GPIO45, GPIO48 (S3-LCD-1.47) | The display on the board. No header has them |
 | GPIO21 (S3-Zero), GPIO38 (S3-LCD-1.47) | [Status LED](#status-led) (WS2812). The pin goes nowhere else |
 | GPIO8 (C3 SuperMini) | [Status LED](#status-led) (blue only, lit when low). Free when the light is off |
-| GPIO0 (GPIO9 on the C3 SuperMini) | BOOT button: hold 3 s to forget the paired BMS |
+| GPIO0 (GPIO9 on the C3 SuperMini) | BOOT button: press to silence an alarm, hold 3 s to forget the paired BMS |
 
 The app marks pins to take care with, such as start-up pins the chip reads when it powers on, and won't offer the ones the board needs itself. The full list per board is in `crates/board-pins/src/board.rs`. On the C3 SuperMini, GPIO4 to GPIO7 double as the chip's JTAG pins; the firmware uses the USB-Serial-JTAG port instead, so they are free.
 
@@ -44,8 +46,26 @@ The ESP32-S3 and ESP32-C3 have a CAN controller (TWAI) but no transceiver. An SN
 
 - The bus needs 120 Ω between CANH and CANL at both ends. Most SN65HVD230 boards have one fitted (often a jumper or a 120 Ω resistor marked `121`); VESCs usually do too. With exactly two devices, keep both.
 - Share GND with the VESC. Without it the transceivers see no common reference.
-- Default bitrate 500 kbit/s and node ID 10 (VESC Tool's default bitrate). Change both in the setup app's **VESC** tab.
+- Default bitrate 500 kbit/s and node ID 10 (VESC Tool's default bitrate). Change both in the setup app's **CAN** tab.
 - In VESC Tool, set the motor's BMS limit mode if the controller should limit current by cell voltage and temperature.
+
+## Solar inverter CAN
+
+The board needs the same transceiver, wired to it the same way, and its CANH and CANL go to the inverter's battery (BMS) port. That is usually an RJ45 socket whose pins differ between makers, so look them up in the inverter's manual. Many ports carry RS485 on other pins of the same socket.
+
+- In the setup app's **CAN** tab, choose **Solar inverter** and enter the four limits. On the inverter, choose a Pylontech battery, or lithium over CAN.
+- The bus runs at 500 kbit/s. It needs 120 Ω at both ends: the inverter usually has its own, and most SN65HVD230 boards do too.
+- Connect the inverter port's CAN ground, if it has one, to the board's GND. If the pack powers the board, check with a meter that this ground carries no voltage against the board's GND first, or use an isolated CAN transceiver.
+- It hasn't been tried on a real inverter yet. Check on its display that voltage, current direction and limits are right before you leave it alone.
+
+## Autopilot (DroneCAN)
+
+Wire the transceiver as for a VESC, and its CANH, CANL and GND to one of the autopilot's CAN ports. The bus needs 120 Ω at both ends.
+
+- In the setup app's **CAN** tab, choose **Drone**. The bus runs at 1000 kbit/s. The board is node 50 unless you change it. ArduPilot itself is node 10 and hands out IDs from 125 downwards, so stay clear of those.
+- In ArduPilot, set `CAN_P1_DRIVER` to 1 and `CAN_D1_PROTOCOL` to 1 for the first port, and `BATT_MONITOR` to 8, then restart it. In PX4, switch on `UAVCAN_ENABLE` and `UAVCAN_SUB_BAT`.
+- While the BMS reports a fault or can't be reached, the board says so in its node status, and ArduPilot refuses to arm ("Node 50 unhealthy!").
+- The board reads the BMS once a second, which is slower than a power module. It hasn't been tried on an autopilot yet: keep the power module, and don't let a failsafe depend on this battery until you have checked it.
 
 ## Wired UART to the BMS (optional)
 
@@ -111,6 +131,30 @@ Switching discharging off cuts everything the pack powers, so the board is caref
 - A press or flip while no BMS is connected is ignored, not remembered. The setup app's **Log** tab shows it.
 - A wire that comes loose reads as an open contact. A button then does nothing, but a switch turns its function off. For discharging, a button is the safer choice.
 - **If the board runs from the pack too, turning discharging off switches the board off as well.** It then can't turn discharging on again: that takes power from elsewhere, or the BMS's own app or wake-up.
+
+## Alarm buzzer and relay (optional)
+
+Alarms watch the pack for things like a cell above 3.6 V, a charge level below 10 %, or a BMS that stopped answering. Each can sound a buzzer, switch an output, or both. The buzzer and the output have one pin each, and all alarms share them.
+
+| Buzzer | How to tell | Setting |
+| --- | --- | --- |
+| Active | Sounds by itself on 3.3 V | the level that sounds it, high or low |
+| Passive | Only clicks on 3.3 V | tone: the board makes a 2.7 kHz tone |
+
+The output has one setting: the level that switches it on, high or low. Relay modules marked "low level trigger" need low.
+
+- Use modules, or a transistor. A pin drives a few milliamps, not a relay coil, a lamp or a loud buzzer.
+- A relay module for 5 V that switches on with a low level may never switch off again, because the pin only goes up to 3.3 V. Use a 3.3 V module or one that switches on with a high level.
+- While the board starts, its pins float. If the relay must not click then, add a 10 kΩ resistor from the pin to GND (on when high) or to 3V3 (on when low).
+
+What to expect from the output:
+
+- It is on while an alarm that uses it is active, and off otherwise. It is also off while the board has no power or restarts, for example after new pins are saved.
+- An alarm ends when the value is back past its own end point, not right at the limit, so a relay doesn't chatter.
+- Without fresh data from the BMS for 30 seconds, every alarm on a reading ends and the output goes off. If it must stay on or come on then, add an alarm for missing data that uses it too.
+- **It doesn't replace the BMS's protection.** The reading comes over Bluetooth or a serial link, about once a second, and can be late or missing.
+
+A short press of **BOOT** silences the buzzer for the alarms active at that moment. The output stays on, and a new alarm beeps again.
 
 ## Status LED
 

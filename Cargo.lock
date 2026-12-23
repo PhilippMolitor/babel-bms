@@ -63,6 +63,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-alarms"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "checked-bytes",
+ "defmt",
+ "heapless",
+]
+
+[[package]]
 name = "bms-ant"
 version = "0.1.0"
 dependencies = [
@@ -89,18 +99,19 @@ dependencies = [
 name = "bms-console"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-ble",
  "bms-core",
  "bms-display",
  "bms-uart",
  "board-pins",
  "bthome",
+ "can-bus",
  "checked-bytes",
  "defmt",
  "heapless",
  "hid-power",
  "onboard-web",
- "vesc-can",
 ]
 
 [[package]]
@@ -178,6 +189,7 @@ dependencies = [
 name = "board-pins"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-display",
  "bms-switches",
  "checked-bytes",
@@ -202,6 +214,14 @@ name = "byteorder"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
+
+[[package]]
+name = "can-bus"
+version = "0.1.0"
+dependencies = [
+ "checked-bytes",
+ "defmt",
+]
 
 [[package]]
 name = "ccm"
@@ -328,6 +348,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronecan-battery"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "checked-bytes",
+ "defmt",
+ "heapless",
+]
+
+[[package]]
 name = "embedded-graphics"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -415,6 +446,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "inverter-can"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "defmt",
+ "heapless",
 ]
 
 [[package]]
@@ -542,6 +583,7 @@ name = "vesc-can"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "can-bus",
  "checked-bytes",
  "defmt",
  "heapless",

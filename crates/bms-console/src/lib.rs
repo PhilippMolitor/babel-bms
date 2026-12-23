@@ -20,13 +20,14 @@
 //! | `WATCH on=1` | send `DATA ..` lines with every reading (`on=0` stops) |
 //! | `LOG on=1` | send the firmware log: the lines kept, then each new one, as `LOG t=<ms since start> lvl=info\|warn\|error msg=..` (`on=0` stops) |
 //! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
-//! | `CAN` | → `CAN ..`: VESC BMS emulation settings and bus state |
-//! | `CAN on=1 id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..` |
+//! | `CAN` | → `CAN ..`: what the CAN bus is for, its settings and its state |
+//! | `CAN on=1 proto=vesc id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..`. `proto`: what is connected, `vesc`, `inverter` or `dronecan`; changing it sets its usual bitrate and node ID unless they are given |
+//! | `CAN proto=inverter chgdv=560 disdv=480 chgda=500 disda=1000` | an inverter's limits: charge and discharge voltage and current, in tenths. It can't be switched on without all four |
 //! | `LINK` | → `LINK via=ble\|uart proto=jbd\|daly`: how the board reaches the BMS, and the protocol for UART |
 //! | `LINK via=uart proto=daly` | change and save either; takes effect at once → `LINK ..` (also sent to every link) |
 //! | `HID` | → `HID on=0\|1 when=always\|low\|never warn=20 shut=5 active=0\|1`: the battery the computer sees (`active`: shown since start-up; `on` applies at the next one) |
 //! | `HID on=1 when=low warn=20 shut=5` | change and save any of those; `when` and the levels apply at once, `on` restarts the board → `HID ..` |
-//! | `PINS` | → `PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 charge=off discharge=button-up:1 balancer=off light=1 restart=0`: the GPIOs each feature uses; `off`: none, and the feature is off. CAN and UART: TX,RX. Display: `spi:` clock,data,DC,CS,reset,backlight or `i2c:` SDA,SCL,reset, with `-` for an optional wire left out. `charge`, `discharge` and `balancer`: the switch or button for each, `switch-` (latching) or `button-` (momentary), then `up` (pull-up, closes to GND) or `down` (pull-down, closes to 3V3). `light`: the light on the board. The pins of each board are in `crates/board-pins` |
+//! | `PINS` | → `PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 charge=off discharge=button-up:1 balancer=off buzzer=tone:2 alarm-out=low:3 light=1 restart=0`: the GPIOs each feature uses; `off`: none, and the feature is off. CAN and UART: TX,RX. Display: `spi:` clock,data,DC,CS,reset,backlight or `i2c:` SDA,SCL,reset, with `-` for an optional wire left out. `charge`, `discharge` and `balancer`: the switch or button for each, `switch-` (latching) or `button-` (momentary), then `up` (pull-up, closes to GND) or `down` (pull-down, closes to 3V3). `buzzer`: `high` or `low`, the level that sounds it, or `tone` for one that needs a tone from the board. `alarm-out`: the relay or other output for alarms, with the level that switches it on. `light`: the light on the board. The pins of each board are in `crates/board-pins` |
 //! | `PINS can=4,5 log=off light=0` | change and save any of those → `PINS ..`, or `ERR` for a pin used twice or one the board can't spare. `restart=1`: the board restarts right after to use them. `can=off` also switches CAN off (`CAN on=0`), `uart=off` the link to Bluetooth |
 //! | `RELAY` | → `RELAY on=0\|1 name=.. custom=0\|1 pin=none\|bms\|own adv=0\|1 app=0\|1`: the stand-in that phone apps connect to over Bluetooth: its name, whether the name was set, where a JBD app's PIN comes from, whether it advertises now and whether an app is connected |
 //! | `RELAY on=1 name=Pack pin=123456` | change and save any of those (empty `name` = default, empty `pin` = the BMS's own); applies at once → `RELAY ..` |
@@ -37,6 +38,9 @@
 //! | `LAYOUT do=save` | save the layout (`do=revert`: back to the saved one, `do=default`: to the one the panel starts with) → `LAYOUT ..` |
 //! | `BLOCK n=0` | → `BLOCK n=0 kind=value metric=soc x=0 y=0 w=20 h=8 ..`: one block of the layout (`src/display.rs` has every key) |
 //! | `BLOCK n=0 kind=bar metric=power x=0 y=0 w=20 h=4` | set block `n`, or add it if `n` is the count. Shows at once, lasts once saved → `OK` |
+//! | `ALARMS` | → `ALARMS on=0\|1 rules=cell>3600,3550,5s,repeat,out;soc<10,12,5s,once;no-data,60s,out active=0,2 ringing=0\|1`: the alarms, up to 8, with `;` between them (also sent when one starts or ends). Each: what to watch (`soc` %, `cell`, `delta`, `voltage` mV, `charge`, `discharge` mA, `temp` 0.1 °C) and its limit, or `fault` (the BMS protects itself) or `no-data` (no fresh reading); the value where it ends again; how long it has to hold first; `once` or `repeat` for the buzzer; `out` for the output. `active`: the alarms on now, counted from 0. `ringing`: one of them keeps the buzzer beeping |
+//! | `ALARMS on=1 rules=cell>3600,repeat;soc<10,once` | change and save either; `rules` replaces the whole list, and what a rule leaves out is the usual → `ALARMS ..` |
+//! | `ALARMS do=silence` | stop the beeping for the alarms active now (the output stays), `do=test-buzzer` or `do=test-out`: try that pin for a second → `ALARMS ..` |
 //! | `HOTSPOT` | → `HOTSPOT name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
 //! | `FET chg=1 dsg=0 bal=1` | switch the BMS's charge and/or discharge FET, or its balancer (`1` on, `0` off; any may be left out) → `OK` once the BMS was sent the write, or `ERR`. `DATA` shows the result; `STATUS ... fets=1` says the BMS in reach takes the FET switches, and `bal=` in `DATA` that it takes the balancer switch too |
 //! | `HOTSPOT name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `HOTSPOT ..` |
@@ -52,15 +56,16 @@
 //! Errors come back as `ERR msg=..`.
 #![no_std]
 
+pub use bms_alarms::{Output as AlarmOutput, Rules as AlarmRules, Settings as AlarmSettings};
 pub use bms_ble::relay::{Name as RelayName, PinSource, RelayPin, RelaySettings};
 pub use bms_uart::{LinkSettings, Protocol as UartProtocol};
 pub use board_pins::{Pins, PinsUpdate};
 pub use bthome::{Key as BthomeKey, Settings as BthomeSettings};
+pub use can_bus::{Limits as CanLimits, Protocol as CanProtocol, Settings as CanSettings};
 use heapless::String;
 pub use hid_power::{OnBattery, Settings as HidSettings};
 pub use onboard_web::home::{HomeSettings, HostName, Network};
 pub use onboard_web::wifi::{HotspotSettings, Name as WifiName, Pass as WifiPass};
-pub use vesc_can::Settings as CanSettings;
 
 /// Longest line either side sends (a `DATA` line with 32 cells fits).
 pub const MAX_LINE: usize = 512;
@@ -86,6 +91,7 @@ impl Error {
     }
 }
 
+mod alarms;
 mod codec;
 mod command;
 mod display;
@@ -93,6 +99,7 @@ mod line_reader;
 pub mod log;
 mod reply;
 
+pub use alarms::{AlarmAction, AlarmsStatus, AlarmsUpdate};
 pub use codec::{DisplayAddr, decode, kind_str, parse_addr, parse_kind};
 pub use command::{
     BthomeUpdate, CanUpdate, Command, HidUpdate, HotspotUpdate, LinkUpdate, RelayUpdate, WifiUpdate,
@@ -151,6 +158,11 @@ mod tests {
             node_id: Some(42),
             kbps: Some(250),
             rate_hz: Some(20),
+            protocol: Some(CanProtocol::Inverter),
+            charge_dv: Some(560),
+            discharge_dv: Some(480),
+            charge_da: Some(500),
+            discharge_da: Some(1000),
         }));
         roundtrip_cmd(Command::Can(CanUpdate {
             node_id: Some(3),
@@ -160,6 +172,12 @@ mod tests {
         assert_eq!(Command::parse("CAN id=255"), Err(Error::BadArgument));
         assert_eq!(Command::parse("CAN hz=0"), Err(Error::BadArgument));
         assert_eq!(Command::parse("CAN on=x"), Err(Error::BadArgument));
+        assert_eq!(
+            Command::parse("CAN proto=dronecan id=126"),
+            Err(Error::BadArgument)
+        );
+        assert_eq!(Command::parse("CAN proto=lin"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("CAN chgda=9999"), Err(Error::BadArgument));
         roundtrip_cmd(Command::Pair {
             kind: BmsKind::Jbd,
             addr: A,
@@ -347,7 +365,7 @@ mod tests {
 
     #[test]
     fn pins() {
-        use board_pins::{BOARDS, Contact, Feature, Function, Wires, Wiring};
+        use board_pins::{Active, BOARDS, Buzzer, Contact, Feature, Function, Wires, Wiring};
         roundtrip_cmd(Command::Pins(PinsUpdate::default()));
         roundtrip_cmd(Command::Pins(PinsUpdate::off(Feature::Can)));
         roundtrip_cmd(Command::Pins(PinsUpdate::light(true)));
@@ -358,6 +376,8 @@ mod tests {
                 Wiring::Spi,
                 Wiring::I2c,
                 Wiring::Log,
+                Wiring::Buzzer(Buzzer::Tone),
+                Wiring::AlarmOut(Active::Low),
             ]
             .into_iter()
             .chain(Contact::all().map(|c| Wiring::Contact(Function::Discharge, c)))
@@ -377,10 +397,62 @@ mod tests {
         // What the documentation shows.
         assert!(matches!(
             Reply::parse(
-                "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 charge=off discharge=button-up:1 balancer=off light=1 restart=0"
+                "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 charge=off discharge=button-up:1 balancer=off buzzer=tone:2 alarm-out=low:3 light=1 restart=0"
             ),
             Some(Reply::Pins(_))
         ));
+    }
+
+    #[test]
+    fn alarms() {
+        let rules = |s| Some(AlarmRules::parse(s).unwrap());
+        roundtrip_cmd(Command::Alarms(AlarmsUpdate::default()));
+        roundtrip_cmd(Command::Alarms(AlarmsUpdate {
+            enabled: Some(true),
+            rules: rules("cell>3600,repeat;soc<10,once;no-data,out"),
+            action: None,
+        }));
+        // No rules left is not "keep the rules".
+        roundtrip_cmd(Command::Alarms(AlarmsUpdate {
+            rules: rules(""),
+            ..AlarmsUpdate::default()
+        }));
+        for action in [
+            AlarmAction::Silence,
+            AlarmAction::Test(AlarmOutput::Buzzer),
+            AlarmAction::Test(AlarmOutput::Out),
+        ] {
+            roundtrip_cmd(Command::Alarms(AlarmsUpdate {
+                action: Some(action),
+                ..AlarmsUpdate::default()
+            }));
+        }
+        for bad in ["on=2", "rules=soc", "rules=soc<10;", "do=ring"] {
+            let line = std::format!("ALARMS {bad}");
+            assert_eq!(Command::parse(&line), Err(Error::BadArgument), "{bad}");
+        }
+        roundtrip_reply(Reply::Alarms(AlarmsStatus::default()));
+        // What the documentation shows.
+        let documented = "ALARMS on=1 rules=cell>3600,3550,5s,repeat,out;soc<10,12,5s,once;no-data,60s,out active=0,2 ringing=1";
+        let Some(Reply::Alarms(s)) = Reply::parse(documented) else {
+            panic!("not read");
+        };
+        assert_eq!((s.active, s.settings.rules.0.len()), (0b101, 3));
+        assert_eq!(Reply::Alarms(s).to_line().trim_end(), documented);
+        assert_eq!(Reply::parse("ALARMS on=1 rules= active=8 ringing=0"), None);
+
+        // The longest there can be.
+        let longest = ["discharge>500000,500000,600s,repeat,out"; 8].join(";");
+        let status = AlarmsStatus {
+            settings: AlarmSettings {
+                enabled: true,
+                rules: AlarmRules::parse(&longest).unwrap(),
+            },
+            active: 0xFF,
+            ringing: true,
+        };
+        assert!(Reply::Alarms(status.clone()).to_line().ends_with('\n'));
+        roundtrip_reply(Reply::Alarms(status));
     }
 
     #[test]
@@ -615,8 +687,32 @@ mod tests {
             settings: CanSettings::default(),
             bus: CanBus::NoAck,
             id_conflict: true,
-            vescs: 2,
+            heard: 2,
         }));
+    }
+
+    #[test]
+    fn an_inverter_starts_only_with_its_limits() {
+        let update = |l| match Command::parse(l) {
+            Ok(Command::Can(u)) => u,
+            other => panic!("{l}: {other:?}"),
+        };
+        let start = update("CAN on=1 proto=inverter");
+        let board = CanSettings {
+            kbps: 250,
+            ..CanSettings::default()
+        };
+        assert_eq!(start.apply(board), None);
+        let limits = update("CAN on=0 chgdv=560 disdv=480 chgda=500 disda=1000");
+        let ready = start.apply(limits.apply(board).unwrap()).unwrap();
+        assert!(ready.enabled);
+        // A new protocol brings its bitrate, the same one keeps the board's.
+        assert_eq!(ready.kbps, 500);
+        let slow = CanSettings { kbps: 250, ..ready };
+        assert_eq!(start.apply(slow), Some(slow));
+        // ArduPilot is node 10, the default for a VESC.
+        let drone = update("CAN proto=dronecan").apply(slow).unwrap();
+        assert_eq!((drone.kbps, drone.node_id), (1000, 50));
     }
 
     #[test]

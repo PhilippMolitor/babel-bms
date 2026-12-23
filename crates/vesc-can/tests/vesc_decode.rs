@@ -6,7 +6,8 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use bms_core::{BatteryState, DeciCelsius};
-use vesc_can::{Counters, Frame, PacketId, Telemetry, float32_auto};
+use can_bus::{Frame, Id};
+use vesc_can::{Counters, PacketId, Telemetry, float32_auto};
 
 /// `buffer_get_float32_auto`, line by line.
 fn get_f32_auto(b: &[u8], ind: &mut usize) -> f32 {
@@ -67,11 +68,14 @@ impl Values {
     fn process(&mut self, f: &Frame) {
         let d = f.data();
         let mut ind = 0;
-        assert!(f.id < 1 << 29, "extended IDs are 29 bits");
-        let node = f.node();
+        let Id::Extended(id) = f.id else {
+            panic!("a VESC takes only extended IDs");
+        };
+        assert!(id < 1 << 29, "extended IDs are 29 bits");
+        let node = vesc_can::node(f).unwrap();
         assert!(self.node.is_none_or(|n| n == node));
         self.node = Some(node);
-        match f.packet() {
+        match vesc_can::packet(f).unwrap() {
             45 => {
                 self.v_cell_min = get_f16(d, 1e3, &mut ind);
                 self.v_cell_max = get_f16(d, 1e3, &mut ind);
@@ -240,14 +244,14 @@ fn charging_and_balancing() {
     s.current_ma = 5_000;
     s.balancing = true;
     s.balancing_cells = 0b100;
-    let frames = Telemetry::default().frames(&s, &Counters::default());
+    let frames = Telemetry { node_id: 10 }.frames(&s, &Counters::default());
     let v = decode(&frames);
     assert!(close(v.i_in, -5.0));
     assert!(close(v.v_charge, 52.34));
     assert!(v.is_charging && v.is_balancing);
     let bal = frames
         .iter()
-        .find(|f| f.packet() == PacketId::BmsBal as u8)
+        .find(|f| vesc_can::packet(f) == Some(PacketId::BmsBal as u8))
         .unwrap();
     assert_eq!(bal.data(), &[14, 0, 0, 0, 0, 0, 0, 0b100]);
 }
@@ -256,21 +260,21 @@ fn charging_and_balancing() {
 fn charge_not_allowed_on_fault_or_open_fet() {
     let mut s = pack();
     s.faults.cell_overvoltage = true;
-    assert!(!decode(&Telemetry::default().frames(&s, &Counters::default())).is_charge_allowed);
+    assert!(!decode(&Telemetry { node_id: 10 }.frames(&s, &Counters::default())).is_charge_allowed);
     let mut s = pack();
     s.charge_fet_on = false;
-    assert!(!decode(&Telemetry::default().frames(&s, &Counters::default())).is_charge_allowed);
+    assert!(!decode(&Telemetry { node_id: 10 }.frames(&s, &Counters::default())).is_charge_allowed);
 }
 
 #[test]
 fn no_limit_frame_without_cells() {
     let mut s = pack();
     s.cell_mv.clear();
-    let frames = Telemetry::default().frames(&s, &Counters::default());
+    let frames = Telemetry { node_id: 10 }.frames(&s, &Counters::default());
     assert!(
         !frames
             .iter()
-            .any(|f| f.packet() == PacketId::BmsSocSohTempStat as u8)
+            .any(|f| vesc_can::packet(f) == Some(PacketId::BmsSocSohTempStat as u8))
     );
     assert!(!decode(&frames).got_stat);
 }
@@ -286,7 +290,7 @@ fn max_pack_fits() {
     for _ in 0..bms_core::MAX_TEMPS {
         s.temperatures.push(DeciCelsius(250)).unwrap();
     }
-    let frames = Telemetry::default().frames(&s, &Counters::default());
+    let frames = Telemetry { node_id: 10 }.frames(&s, &Counters::default());
     // 3 + 11 cell + 1 bal + 3 temp + 1 stat + 2 totals
     assert_eq!(frames.len(), 21);
     let v = decode(&frames);
@@ -308,7 +312,7 @@ fn counters_integrate() {
     assert!(close(c.wh_dis_total, 500.0));
     assert!(close(c.ah_chg_total, 2.0));
     assert!(close(c.wh_chg_total, 100.0));
-    let v = decode(&Telemetry::default().frames(&s, &c));
+    let v = decode(&Telemetry { node_id: 10 }.frames(&s, &c));
     assert!(close(v.ah_cnt, 8.0) && close(v.wh_cnt, 400.0));
     assert!(close(v.ah_dis_total, 10.0) && close(v.ah_chg_total, 2.0));
     assert!(close(v.wh_dis_total, 500.0) && close(v.wh_chg_total, 100.0));
@@ -317,40 +321,22 @@ fn counters_integrate() {
 #[test]
 fn answers_pings() {
     let t = Telemetry { node_id: 7 };
-    let ping = Frame::new(PacketId::Ping.can_id(7), &[3]);
+    let ping = Frame::extended(PacketId::Ping.can_id(7), &[3]);
     let pong = t.reply(&ping).unwrap();
-    assert_eq!(pong.id, PacketId::Pong.can_id(3));
+    assert_eq!(pong.id, Id::Extended(PacketId::Pong.can_id(3)));
     assert_eq!(pong.data(), &[7, vesc_can::HW_TYPE_VESC_BMS]);
     assert!(
-        t.reply(&Frame::new(PacketId::Ping.can_id(8), &[3]))
+        t.reply(&Frame::extended(PacketId::Ping.can_id(8), &[3]))
             .is_none()
     );
 }
 
 #[test]
-fn picks_free_node_id() {
-    let mut seen = vesc_can::SeenNodes::default();
-    seen.record(&Frame::new(PacketId::Status.can_id(10), &[]));
-    seen.record(&Frame::new(PacketId::Status.can_id(11), &[]));
-    assert_eq!(seen.free_id(10), 12);
-    assert_eq!(seen.free_id(5), 5);
-}
-
-#[test]
-fn settings_roundtrip() {
-    use vesc_can::Settings;
-    let s = Settings {
-        enabled: false,
-        node_id: 42,
-        kbps: 250,
-        rate_hz: 20,
-    };
-    assert_eq!(Settings::from_bytes(&s.to_bytes()), Some(s));
-    assert_eq!(Settings::from_bytes(&[0xFF; 8]), None);
-    let mut b = s.to_bytes();
-    b[3] ^= 1;
-    assert_eq!(Settings::from_bytes(&b), None);
-    assert!(Settings::default().is_valid());
-    assert!(!Settings { kbps: 300, ..s }.is_valid());
-    assert!(!Settings { node_id: 255, ..s }.is_valid());
+fn knows_a_controller_by_its_status() {
+    let from = |packet: u32, id| Frame::extended(packet << 8 | id, &[0; 8]);
+    assert_eq!(vesc_can::controller(&from(9, 3)), Some(3));
+    assert_eq!(vesc_can::controller(&from(58, 4)), Some(4));
+    // Another BMS, and an inverter.
+    assert_eq!(vesc_can::controller(&from(38, 3)), None);
+    assert_eq!(vesc_can::controller(&Frame::standard(0x305, &[0; 8])), None);
 }

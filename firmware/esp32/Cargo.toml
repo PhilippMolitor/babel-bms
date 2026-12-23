@@ -2,7 +2,7 @@
 name = "babel-bms"
 version = "0.1.0"
 edition = "2024"
-description = "BabelBMS firmware for the ESP32-S3 and ESP32-C3: any BMS as a USB battery and a VESC BMS on CAN"
+description = "BabelBMS firmware for the ESP32-S3 and ESP32-C3: any BMS as a USB battery and on CAN"
 license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 
@@ -46,6 +46,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+bms-alarms = { path = "../../crates/bms-alarms", features = ["defmt"] }
 bms-ant = { path = "../../crates/bms-ant", features = ["defmt"] }
 bms-ble = { path = "../../crates/bms-ble", features = ["defmt"] }
 bms-console = { path = "../../crates/bms-console", features = ["defmt"] }
@@ -58,7 +59,10 @@ bms-switches = { path = "../../crates/bms-switches", features = ["defmt"] }
 bms-uart = { path = "../../crates/bms-uart", features = ["defmt"] }
 board-pins = { path = "../../crates/board-pins", features = ["defmt"] }
 bthome = { path = "../../crates/bthome", features = ["defmt"] }
+can-bus = { path = "../../crates/can-bus", features = ["defmt"] }
+dronecan-battery = { path = "../../crates/dronecan-battery", features = ["defmt"] }
 hid-power = { path = "../../crates/hid-power", features = ["defmt"] }
+inverter-can = { path = "../../crates/inverter-can", features = ["defmt"] }
 onboard-web = { path = "../../crates/onboard-web", features = ["defmt"] }
 status-light = { path = "../../crates/status-light", features = ["defmt"] }
 vesc-can = { path = "../../crates/vesc-can", features = ["defmt"] }

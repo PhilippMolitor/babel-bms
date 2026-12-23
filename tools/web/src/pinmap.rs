@@ -147,7 +147,7 @@ fn wire_label(f: Feature, wire: &str) -> String {
                 wire.into()
             }
         }
-        Feature::Switch(_) => f.name().into(),
+        Feature::Switch(_) | Feature::Buzzer | Feature::AlarmOut => f.name().into(),
         _ => format!("{} {wire}", f.name()),
     }
 }

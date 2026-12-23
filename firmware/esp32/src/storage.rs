@@ -2,7 +2,7 @@
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
 //! Settings (the paired BMS, the pins, the CAN, hotspot, home WiFi, link, battery,
-//! Bluetooth passthrough, Home Assistant and display settings) live in the `nvs` data
+//! Bluetooth passthrough, Home Assistant, display and alarm settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
 //! from offset 0 up to the end of the `web` partition, and updates over WiFi
@@ -11,6 +11,7 @@
 //! saved".
 
 use crate::log::{info, warn};
+use bms_alarms::Settings as AlarmSettings;
 use bms_ble::Pairing;
 use bms_ble::relay::RelaySettings;
 use bms_console::Pins;
@@ -18,6 +19,7 @@ use bms_display::Layout as DisplayLayout;
 use bms_display::panel::PanelSettings;
 use bms_uart::LinkSettings;
 use bthome::Settings as BthomeSettings;
+use can_bus::Settings as CanSettings;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use esp_bootloader_esp_idf::ota::OtaImageState;
@@ -34,7 +36,6 @@ use onboard_web::home::HomeSettings;
 use onboard_web::update::{Layout, TABLE_LEN, TABLE_OFFSET};
 use onboard_web::wifi::HotspotSettings;
 use onboard_web::{SECTOR as SECTOR_LEN, boots, words};
-use vesc_can::Settings as CanSettings;
 
 /// The settings store, shared by the BLE, CAN and console tasks.
 pub static STORAGE: Mutex<CriticalSectionRawMutex, Option<Storage>> = Mutex::new(None);
@@ -76,6 +77,8 @@ enum Record {
     Home = 12,
     /// The Home Assistant broadcast (`bthome`).
     Bthome = 13,
+    /// The alarm rules (`bms_alarms::Settings`).
+    Alarms = 14,
 }
 
 /// Sectors in `nvs`, on every board (`partitions.csv`).
@@ -477,6 +480,23 @@ impl Storage {
         let ok = self.write(Record::Layout, &layout.to_bytes(size));
         if ok {
             info!("display layout saved");
+        }
+        ok
+    }
+
+    pub fn load_alarms(&mut self) -> AlarmSettings {
+        self.read::<{ AlarmSettings::LEN }>(Record::Alarms)
+            .and_then(|b| AlarmSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_alarms(&mut self, s: &AlarmSettings) -> bool {
+        if self.load_alarms() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Alarms, &s.to_bytes());
+        if ok {
+            info!("alarms saved");
         }
         ok
     }

@@ -128,13 +128,13 @@ dependencies = [
  "bms-display",
  "board-pins",
  "bthome",
+ "can-bus",
  "console_error_panic_hook",
  "gloo-timers",
  "js-sys",
  "leptos",
  "serde",
  "serde_json",
- "vesc-can",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -171,6 +171,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-alarms"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "heapless",
+]
+
+[[package]]
 name = "bms-ant"
 version = "0.1.0"
 dependencies = [
@@ -195,16 +203,17 @@ dependencies = [
 name = "bms-console"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-ble",
  "bms-core",
  "bms-display",
  "bms-uart",
  "board-pins",
  "bthome",
+ "can-bus",
  "heapless",
  "hid-power",
  "onboard-web",
- "vesc-can",
 ]
 
 [[package]]
@@ -272,6 +281,7 @@ dependencies = [
 name = "board-pins"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-display",
  "bms-switches",
  "status-light",
@@ -311,6 +321,10 @@ name = "camino"
 version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbbad30e4b4c14a39e3cc8aed085a12a327257c316619c93581e017bc52be591"
+
+[[package]]
+name = "can-bus"
+version = "0.1.0"
 
 [[package]]
 name = "ccm"
@@ -1961,14 +1975,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vesc-can"
-version = "0.1.0"
-dependencies = [
- "bms-core",
- "heapless",
-]
 
 [[package]]
 name = "walkdir"
