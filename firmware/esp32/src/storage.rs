@@ -28,7 +28,7 @@ use hid_power::Settings as HidSettings;
 use onboard_web::crc32::Crc32;
 use onboard_web::update::{Layout, TABLE_LEN, TABLE_OFFSET};
 use onboard_web::wifi::WifiSettings;
-use onboard_web::{SECTOR as SECTOR_LEN, boots};
+use onboard_web::{SECTOR as SECTOR_LEN, boots, words};
 use vesc_can::Settings as CanSettings;
 
 /// The settings store, shared by the BLE, CAN and console tasks.
@@ -101,13 +101,23 @@ impl Storage {
     /// Writes `data` at the start of the record's sector (erasing it first).
     fn write(&mut self, r: Record, data: &[u8]) -> bool {
         let addr = r as u32 * SECTOR;
-        let ok = self.region().is_some_and(|mut region| {
-            region.erase(addr, addr + SECTOR).is_ok() && region.write(addr, data).is_ok()
-        });
-        if !ok {
-            warn!("flash write failed");
+        // Records have any length, flash takes only whole words.
+        let (whole, last) = words::split(data);
+        let Some(mut region) = self.region() else {
+            warn!("flash write failed: no nvs partition");
+            return false;
+        };
+        let result = region
+            .erase(addr, addr + SECTOR)
+            .and_then(|()| region.write(addr, whole))
+            .and_then(|()| match last {
+                Some(word) => region.write(addr + whole.len() as u32, &word),
+                None => Ok(()),
+            });
+        if let Err(e) = result {
+            warn!("flash write failed: {}", e);
         }
-        ok
+        result.is_ok()
     }
 
     fn erase(&mut self, r: Record) {
