@@ -175,9 +175,9 @@ fn look(board: &Board, pins: &Pins, draft: Option<&Draft>, gpio: u8) -> (Look, S
 fn about(board: &Board, pins: &Pins, draft: Option<&Draft>, gpio: u8) -> (String, String) {
     let (look, tag) = look(board, pins, draft, gpio);
     let title = match look {
-        Look::Mine | Look::Used => format!("GPIO{gpio} · {tag}"),
-        Look::Reserved => format!("GPIO{gpio} · not available"),
-        Look::Free | Look::Care => format!("GPIO{gpio} · free"),
+        Look::Mine | Look::Used => format!("GPIO{gpio}, {tag}"),
+        Look::Reserved => format!("GPIO{gpio} can't be used"),
+        Look::Free | Look::Care => format!("GPIO{gpio} is free"),
     };
     const CAN_DO: &str = "Can do CAN, UART, SPI and I²C.";
     let text = match board.rule(gpio) {
@@ -301,10 +301,10 @@ pub(crate) fn PinMap(
     let role = move || draft.get().and_then(|d| d.role());
     view! {
         <div class="side">
-            <h2>{move || if draft.with(Option::is_some) { "Pick a pin" } else { "Pins" }}</h2>
-            <p class="side-hint" class:pick=move || role().is_some()>
-                {move || role().map_or("What each pin is used for.".to_string(), |r| format!("{}: choose any free pin.", r.name))}
-            </p>
+            <h2>{move || if draft.with(Option::is_some) { "Pick a pin" } else { "Pins in use" }}</h2>
+            {move || role().map(|r| view! {
+                <p class="side-hint">{format!("Choose a free pin for {}", r.name)}</p>
+            })}
             <div class="map">
                 <div class="pcb"></div>
                 <div class="usb" class:bottom=board.usb == UsbEnd::Bottom>"USB"</div>
@@ -327,11 +327,13 @@ pub(crate) fn PinMap(
             })}
             <div class="about" aria-live="polite">
                 {move || {
-                    let (title, text) = seen.get().map_or(
-                        ("Tap a pin".into(), "See what it can do and what uses it.".into()),
-                        |g| about(board, &pins(), draft.get().as_ref(), g),
-                    );
-                    view! { <b>{title}</b><br />{text} }
+                    seen.get().map_or_else(
+                        || view! { "Tap a pin to see what it can do." }.into_any(),
+                        |g| {
+                            let (title, text) = about(board, &pins(), draft.get().as_ref(), g);
+                            view! { <b>{title}</b><br />{text} }.into_any()
+                        },
+                    )
                 }}
             </div>
             <div class="key" aria-hidden="true">

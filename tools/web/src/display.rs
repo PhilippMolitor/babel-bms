@@ -7,6 +7,7 @@ use board_pins::{Feature, Wiring};
 use leptos::prelude::*;
 
 use crate::editor::Editor;
+use crate::number::typed_up_to;
 use crate::pinmap::Draft;
 use crate::screen::state_text;
 use crate::setup::{Actions, Ctx, Info, RESTARTS, Slots, pin_list};
@@ -25,18 +26,20 @@ pub(crate) fn wiring_for(panel: Option<&Panel>, saved: Option<Wiring>) -> Wiring
 
 pub(crate) fn display_info(ui: Ui) -> Info {
     if pin_list(ui, Feature::Display).is_none() {
-        return Info::Off("A small OLED or color LCD that shows your pack. 2 to 6 pins.".into());
+        return Info::Off(
+            "Shows your pack on a small OLED or color LCD. Needs 2 to 6 pins.".into(),
+        );
     }
     let Some(panel) = ui.screen.panel() else {
         return Info::On(Tone::Warn, "Choose which display it is".into());
     };
     // Between saving its pins and the restart, the board still has none.
     if ui.restarting.get() {
-        return Info::On(Tone::Busy, format!("Restarting · {}", panel.name));
+        return Info::On(Tone::Busy, format!("Restarting, {}", panel.name));
     }
     let state = ui.screen.status.with(|s| s.as_ref().map(|s| s.state));
     let (tone, title, _) = state_text(state.unwrap_or(DisplayState::Off));
-    Info::On(tone, format!("{title} · {}", panel.name))
+    Info::On(tone, format!("{title}, {}", panel.name))
 }
 
 /// The two halves of the tab.
@@ -145,7 +148,7 @@ pub(crate) fn DisplayForm(ctx: Ctx, views: Views) -> impl IntoView {
         {move || panel.get().map(|p| view! {
             {(!p.color).then(|| view! {
                 <h3>"Connection"</h3>
-                <p class="hint">"Four pins on the module: I²C. Six or more: SPI."</p>
+                <p class="hint">"A module with four pins uses I²C, one with six or more uses SPI."</p>
                 <div class="segmented" role="group" aria-label="Display connection">
                     {segment(Wiring::I2c, "I²C")}
                     {segment(Wiring::Spi, "SPI")}
@@ -186,6 +189,9 @@ pub(crate) fn DisplayForm(ctx: Ctx, views: Views) -> impl IntoView {
         </div>
     }
 }
+
+/// The board turns the offset together with the picture.
+const OFFSET_HINT: &str = "For the display before it is turned";
 
 /// `auto`, on or off, as a select has it.
 fn from_choice(v: &str) -> Option<bool> {
@@ -270,7 +276,7 @@ fn PanelFields(ui: Ui, panel: &'static Panel) -> impl IntoView {
             </label>
         </div>
         <details class="osd-more">
-            <summary>"Wrong colors, a shifted picture, or nothing at all?"</summary>
+            <summary>"Fix wrong colors or a shifted picture"</summary>
             <p class="hint">{icon("info")}"Modules sold under the same name differ. The usual settings of this display are the automatic ones."</p>
             <div class="fields">
                 {choice("Inverted colors", ["Automatic", "No", "Yes"], |s| s.invert,
@@ -282,13 +288,15 @@ fn PanelFields(ui: Ui, panel: &'static Panel) -> impl IntoView {
                         <span>"First column"</span>
                         <input type="number" class="num" min="0" max="255" placeholder="auto"
                             prop:value=move || settings.with(|s| s.offset.map(|o| o.0.to_string())).unwrap_or_default()
-                            on:change=move |ev| offset(event_target_value(&ev).parse().ok(), None) />
+                            on:change=move |ev| offset(typed_up_to(&ev, u8::MAX), None) />
+                        <small>{OFFSET_HINT}</small>
                     </label>
                     <label class="field">
                         <span>"First row"</span>
                         <input type="number" class="num" min="0" max="255" placeholder="auto"
                             prop:value=move || settings.with(|s| s.offset.map(|o| o.1.to_string())).unwrap_or_default()
-                            on:change=move |ev| offset(None, event_target_value(&ev).parse().ok()) />
+                            on:change=move |ev| offset(None, typed_up_to(&ev, u8::MAX)) />
+                        <small>{OFFSET_HINT}</small>
                     </label>
                 })}
                 <label class="field">
@@ -296,7 +304,7 @@ fn PanelFields(ui: Ui, panel: &'static Panel) -> impl IntoView {
                     <input type="number" class="num" min="1" max=PanelSettings::MAX_MHZ.to_string() placeholder=panel.mhz.to_string()
                         prop:value=move || settings.with(|s| if s.mhz > 0 { s.mhz.to_string() } else { String::new() })
                         on:change=move |ev| set(DisplayUpdate {
-                            mhz: Some(event_target_value(&ev).parse().unwrap_or(0).min(PanelSettings::MAX_MHZ)),
+                            mhz: Some(typed_up_to(&ev, PanelSettings::MAX_MHZ).unwrap_or(0)),
                             ..none()
                         }) />
                     <small>"Lower it if the picture flickers"</small>

@@ -311,15 +311,15 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
                             </button>
                             {move || (state.get() == FwUi::Idle).then(|| view! {
                                 <span class="hint">
-                                    "New board, or it doesn't answer? Hold BOOT while you plug it in, release it, "
+                                    "If the board is new or doesn't answer, hold BOOT while you plug it in, release it, "
                                     "then click Install and pick “USB JTAG/serial debug unit” (or “ESP32-S3”)."
                                 </span>
                             })}
                         </div>
                         {move || (!matches!(state.get(), FwUi::Busy(_))).then(|| view! {
                             <p class="hint">
-                                "Board not in the list? "
-                                <button class="link-btn" on:click=move |_| install(true)>"Show every serial port"</button>
+                                "If the board isn't in the list, "
+                                <button class="link-btn" on:click=move |_| install(true)>"show every serial port"</button>
                                 " and pick the one that appeared when you plugged it in."
                             </p>
                         })}

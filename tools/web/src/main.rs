@@ -18,7 +18,7 @@
 //! `settings` (the tabs under the battery card), `setup` (the features and
 //! their panels), `header` (the pack at a glance in the top bar), `pinmap`
 //! (choosing pins on a drawing of the board), `usb`
-//! (the USB IDs the port picker lists), and one per panel: `live`, `pairing`,
+//! (the USB IDs the port picker lists), and `number` (number fields), and one per panel: `live`, `pairing`,
 //! `link` (UART), `computer`, `can`, `relay`, `onboard`, `firmware`, `logs`,
 //! `display` (with `editor`, the layout editor, and `screen`, which keeps the
 //! layout in step with the board).
@@ -34,6 +34,7 @@ mod header;
 mod link;
 mod live;
 mod logs;
+mod number;
 mod onboard;
 mod pairing;
 mod pinmap;
@@ -45,6 +46,8 @@ mod state;
 mod usb;
 mod view;
 
+use std::time::Duration;
+
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -54,7 +57,7 @@ use crate::header::{PackGlance, UpdateLink};
 use crate::live::LiveData;
 use crate::screen::Screen;
 use crate::settings::{Settings, Tab};
-use crate::state::{Conn, PairUi, Ui};
+use crate::state::{Conn, PairUi, Ui, now};
 use crate::view::{github_mark, icon, logo};
 
 /// Where the source lives; `build.rs` names the repository the page was built from.
@@ -80,6 +83,8 @@ fn App() -> impl IntoView {
         scanning: RwSignal::new(false),
         pair: RwSignal::new(PairUi::None),
         data: RwSignal::new(None),
+        read_at: RwSignal::new(None),
+        clock: RwSignal::new(now()),
         can: RwSignal::new(None),
         wifi: RwSignal::new(None),
         link: RwSignal::new(None),
@@ -92,6 +97,10 @@ fn App() -> impl IntoView {
         logs: RwSignal::new(Vec::new()),
         onboard: RwSignal::new(false),
     };
+    if let Ok(tick) = set_interval_with_handle(move || ui.clock.set(now()), Duration::from_secs(1))
+    {
+        on_cleanup(move || tick.clear());
+    }
     let index = RwSignal::new(None::<Result<Index, String>>);
     spawn_local(async move {
         let onboard = onboard_info().await.is_string();
@@ -239,10 +248,10 @@ fn App() -> impl IntoView {
                                 {icon("plug")}
                                 {if busy { "Connecting…" } else { "Connect board" }}
                             </button>
-                            <p class="hint">"The browser lists USB devices: pick “BabelBMS Battery”."</p>
+                            <p class="hint">"In the browser's list, pick “BabelBMS Battery”."</p>
                             <p class="hint">
-                                "No computer at hand? Press the board's RESET button three times in a row, "
-                                "then join its WiFi “BabelBMS-…” with a phone: the board serves this page itself."
+                                "To use a phone instead, press the board's RESET button three times in a row "
+                                "and join its WiFi “BabelBMS-…”. The board then serves this page itself."
                             </p>
                         </div>
                     }.into_any()
@@ -256,7 +265,6 @@ fn App() -> impl IntoView {
         </main>
 
         <footer class="footer">
-            <span>"BabelBMS: JBD, JK, Daly and ANT battery data for your computer and your VESC."</span>
             <BuildInfo />
         </footer>
     }

@@ -4,6 +4,7 @@
 use bms_console::{Command, HidSettings, HidUpdate, OnBattery};
 use leptos::prelude::*;
 
+use crate::number::NumberField;
 use crate::setup::{Actions, Ctx, Info, RESTARTS};
 use crate::state::Ui;
 use crate::view::Tone;
@@ -165,6 +166,7 @@ pub(crate) fn ComputerForm(ctx: Ctx) -> impl IntoView {
             Ok(())
         });
     };
+    let (warning_ok, shutdown_ok) = (RwSignal::new(true), RwSignal::new(true));
     let mode = move || draft.get().on_battery;
     view! {
         <p class="hint">
@@ -195,46 +197,34 @@ pub(crate) fn ComputerForm(ctx: Ctx) -> impl IntoView {
             }).collect_view()}
         </fieldset>
         <div class="fields" hidden=move || mode() == OnBattery::Never>
-            <label class="field">
-                <span>"Low battery at"</span>
-                <input
-                    type="number"
-                    class="num"
-                    min="2"
-                    max=HidSettings::MAX_WARNING.to_string()
-                    prop:value=move || draft.get().warning_percent.to_string()
-                    on:change=move |ev| {
-                        if let Ok(v) = event_target_value(&ev).parse::<u8>() {
-                            edit(&|s| set_warning(s, v));
-                        }
-                    }
-                />
-                <small>{move || if mode() == OnBattery::WhenLow {
-                    "Percent. The computer warns and runs on battery from here."
+            <NumberField
+                label="Low battery at (%)"
+                hint=Signal::derive(move || if mode() == OnBattery::WhenLow {
+                    "The computer warns and runs on battery from here.".to_string()
                 } else {
-                    "Percent. The computer warns from here."
-                }}</small>
-            </label>
-            <label class="field">
-                <span>"Shut down at"</span>
-                <input
-                    type="number"
-                    class="num"
-                    min="1"
-                    max=(HidSettings::MAX_WARNING - 1).to_string()
-                    prop:value=move || draft.get().shutdown_percent.to_string()
-                    on:change=move |ev| {
-                        if let Ok(v) = event_target_value(&ev).parse::<u8>() {
-                            edit(&|s| set_shutdown(s, v));
-                        }
-                    }
-                />
-                <small>"Percent. The board asks the computer to shut down."</small>
-            </label>
+                    "The computer warns from here.".to_string()
+                })
+                min=2
+                max=HidSettings::MAX_WARNING
+                value=Signal::derive(move || draft.get().warning_percent)
+                set=move |v| edit(&|s| set_warning(s, v))
+                valid=warning_ok
+            />
+            <NumberField
+                label="Shut down at (%)"
+                hint="The board asks the computer to shut down.".to_string()
+                min=1
+                max=HidSettings::MAX_WARNING - 1
+                value=Signal::derive(move || draft.get().shutdown_percent)
+                set=move |v| edit(&|s| set_shutdown(s, v))
+                valid=shutdown_ok
+            />
         </div>
         <Actions
             ctx=ctx
             on=on
+            // The levels are hidden, and unused, with "Never".
+            ready=Signal::derive(move || mode() == OnBattery::Never || (warning_ok.get() && shutdown_ok.get()))
             save=move |()| save(true)
             off=move |()| save(false)
             note=Signal::derive(move || if on.get() { "" } else { RESTARTS })

@@ -4,6 +4,7 @@ use bms_console::{CanBus, CanSettings, CanUpdate, Command};
 use board_pins::Feature;
 use leptos::prelude::*;
 
+use crate::number::NumberField;
 use crate::setup::{Actions, Ctx, Info, RESTARTS, Slots, pin_list};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
@@ -33,16 +34,16 @@ pub(crate) fn bus_state(b: CanBus) -> (Tone, &'static str, &'static str) {
 pub(crate) fn can_info(ui: Ui) -> Info {
     let on = ui.can.get().filter(|c| c.settings.enabled);
     let Some((c, pins)) = on.zip(pin_list(ui, Feature::Can)) else {
-        return Info::Off("Acts as a VESC BMS on the CAN bus. 2 pins.".into());
+        return Info::Off("Sends the battery data to your VESC over CAN. Needs 2 pins.".into());
     };
     if c.id_conflict {
         return Info::On(
             Tone::Bad,
-            format!("Node ID {} is taken · {pins}", c.settings.node_id),
+            format!("Node ID {} is taken ({pins})", c.settings.node_id),
         );
     }
     let (tone, title, _) = bus_state(c.bus);
-    Info::On(tone, format!("{title} · {pins}"))
+    Info::On(tone, format!("{title} ({pins})"))
 }
 
 #[component]
@@ -60,6 +61,7 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
             draft.set(CanSettings { enabled: true, ..s });
         }
     });
+    let (id_ok, rate_ok) = (RwSignal::new(true), RwSignal::new(true));
     let edit = move |f: &dyn Fn(&mut CanSettings)| draft.update(|d| f(d));
     let save = move |()| {
         let d = draft.get_untracked();
@@ -114,43 +116,29 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                 </select>
                 <small>"VESC Tool default: 500"</small>
             </label>
-            <label class="field">
-                <span>"Node ID"</span>
-                <input
-                    type="number"
-                    class="num"
-                    min="0"
-                    max="254"
-                    prop:value=move || draft.get().node_id.to_string()
-                    on:change=move |ev| {
-                        if let Ok(id) = event_target_value(&ev).parse::<u8>() {
-                            edit(&|s| s.node_id = id.min(254));
-                        }
-                    }
-                />
-                <small>"Unique on the bus"</small>
-            </label>
-            <label class="field">
-                <span>"Updates per second"</span>
-                <input
-                    type="number"
-                    class="num"
-                    min="1"
-                    max=CanSettings::MAX_RATE_HZ.to_string()
-                    prop:value=move || draft.get().rate_hz.to_string()
-                    on:change=move |ev| {
-                        if let Ok(hz) = event_target_value(&ev).parse::<u8>() {
-                            edit(&|s| s.rate_hz = hz.clamp(1, CanSettings::MAX_RATE_HZ));
-                        }
-                    }
-                />
-                <small>{format!("1 to {}", CanSettings::MAX_RATE_HZ)}</small>
-            </label>
+            <NumberField
+                label="Node ID"
+                hint="Unique on the bus".to_string()
+                min=0
+                max=254
+                value=Signal::derive(move || draft.get().node_id)
+                set=move |id| edit(&|s| s.node_id = id)
+                valid=id_ok
+            />
+            <NumberField
+                label="Updates per second"
+                hint=format!("1 to {}", CanSettings::MAX_RATE_HZ)
+                min=1
+                max=CanSettings::MAX_RATE_HZ
+                value=Signal::derive(move || draft.get().rate_hz)
+                set=move |hz| edit(&|s| s.rate_hz = hz)
+                valid=rate_ok
+            />
         </div>
         <Actions
             ctx=ctx
             on=on
-            ready=Signal::derive(move || ctx.pins_ready())
+            ready=Signal::derive(move || ctx.pins_ready() && id_ok.get() && rate_ok.get())
             save=save
             off=move |()| ctx.turn_off(Feature::Can)
             note=Signal::derive(move || if ctx.pins_changed() || !on.get() { RESTARTS } else { "" })

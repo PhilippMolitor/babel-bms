@@ -4,22 +4,17 @@
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
-use std::time::Duration;
 
-use bms_console::LinkState;
 use bms_core::BatteryState;
 use leptos::prelude::*;
 
 use crate::firmware::{Index, default_release};
 use crate::settings::Tab;
-use crate::state::{Conn, Ui};
+use crate::state::{Conn, FRESH_MS, Ui};
 use crate::view::{icon, soc_tone};
 
 /// How far back the graph reaches.
 const SPAN_MS: f64 = 120_000.0;
-/// The board sends a reading a second. After this long without one the
-/// figures are old, so they go away, and the graph has a gap.
-const FRESH_MS: f64 = 5_000.0;
 /// The graph's size in pixels.
 const W: f64 = 112.0;
 const H: f64 = 24.0;
@@ -51,10 +46,6 @@ impl Trend {
         while self.0.front().is_some_and(|&(t, _)| at - t > SPAN_MS) {
             self.0.pop_front();
         }
-    }
-
-    fn is_fresh(&self, now: f64) -> bool {
-        self.0.back().is_some_and(|&(t, _)| now - t < FRESH_MS)
     }
 
     /// Draws the readings with the newest at the right edge: above the zero
@@ -110,33 +101,21 @@ fn power_label(s: &BatteryState) -> String {
     format!("{:.0} W{way}", watts(s).abs())
 }
 
-fn now() -> f64 {
-    js_sys::Date::now()
-}
-
 /// Charge and power of the connected pack, as a link to the battery card.
 /// Shows nothing rather than old figures.
 #[component]
 pub(crate) fn PackGlance(ui: Ui) -> impl IntoView {
     let trend = RwSignal::new(Trend::default());
-    Effect::new(move || {
-        ui.data.with(|d| match d {
-            Some(s) => trend.update(|t| t.push(now(), watts(s))),
-            // Another board or another pack.
-            None => trend.set(Trend::default()),
-        });
+    Effect::new(move || match ui.read_at.get() {
+        Some(at) => ui.data.with_untracked(|d| {
+            if let Some(s) = d {
+                trend.update(|t| t.push(at, watts(s)));
+            }
+        }),
+        // Another board or another pack.
+        None => trend.set(Trend::default()),
     });
-    // Nothing arrives to say that readings stopped.
-    let clock = RwSignal::new(now());
-    if let Ok(tick) = set_interval_with_handle(move || clock.set(now()), Duration::from_secs(1)) {
-        on_cleanup(move || tick.clear());
-    }
-    let live = Memo::new(move |_| {
-        let linked = ui
-            .status
-            .with(|s| s.as_ref().is_some_and(|s| s.state == LinkState::Connected));
-        linked && trend.with(|t| t.is_fresh(clock.get()))
-    });
+    let live = Memo::new(move |_| ui.is_live());
     view! {
         <Show when=move || live.get()>
             {move || ui.data.get().map(|s| {
@@ -219,14 +198,6 @@ mod tests {
     fn keeps_two_minutes() {
         let t = trend(&[(0.0, 1.0), (1_000.0, 2.0), (SPAN_MS + 500.0, 3.0)]);
         assert_eq!(t.0.len(), 2);
-    }
-
-    #[test]
-    fn old_readings_are_not_live() {
-        let t = trend(&[(1_000.0, 5.0)]);
-        assert!(t.is_fresh(2_000.0));
-        assert!(!t.is_fresh(1_000.0 + FRESH_MS));
-        assert!(!Trend::default().is_fresh(0.0));
     }
 
     #[test]
