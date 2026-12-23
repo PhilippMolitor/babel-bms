@@ -80,8 +80,6 @@ JK support covers the JK02 protocol: firmware 10.x (24S layout) and 11.x or newe
 
 Every feature is off on a new board. `PINS` (`crates/board-pins`, `firmware/esp32/src/pins.rs`) says which pins CAN, the wired UART and the debug log use; a feature without pins doesn't run. The board checks each change (no pin twice, none the board needs itself), saves it, and restarts by itself when a running driver would have to move: esp-hal gives each pin away once, at start. Changes that need no restart, such as switching a feature off, apply at once.
 
-A board that was set up before pins could be chosen has no pin record. At its first start the firmware writes one from what it finds: CAN and UART on their old pins if they were in use, and the computer battery and phone app link as they were, if any setting was ever saved (`firmware/esp32/src/storage.rs`). An erased board gets everything off.
-
 ## VESC CAN
 
 The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages, current, Ah/Wh counters, balancing, temperatures, SOC/SOH and charge state) and answers pings, so VESC Tool lists it as a BMS. The setup app shows the bus state (sending, no acknowledgement, bus-off), the VESCs heard and node ID conflicts. Details are in `crates/vesc-can/src/lib.rs`.

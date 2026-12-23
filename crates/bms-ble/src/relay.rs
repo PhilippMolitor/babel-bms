@@ -126,15 +126,6 @@ pub struct RelaySettings {
 }
 
 impl RelaySettings {
-    /// What a board without saved settings did before the passthrough became
-    /// opt-in. A board set up back then keeps it.
-    pub fn earlier_default() -> Self {
-        Self {
-            enabled: true,
-            ..Self::default()
-        }
-    }
-
     /// Bytes in flash (a multiple of 4: flash writes whole words).
     pub const LEN: usize = 36;
     const NAME_AT: usize = 6;
@@ -285,8 +276,6 @@ mod tests {
     #[test]
     fn the_passthrough_is_opt_in() {
         assert!(!RelaySettings::default().enabled);
-        // Boards set up when it wasn't keep it.
-        assert!(RelaySettings::earlier_default().enabled);
     }
 
     #[test]

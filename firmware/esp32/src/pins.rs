@@ -28,7 +28,7 @@ static UPDATES: Channel<CriticalSectionRawMutex, PinsUpdate, 2> = Channel::new()
 /// Reads the pins from flash, before anything takes one.
 pub async fn load() -> Pins {
     let pins = match STORAGE.lock().await.as_mut() {
-        Some(s) => s.load_pins(&BOARD),
+        Some(s) => s.load_pins(),
         // Nothing can be saved: nothing is switched on either.
         None => Pins::default(),
     };
