@@ -5,7 +5,7 @@ use bms_console::{Command, HidSettings, HidUpdate, OnBattery};
 use leptos::prelude::*;
 
 use crate::number::NumberField;
-use crate::setup::{Actions, Ctx, Info, RESTARTS};
+use crate::setup::{Actions, Ctx, Info, Power};
 use crate::state::Ui;
 use crate::view::Tone;
 
@@ -123,7 +123,43 @@ pub(crate) fn computer_info(ui: Ui) -> Info {
             let (tone, title, detail) = shown_state(h.active, h.settings.enabled);
             Info::On(tone, format!("{title}. {detail}"))
         }
-        _ => Info::Off("Shows the pack as a battery over USB.".into()),
+        _ => Info::Off(
+            "Shows the pack as a battery over USB. The board restarts when you switch this.".into(),
+        ),
+    }
+}
+
+/// Sends the settings; the computer reads what the board is only when it
+/// connects, so switching it on or off restarts the board.
+async fn apply(
+    ui: Ui,
+    update: HidUpdate,
+    has: impl Fn(HidSettings) -> bool + 'static,
+) -> Result<(), String> {
+    let enabled = update.enabled;
+    ui.change(Command::Hid(update), move |ui| {
+        ui.hid.get_untracked().is_some_and(|h| has(h.settings))
+    })
+    .await?;
+    let active = ui.hid.get_untracked().map(|h| h.active);
+    if enabled.is_some() && active != enabled {
+        ui.after_restart().await?;
+    }
+    Ok(())
+}
+
+pub(crate) fn computer_power(ctx: Ctx) -> Power {
+    let set = move |enabled: bool| {
+        let update = HidUpdate {
+            enabled: Some(enabled),
+            ..HidUpdate::default()
+        };
+        ctx.flip(apply(ctx.ui, update, move |s| s.enabled == enabled));
+    };
+    Power {
+        first: Signal::stored(None),
+        on: Callback::new(move |()| set(true)),
+        off: Callback::new(move |()| set(false)),
     }
 }
 
@@ -141,30 +177,15 @@ pub(crate) fn ComputerForm(ctx: Ctx) -> impl IntoView {
     });
     let os = Memo::new(move |_| this_computer(ui.onboard.get()));
     let edit = move |f: &dyn Fn(&mut HidSettings)| draft.update(|d| f(d));
-    let save = move |enabled: bool| {
-        let want = HidSettings {
-            enabled,
-            ..draft.get_untracked()
+    let save = move |()| {
+        let want = draft.get_untracked();
+        let update = HidUpdate {
+            enabled: None,
+            on_battery: Some(want.on_battery),
+            warning_percent: Some(want.warning_percent),
+            shutdown_percent: Some(want.shutdown_percent),
         };
-        ctx.run(async move {
-            let cmd = Command::Hid(HidUpdate {
-                enabled: Some(want.enabled),
-                on_battery: Some(want.on_battery),
-                warning_percent: Some(want.warning_percent),
-                shutdown_percent: Some(want.shutdown_percent),
-            });
-            let has = move |ui: &Ui| ui.hid.get_untracked().is_some_and(|h| h.settings == want);
-            ui.change(cmd, has).await?;
-            // The computer reads it only when the board connects.
-            if ui
-                .hid
-                .get_untracked()
-                .is_some_and(|h| h.active != want.enabled)
-            {
-                ui.after_restart().await?;
-            }
-            Ok(())
-        });
+        ctx.run(apply(ui, update, move |s| s == want));
     };
     let (warning_ok, shutdown_ok) = (RwSignal::new(true), RwSignal::new(true));
     let mode = move || draft.get().on_battery;
@@ -225,9 +246,8 @@ pub(crate) fn ComputerForm(ctx: Ctx) -> impl IntoView {
             on=on
             // The levels are hidden, and unused, with "Never".
             ready=Signal::derive(move || mode() == OnBattery::Never || (warning_ok.get() && shutdown_ok.get()))
-            save=move |()| save(true)
-            off=move |()| save(false)
-            note=Signal::derive(move || if on.get() { "" } else { RESTARTS })
+            changed=Signal::derive(move || board.get().is_some_and(|s| s != draft.get()))
+            save=save
         />
     }
 }
