@@ -22,16 +22,13 @@ pub(crate) fn encode_into<W: Write>(w: &mut W, value: &str) -> fmt::Result {
 /// Decodes a percent-encoded value.
 pub fn decode<const N: usize>(value: &str) -> Option<String<N>> {
     let mut out: Vec<u8, N> = Vec::new();
-    let b = value.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        let byte = if b[i] == b'%' {
-            let hex = core::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            i += 3;
-            u8::from_str_radix(hex, 16).ok()?
+    let mut b = value.bytes();
+    while let Some(byte) = b.next() {
+        let byte = if byte == b'%' {
+            let hex = [b.next()?, b.next()?];
+            u8::from_str_radix(core::str::from_utf8(&hex).ok()?, 16).ok()?
         } else {
-            i += 1;
-            b[i - 1]
+            byte
         };
         out.push(byte).ok()?;
     }

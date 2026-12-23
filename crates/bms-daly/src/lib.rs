@@ -34,6 +34,7 @@
 pub mod a5;
 
 use bms_core::{BatteryState, DeciCelsius, Faults, MAX_CELLS, MAX_TEMPS};
+use checked_bytes::ReadBytes;
 use heapless::Vec;
 
 /// GATT service of the Daly BLE module.
@@ -118,25 +119,8 @@ pub const P81_RATED_CAPACITY: Block = Block {
     count: 2,
 };
 
-/// CRC-16/MODBUS.
-pub const fn crc16(data: &[u8]) -> u16 {
-    let mut crc: u16 = 0xFFFF;
-    let mut i = 0;
-    while i < data.len() {
-        crc ^= data[i] as u16;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xA001
-            } else {
-                crc >> 1
-            };
-            bit += 1;
-        }
-        i += 1;
-    }
-    crc
-}
+/// CRC-16/MODBUS over the frame before it.
+pub use checked_bytes::crc16_modbus as crc16;
 
 /// One of the two FET switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,9 +235,11 @@ impl Assembler {
             }
             let want = 3 + self.buf[2] as usize + 2;
             if self.len == want {
-                let (body, crc) = self.buf[..want].split_at(want - 2);
-                if crc16(body).to_le_bytes() == [crc[0], crc[1]] {
-                    on_frame(&body[3..]);
+                let frame = self.buf.get(..want).and_then(<[u8]>::split_last_chunk);
+                if let Some((body, crc)) = frame
+                    && crc16(body).to_le_bytes() == *crc
+                {
+                    on_frame(body.get(3..).unwrap_or_default());
                 }
                 // Anything after a frame in the same notification is noise.
                 self.len = 0;
@@ -266,7 +252,7 @@ impl Assembler {
 /// Register `reg` of a block that starts at `start`.
 fn reg(data: &[u8], start: u16, reg: u16) -> Option<u16> {
     let i = (reg.checked_sub(start)? as usize).checked_mul(2)?;
-    Some(u16::from_be_bytes([*data.get(i)?, *data.get(i + 1)?]))
+    data.be16_at(i)
 }
 
 /// Daly temperatures are °C + 40; 0 and 255 mean "no sensor".
@@ -468,11 +454,6 @@ pub fn parse_rated_p81(data: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn crc_check_value() {
-        assert_eq!(crc16(b"123456789"), 0x4B37);
-    }
 
     #[test]
     fn requests_match_known_bytes() {

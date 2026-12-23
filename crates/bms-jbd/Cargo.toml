@@ -13,6 +13,7 @@ defmt = ["dep:defmt", "bms-core/defmt"]
 
 [dependencies]
 bms-core.workspace = true
+checked-bytes.workspace = true
 defmt = { workspace = true, optional = true }
 heapless.workspace = true
 

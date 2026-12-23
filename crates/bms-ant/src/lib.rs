@@ -23,6 +23,7 @@
 #![no_std]
 
 use bms_core::{BatteryState, DeciCelsius, Faults, MAX_CELLS, MAX_TEMPS};
+use checked_bytes::{ReadBytes, ascii};
 use heapless::{String, Vec};
 
 /// GATT service of the ANT BLE module.
@@ -45,25 +46,8 @@ pub const FN_DEVICE_INFO_ANSWER: u8 = 0x12;
 pub const MAX_FRAME_LEN: usize = 6 + 255 + 2 + 4 + 255 + 4;
 const EXTRA_SECTION: u8 = 0xFF;
 
-/// CRC-16/MODBUS.
-pub const fn crc16(data: &[u8]) -> u16 {
-    let mut crc: u16 = 0xFFFF;
-    let mut i = 0;
-    while i < data.len() {
-        crc ^= data[i] as u16;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xA001
-            } else {
-                crc >> 1
-            };
-            bit += 1;
-        }
-        i += 1;
-    }
-    crc
-}
+/// CRC-16/MODBUS over everything between the first header byte and the CRC.
+pub use checked_bytes::crc16_modbus as crc16;
 
 /// Builds a 10-byte request without data.
 pub const fn request(function: u8, address: u16, length: u8) -> [u8; 10] {
@@ -178,7 +162,9 @@ impl Assembler {
             self.len += 1;
             match self.complete() {
                 Some(Ok(())) => {
-                    self.deliver(&mut on_frame);
+                    if let Some(frame) = self.frame() {
+                        on_frame(frame);
+                    }
                     self.len = 0;
                     return;
                 }
@@ -194,61 +180,43 @@ impl Assembler {
     /// `None` while more bytes are needed; `Some(Ok)` for a whole frame with
     /// the tail in place.
     fn complete(&self) -> Option<Result<(), ()>> {
-        let b = &self.buf[..self.len];
-        let data_len = *b.get(5)? as usize;
-        let plain = 6 + data_len + 4;
-        if b.len() < 6 + data_len + 3 {
-            return None;
-        }
-        let total = if b[6 + data_len + 2] == EXTRA_SECTION {
-            6 + data_len + 2 + 4 + *b.get(6 + data_len + 2 + 3)? as usize + 4
+        let b = self.received();
+        // Past the data and its CRC comes the tail, or an extra section.
+        let after = 6 + b.u8_at(5)? as usize + 2;
+        let total = if b.u8_at(after)? == EXTRA_SECTION {
+            after + 4 + b.u8_at(after + 3)? as usize + 4
         } else {
-            plain
+            after + 2
         };
-        if b.len() < total {
-            return None;
-        }
-        Some(if b[total - 2..total] == TAIL {
-            Ok(())
-        } else {
-            Err(())
-        })
+        let tail = b.array_at(total - 2)?;
+        Some(if tail == TAIL { Ok(()) } else { Err(()) })
     }
 
-    fn deliver(&self, on_frame: &mut impl FnMut(Frame<'_>)) {
-        let b = &self.buf[..self.len];
-        let n = b[5] as usize;
-        let (body, rest) = b.split_at(6 + n);
-        if crc16(&body[1..]).to_le_bytes() != [rest[0], rest[1]] {
-            return;
+    fn received(&self) -> &[u8] {
+        self.buf.get(..self.len).unwrap_or_default()
+    }
+
+    /// The received frame, if its checksums hold.
+    fn frame(&self) -> Option<Frame<'_>> {
+        let b = self.received();
+        let (body, rest) = b.split_at_checked(6 + b.u8_at(5)? as usize)?;
+        if crc16(body.get(1..)?).to_le_bytes() != rest.array_at(0)? {
+            return None;
         }
         if rest.len() > 4 {
             // Extra section: FF status 00 len data.. crc crc AA 55
-            let extra = &rest[2..rest.len() - 2];
-            let (section, crc) = extra.split_at(extra.len() - 2);
-            if crc16(section).to_le_bytes() != [crc[0], crc[1]] {
-                return;
+            let (extra, _tail) = rest.get(2..)?.split_last_chunk::<2>()?;
+            let (section, crc) = extra.split_last_chunk::<2>()?;
+            if crc16(section).to_le_bytes() != *crc {
+                return None;
             }
         }
-        on_frame(Frame {
-            function: b[2],
-            address: u16::from_le_bytes([b[3], b[4]]),
-            data: &body[6..],
-        });
+        Some(Frame {
+            function: b.u8_at(2)?,
+            address: b.le16_at(3)?,
+            data: body.get(6..)?,
+        })
     }
-}
-
-fn le16(d: &[u8], i: usize) -> Option<u16> {
-    Some(u16::from_le_bytes([*d.get(i)?, *d.get(i + 1)?]))
-}
-
-fn le32(d: &[u8], i: usize) -> Option<u32> {
-    Some(u32::from_le_bytes([
-        *d.get(i)?,
-        *d.get(i + 1)?,
-        *d.get(i + 2)?,
-        *d.get(i + 3)?,
-    ]))
 }
 
 /// Number of NTC probes the status frame can carry, besides the MOSFET and
@@ -297,8 +265,7 @@ impl Status {
             return Err(Error::NotStatus);
         }
         let d = f.data;
-        let ntcs = *d.get(2).ok_or(Error::TooShort)?;
-        let cells = *d.get(3).ok_or(Error::TooShort)?;
+        let [ntcs, cells] = d.array_at(2).ok_or(Error::TooShort)?;
         if cells == 0 || cells as usize > MAX_CELLS {
             return Err(Error::BadCellCount(cells));
         }
@@ -308,33 +275,33 @@ impl Status {
         // Everything after the cells and temperatures moves with their counts.
         let o = 28 + (cells as usize + ntcs as usize) * 2;
         let e = Error::TooShort;
-        let lo = le32(d, 4).ok_or(e)? as u64;
-        let hi = le32(d, 8).ok_or(e)? as u64;
+        let lo = d.le32_at(4).ok_or(e)? as u64;
+        let hi = d.le32_at(8).ok_or(e)? as u64;
         let mut st = Self {
-            voltage_mv: le16(d, o + 4).ok_or(e)? as u32 * 10,
-            current_ma: le16(d, o + 6).ok_or(e)? as i16 as i32 * 100,
-            soc_percent: le16(d, o + 8).ok_or(e)?.min(100) as u8,
-            soh_percent: le16(d, o + 10).ok_or(e)?.min(100) as u8,
-            discharge_fet_on: *d.get(o + 12).ok_or(e)? == 1,
-            charge_fet_on: *d.get(o + 13).ok_or(e)? == 1,
-            balancing: *d.get(o + 14).ok_or(e)? & 0x04 != 0,
-            design_mah: le32(d, o + 16).ok_or(e)? / 1000,
-            remaining_mah: le32(d, o + 20).ok_or(e)? / 1000,
-            total_charge_mah: le32(d, o + 24).ok_or(e)?,
-            balancing_cells: le32(d, o + 36).ok_or(e)?,
+            voltage_mv: d.le16_at(o + 4).ok_or(e)? as u32 * 10,
+            current_ma: d.le16_at(o + 6).ok_or(e)? as i16 as i32 * 100,
+            soc_percent: d.le16_at(o + 8).ok_or(e)?.min(100) as u8,
+            soh_percent: d.le16_at(o + 10).ok_or(e)?.min(100) as u8,
+            discharge_fet_on: d.u8_at(o + 12).ok_or(e)? == 1,
+            charge_fet_on: d.u8_at(o + 13).ok_or(e)? == 1,
+            balancing: d.u8_at(o + 14).ok_or(e)? & 0x04 != 0,
+            design_mah: d.le32_at(o + 16).ok_or(e)? / 1000,
+            remaining_mah: d.le32_at(o + 20).ok_or(e)? / 1000,
+            total_charge_mah: d.le32_at(o + 24).ok_or(e)?,
+            balancing_cells: d.le32_at(o + 36).ok_or(e)?,
             protections: hi << 32 | lo,
             cell_mv: Vec::new(),
             temperatures: Vec::new(),
         };
         for i in 0..cells as usize {
-            let mv = le16(d, 28 + i * 2).ok_or(e)?;
+            let mv = d.le16_at(28 + i * 2).ok_or(e)?;
             st.cell_mv
                 .push(mv)
                 .map_err(|_| Error::BadCellCount(cells))?;
         }
         // NTCs, MOSFET, balancer: whole °C, signed.
         for i in 0..ntcs as usize + 2 {
-            let c = le16(d, 28 + cells as usize * 2 + i * 2).ok_or(e)? as i16;
+            let c = d.le16_at(28 + cells as usize * 2 + i * 2).ok_or(e)? as i16;
             let _ = st.temperatures.push(DeciCelsius(c.saturating_mul(10)));
         }
         Ok(st)
@@ -392,21 +359,6 @@ impl Status {
 pub struct DeviceInfo {
     pub hardware: String<16>,
     pub software: String<16>,
-}
-
-fn ascii<const N: usize>(d: &[u8]) -> String<N> {
-    let mut s = String::new();
-    for &b in d.iter().take_while(|&&b| b != 0) {
-        let c = if b.is_ascii_graphic() || b == b' ' {
-            b as char
-        } else {
-            '?'
-        };
-        if s.push(c).is_err() {
-            break;
-        }
-    }
-    s
 }
 
 impl DeviceInfo {

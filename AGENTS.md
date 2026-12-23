@@ -50,7 +50,7 @@ Run cargo with `--locked` in automation. Never edit `Cargo.lock` by hand.
 
 ## Hard rules
 
-1. **Never crash on input.** Bytes from the BMS, the CAN bus and the USB console are hostile: `get()`, checked or saturating arithmetic, bounded buffers, no `unwrap` outside tests.
+1. **Never crash on input.** Bytes from the BMS, the CAN bus and the USB console are hostile: `get()` or `checked_bytes` (indexing doesn't pass clippy), checked or saturating arithmetic, bounded buffers, no `unwrap` outside tests.
 2. **Fail safe.** When BMS data is stale, stop claiming it: the HID battery reports absent and CAN telemetry stops, so the VESC acts as if no BMS were attached. Never send made-up values.
 3. **Logic in `no_std` crates, tested on the host.** The firmware wires tasks together; protocol and encoding live in `crates/*` with tests.
 4. **Every bug fix has a test that fails without the fix.**

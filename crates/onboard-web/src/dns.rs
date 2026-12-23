@@ -6,6 +6,8 @@
 //! offer to open ("Sign in to network"). Other questions (`AAAA`, ...) get
 //! an empty answer, so clients fall back to IPv4 quickly.
 
+use checked_bytes::{ReadBytes, WriteBytes};
+
 const HEADER_LEN: usize = 12;
 const TYPE_A: u16 = 1;
 const CLASS_IN: u16 = 1;
@@ -15,11 +17,10 @@ const TTL: u32 = 60;
 /// Writes the answer to `query` into `out`; `None` for anything that isn't a
 /// plain standard query with one question (those are dropped).
 pub fn answer(query: &[u8], ip: [u8; 4], out: &mut [u8]) -> Option<usize> {
-    let header = query.get(..HEADER_LEN)?;
-    let flags = u16::from_be_bytes([header[2], header[3]]);
+    let flags = query.be16_at(2)?;
     let is_response = flags & 0x8000 != 0;
     let opcode = (flags >> 11) & 0xF;
-    let questions = u16::from_be_bytes([header[4], header[5]]);
+    let questions = query.be16_at(4)?;
     if is_response || opcode != 0 || questions != 1 {
         return None;
     }
@@ -37,28 +38,25 @@ pub fn answer(query: &[u8], ip: [u8; 4], out: &mut [u8]) -> Option<usize> {
         i += 1 + len;
     }
     let question_end = i + 4;
-    let q = query.get(i..question_end)?;
-    let qtype = u16::from_be_bytes([q[0], q[1]]);
-    let qclass = u16::from_be_bytes([q[2], q[3]]);
-    let with_a = qtype == TYPE_A && qclass == CLASS_IN;
+    let with_a = query.be16_at(i)? == TYPE_A && query.be16_at(i + 2)? == CLASS_IN;
 
     let answer_len = if with_a { 16 } else { 0 };
     let total = question_end + answer_len;
     let out = out.get_mut(..total)?;
-    out[..question_end].copy_from_slice(query.get(..question_end)?);
+    out.put_at(0, query.get(..question_end)?)?;
     // Response, authoritative, recursion desired copied, no error.
     let rd = flags & 0x0100;
-    out[2..4].copy_from_slice(&(0x8400 | rd).to_be_bytes());
-    out[6..8].copy_from_slice(&u16::from(with_a).to_be_bytes()); // answers
-    out[8..12].fill(0); // authority, additional
+    out.put_at(2, &(0x8400 | rd).to_be_bytes())?;
+    out.put_at(6, &u16::from(with_a).to_be_bytes())?; // answers
+    out.put_at(8, &[0; 4])?; // authority, additional
     if with_a {
-        let a = &mut out[question_end..];
-        a[0..2].copy_from_slice(&0xC00Cu16.to_be_bytes()); // name: the question's
-        a[2..4].copy_from_slice(&TYPE_A.to_be_bytes());
-        a[4..6].copy_from_slice(&CLASS_IN.to_be_bytes());
-        a[6..10].copy_from_slice(&TTL.to_be_bytes());
-        a[10..12].copy_from_slice(&4u16.to_be_bytes());
-        a[12..16].copy_from_slice(&ip);
+        let a = question_end;
+        out.put_at(a, &0xC00Cu16.to_be_bytes())?; // name: the question's
+        out.put_at(a + 2, &TYPE_A.to_be_bytes())?;
+        out.put_at(a + 4, &CLASS_IN.to_be_bytes())?;
+        out.put_at(a + 6, &TTL.to_be_bytes())?;
+        out.put_at(a + 10, &4u16.to_be_bytes())?;
+        out.put_at(a + 12, &ip)?;
     }
     Some(total)
 }

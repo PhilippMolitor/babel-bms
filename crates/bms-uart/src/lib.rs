@@ -78,7 +78,7 @@ impl LinkSettings {
 
     /// `None` for erased, foreign or damaged bytes.
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        let b = b.get(..Self::LEN)?;
+        let b: &[u8; Self::LEN] = b.first_chunk()?;
         if b[..2] != Self::MAGIC || b[4] != checksum(&b[..4]) || b[2] > 1 {
             return None;
         }

@@ -16,6 +16,7 @@ bms-ant.workspace = true
 bms-daly.workspace = true
 bms-jbd.workspace = true
 bms-jk.workspace = true
+checked-bytes.workspace = true
 defmt = { workspace = true, optional = true }
 heapless.workspace = true
 

@@ -20,6 +20,8 @@
 //! Erased flash (`0xFF`) or a bundle whose CRC doesn't match reads as "no
 //! web app": the firmware then serves a small built-in update page.
 
+use checked_bytes::ReadBytes;
+
 use crate::crc32::Crc32;
 
 pub const MAGIC: [u8; 4] = *b"BBWB";
@@ -46,13 +48,13 @@ impl Header {
     /// The header, if `b` starts like a bundle of a known version.
     pub fn parse(b: &[u8]) -> Option<Self> {
         let b = b.get(..HEADER_LEN)?;
-        if b.get(..4)? != MAGIC || u16_at(b, 4)? != VERSION {
+        if b.get(..4)? != MAGIC || b.le16_at(4)? != VERSION {
             return None;
         }
         let h = Self {
-            count: u16_at(b, 6)?,
-            len: u32_at(b, 8)?,
-            crc: u32_at(b, 12)?,
+            count: b.le16_at(6)?,
+            len: b.le32_at(8)?,
+            crc: b.le32_at(12)?,
         };
         let table_end = HEADER_LEN + usize::from(h.count) * ENTRY_LEN;
         (h.count <= MAX_FILES && h.len as usize >= table_end).then_some(h)
@@ -113,13 +115,11 @@ impl Entry {
     /// An entry whose contents lie inside a bundle of `bundle_len` bytes.
     pub fn parse(b: &[u8], bundle_len: u32) -> Option<Self> {
         let b = b.get(..ENTRY_LEN)?;
-        let mut path = [0u8; PATH_LEN];
-        path.copy_from_slice(b.get(..PATH_LEN)?);
         let e = Self {
-            path,
-            offset: u32_at(b, PATH_LEN)?,
-            len: u32_at(b, PATH_LEN + 4)?,
-            flags: u32_at(b, PATH_LEN + 8)?,
+            path: b.array_at(0)?,
+            offset: b.le32_at(PATH_LEN)?,
+            len: b.le32_at(PATH_LEN + 4)?,
+            flags: b.le32_at(PATH_LEN + 8)?,
         };
         let end = e.offset.checked_add(e.len)?;
         (end <= bundle_len && core::str::from_utf8(e.path_bytes()).is_ok()).then_some(e)
@@ -163,14 +163,6 @@ pub fn mime(path: &str) -> &'static str {
     }
 }
 
-fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
-
 /// A file to put in a bundle.
 #[cfg(any(feature = "std", test))]
 #[derive(Debug, Clone)]
@@ -189,29 +181,36 @@ pub fn pack(files: &[File]) -> Result<Vec<u8>, String> {
         .ok()
         .filter(|&n| n <= MAX_FILES)
         .ok_or_else(|| format!("{} files; a bundle holds at most {MAX_FILES}", files.len()))?;
-    let mut out = vec![0u8; HEADER_LEN + files.len() * ENTRY_LEN];
-    for (i, f) in files.iter().enumerate() {
+    // The file table, then the files: everything the CRC covers.
+    let table_end = HEADER_LEN + files.len() * ENTRY_LEN;
+    let mut table = Vec::with_capacity(files.len() * ENTRY_LEN);
+    let mut contents = Vec::new();
+    for f in files {
         let path = f.path.trim_start_matches('/').as_bytes();
         if path.is_empty() || path.len() > PATH_LEN || path.contains(&0) {
             return Err(format!("{}: paths are 1 to {PATH_LEN} bytes", f.path));
         }
-        let offset = u32::try_from(out.len()).map_err(|e| e.to_string())?;
+        let offset = u32::try_from(table_end + contents.len()).map_err(|e| e.to_string())?;
         let len = u32::try_from(f.data.len()).map_err(|e| e.to_string())?;
-        let e = HEADER_LEN + i * ENTRY_LEN;
-        out[e..e + path.len()].copy_from_slice(path);
-        out[e + PATH_LEN..e + PATH_LEN + 4].copy_from_slice(&offset.to_le_bytes());
-        out[e + PATH_LEN + 4..e + PATH_LEN + 8].copy_from_slice(&len.to_le_bytes());
         let flags = if f.gzip { GZIP } else { 0 };
-        out[e + PATH_LEN + 8..e + ENTRY_LEN].copy_from_slice(&flags.to_le_bytes());
-        out.extend_from_slice(&f.data);
+        table.extend_from_slice(path);
+        table.resize(table.len() + PATH_LEN - path.len(), 0);
+        table.extend_from_slice(&offset.to_le_bytes());
+        table.extend_from_slice(&len.to_le_bytes());
+        table.extend_from_slice(&flags.to_le_bytes());
+        contents.extend_from_slice(&f.data);
     }
-    let len = u32::try_from(out.len()).map_err(|e| e.to_string())?;
-    let crc = Crc32::of(&out[HEADER_LEN..]);
-    out[0..4].copy_from_slice(&MAGIC);
-    out[4..6].copy_from_slice(&VERSION.to_le_bytes());
-    out[6..8].copy_from_slice(&count.to_le_bytes());
-    out[8..12].copy_from_slice(&len.to_le_bytes());
-    out[12..16].copy_from_slice(&crc.to_le_bytes());
+    let mut body = table;
+    body.append(&mut contents);
+    let len = u32::try_from(HEADER_LEN + body.len()).map_err(|e| e.to_string())?;
+
+    let mut out = Vec::with_capacity(HEADER_LEN + body.len());
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&Crc32::of(&body).to_le_bytes());
+    out.append(&mut body);
     Ok(out)
 }
 

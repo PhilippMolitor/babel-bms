@@ -144,6 +144,7 @@ name = "bms-ant"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "heapless",
 ]
 
@@ -155,6 +156,7 @@ dependencies = [
  "bms-daly",
  "bms-jbd",
  "bms-jk",
+ "checked-bytes",
  "heapless",
 ]
 
@@ -185,6 +187,7 @@ name = "bms-daly"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "heapless",
 ]
 
@@ -203,6 +206,7 @@ name = "bms-jbd"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "heapless",
 ]
 
@@ -211,6 +215,7 @@ name = "bms-jk"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "heapless",
 ]
 
@@ -257,6 +262,13 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "checked-bytes"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+]
 
 [[package]]
 name = "codee"
@@ -1094,6 +1106,7 @@ dependencies = [
 name = "onboard-web"
 version = "0.1.0"
 dependencies = [
+ "checked-bytes",
  "heapless",
 ]
 

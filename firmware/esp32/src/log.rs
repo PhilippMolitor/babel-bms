@@ -18,6 +18,8 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Instant;
 
+use crate::console::PerLink;
+
 /// Lines kept for a page that opens later. Each takes about 170 bytes of
 /// static RAM, which comes out of the main stack (docs/pitfalls.md).
 const KEPT: usize = 40;
@@ -26,7 +28,8 @@ static RING: Mutex<CriticalSectionRawMutex, RefCell<LogRing<KEPT>>> =
     Mutex::new(RefCell::new(LogRing::new()));
 
 /// Raised for each link when a line is added (one waiter per link).
-pub static NEW: [Signal<CriticalSectionRawMutex, ()>; 2] = [Signal::new(), Signal::new()];
+pub static NEW: PerLink<Signal<CriticalSectionRawMutex, ()>> =
+    PerLink::new(Signal::new(), Signal::new());
 
 /// Logs one line; use the macros.
 pub fn push(level: Level, args: fmt::Arguments<'_>) {
@@ -39,7 +42,7 @@ pub fn push(level: Level, args: fmt::Arguments<'_>) {
     // About 49 days until it wraps; the app shows it as uptime.
     let ms = Instant::now().as_millis() as u32;
     RING.lock(|r| r.borrow_mut().push(LogLine { ms, level, msg }));
-    for s in &NEW {
+    for s in NEW.each() {
         s.signal(());
     }
 }

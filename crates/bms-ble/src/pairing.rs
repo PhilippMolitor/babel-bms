@@ -1,5 +1,6 @@
 //! The pairing record kept in flash.
 
+use checked_bytes::{ReadBytes, WriteBytes};
 use heapless::String;
 
 use crate::{Addr, BmsKind};
@@ -33,9 +34,11 @@ impl Pairing {
         b[5] = self.kind as u8;
         b[6] = self.addr.random as u8;
         b[7..13].copy_from_slice(&self.addr.bytes);
-        if let Some(pin) = &self.pin {
+        // A PIN is at most `MAX_PIN_LEN` bytes, which the record has room for.
+        if let Some(pin) = &self.pin
+            && b.put_at(14, pin.as_bytes()).is_some()
+        {
             b[13] = pin.len() as u8;
-            b[14..14 + pin.len()].copy_from_slice(pin.as_bytes());
         }
         let crc = crc16(&b[..30]);
         b[30..].copy_from_slice(&crc.to_le_bytes());
@@ -45,31 +48,34 @@ impl Pairing {
     /// Decodes a stored record. Erased flash (all `0xFF`), an unknown
     /// version or a bad checksum all read as "not paired".
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        if b.len() < Self::V1_LEN || b[..4] != Self::MAGIC {
+        // What both versions start with.
+        let [m0, m1, m2, m3, version, kind, random] = b.array_at(0)?;
+        if [m0, m1, m2, m3] != Self::MAGIC {
             return None;
         }
-        let (crc_at, pin) = match b[4] {
-            1 => (14, None),
-            2 if b.len() >= Self::LEN => {
-                let n = b[13] as usize;
+        let (crc_at, pin) = match version {
+            1 => (Self::V1_LEN - 2, None),
+            2 => {
+                let n = b.u8_at(13)? as usize;
                 if n > MAX_PIN_LEN {
                     return None;
                 }
-                let pin = core::str::from_utf8(&b[14..14 + n]).ok()?;
-                (30, (n > 0).then(|| Pin::try_from(pin).ok()).flatten())
+                let pin = core::str::from_utf8(b.get(14..14 + n)?).ok()?;
+                (
+                    Self::LEN - 2,
+                    (n > 0).then(|| Pin::try_from(pin).ok()).flatten(),
+                )
             }
             _ => return None,
         };
-        if crc16(&b[..crc_at]).to_le_bytes() != b[crc_at..crc_at + 2] {
+        if crc16(b.get(..crc_at)?).to_le_bytes() != b.array_at(crc_at)? {
             return None;
         }
-        let mut bytes = [0u8; 6];
-        bytes.copy_from_slice(&b[7..13]);
         Some(Self {
-            kind: BmsKind::from_u8(b[5])?,
+            kind: BmsKind::from_u8(kind)?,
             addr: Addr {
-                bytes,
-                random: b[6] != 0,
+                bytes: b.array_at(7)?,
+                random: random != 0,
             },
             pin,
         })

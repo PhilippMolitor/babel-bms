@@ -35,6 +35,7 @@
 #![no_std]
 
 use bms_core::{BatteryState, DeciCelsius, Faults, MAX_CELLS, MAX_TEMPS};
+use checked_bytes::{ReadBytes, ascii};
 use heapless::{String, Vec};
 
 /// GATT service of the JK BLE module.
@@ -61,16 +62,8 @@ pub const FRAME_SETTINGS: u8 = 0x01;
 pub const FRAME_CELL_INFO: u8 = 0x02;
 pub const FRAME_DEVICE_INFO: u8 = 0x03;
 
-/// 8-bit sum of `bytes`, the checksum used by every JK frame.
-pub const fn checksum(bytes: &[u8]) -> u8 {
-    let mut sum: u8 = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        sum = sum.wrapping_add(bytes[i]);
-        i += 1;
-    }
-    sum
-}
+/// 8-bit sum of the bytes before it, the checksum that ends every JK frame.
+pub use checked_bytes::sum8 as checksum;
 
 /// Charging switch: write `1` to let the charge FET conduct, `0` to hold it
 /// off. The same register in the 24S and the 32S layout (syssi/esphome-jk-bms).
@@ -106,13 +99,9 @@ const fn command(cmd: u8, len: u8, value: u32) -> [u8; COMMAND_LEN] {
     f[7] = v[1];
     f[8] = v[2];
     f[9] = v[3];
-    let mut sum: u8 = 0;
-    let mut i = 0;
-    while i < COMMAND_LEN - 1 {
-        sum = sum.wrapping_add(f[i]);
-        i += 1;
+    if let Some((sum, body)) = f.split_last_mut() {
+        *sum = checksum(body);
     }
-    f[COMMAND_LEN - 1] = sum;
     f
 }
 
@@ -176,13 +165,17 @@ impl Assembler {
                 Some(0) => {
                     self.reset();
                     self.in_frame = true;
-                    let next = find(&data[4..], &RESPONSE_PREAMBLE).map_or(data.len(), |i| i + 4);
-                    self.extend(&data[..next], &mut on_frame);
-                    data = &data[next..];
+                    // This frame runs up to the next preamble, if there is one.
+                    let after = data.get(4..).unwrap_or_default();
+                    let next = find(after, &RESPONSE_PREAMBLE).map_or(data.len(), |i| i + 4);
+                    let (frame, rest) = data.split_at_checked(next).unwrap_or((data, &[]));
+                    self.extend(frame, &mut on_frame);
+                    data = rest;
                 }
                 Some(i) => {
-                    self.extend(&data[..i], &mut on_frame);
-                    data = &data[i..];
+                    let (before, rest) = data.split_at_checked(i).unwrap_or((data, &[]));
+                    self.extend(before, &mut on_frame);
+                    data = rest;
                 }
                 None => {
                     self.extend(data, &mut on_frame);
@@ -196,39 +189,22 @@ impl Assembler {
         if !self.in_frame {
             return;
         }
-        let n = data.len().min(FRAME_LEN - self.len);
-        self.buf[self.len..self.len + n].copy_from_slice(&data[..n]);
+        // As much of `data` as the frame still has room for.
+        let space = self.buf.get_mut(self.len..).unwrap_or_default();
+        let n = data.len().min(space.len());
+        for (dst, &src) in space.iter_mut().zip(data) {
+            *dst = src;
+        }
         self.len += n;
         if self.len == FRAME_LEN {
-            if checksum(&self.buf[..FRAME_LEN - 1]) == self.buf[FRAME_LEN - 1] {
+            if let Some((&sum, body)) = self.buf.split_last()
+                && checksum(body) == sum
+            {
                 on_frame(Frame { raw: &self.buf });
             }
             self.reset();
         }
     }
-}
-
-fn le16(d: &[u8], i: usize) -> u16 {
-    u16::from_le_bytes([d[i], d[i + 1]])
-}
-
-fn le32(d: &[u8], i: usize) -> u32 {
-    u32::from_le_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]])
-}
-
-fn cstr<const N: usize>(d: &[u8]) -> String<N> {
-    let mut s = String::new();
-    for &b in d.iter().take_while(|&&b| b != 0) {
-        let c = if b.is_ascii_graphic() || b == b' ' {
-            b as char
-        } else {
-            '?'
-        };
-        if s.push(c).is_err() {
-            break;
-        }
-    }
-    s
 }
 
 /// Contents of the device info frame (`0x03`).
@@ -251,11 +227,11 @@ impl DeviceInfo {
         }
         let d = frame.raw;
         Some(Self {
-            model: cstr(&d[6..22]),
-            hardware_version: cstr(&d[22..30]),
-            software_version: cstr(&d[30..38]),
-            name: cstr(&d[46..62]),
-            serial: cstr(&d[86..94]),
+            model: ascii(&d[6..22]),
+            hardware_version: ascii(&d[22..30]),
+            software_version: ascii(&d[30..38]),
+            name: ascii(&d[46..62]),
+            serial: ascii(&d[86..94]),
         })
     }
 
@@ -326,25 +302,35 @@ impl Layout {
         order.into_iter().find(|&l| l.plausible(frame.raw))
     }
 
+    /// The voltages of the cells that `mask` switches on.
+    fn cells_mv(self, d: &[u8], mask: u32) -> impl Iterator<Item = Option<u16>> {
+        (0..self.cells())
+            .filter(move |i| mask & (1 << i) != 0)
+            .map(move |i| d.le16_at(6 + 2 * i))
+    }
+
     fn plausible(self, d: &[u8; FRAME_LEN]) -> bool {
-        let mask = le32(d, 54 + self.cell_offset());
-        // No cell switched on, or one past what the layout holds.
-        let beyond = mask.checked_shr(self.cells() as u32).unwrap_or(0);
-        if mask == 0 || beyond != 0 {
-            return false;
-        }
-        let sum: u32 = (0..self.cells())
-            .filter(|i| mask & (1 << i) != 0)
-            .map(|i| le16(d, 6 + 2 * i) as u32)
-            .sum();
-        let pack = le32(d, 118 + self.offset());
-        // Every enabled cell within 1..5 V and the pack within 5 % (or 0.5 V)
-        // of the cell sum.
-        let cells_ok = (0..self.cells())
-            .filter(|i| mask & (1 << i) != 0)
-            .all(|i| (1000..5000).contains(&le16(d, 6 + 2 * i)));
-        let tolerance = (pack / 20).max(500);
-        cells_ok && pack > 0 && sum.abs_diff(pack) <= tolerance
+        let read = || {
+            let mask = d.le32_at(54 + self.cell_offset())?;
+            // No cell switched on, or one past what the layout holds.
+            let beyond = mask.checked_shr(self.cells() as u32).unwrap_or(0);
+            if mask == 0 || beyond != 0 {
+                return Some(false);
+            }
+            // Every enabled cell within 1..5 V and the pack within 5 % (or
+            // 0.5 V) of the cell sum.
+            let mut sum: u32 = 0;
+            let mut cells_ok = true;
+            for mv in self.cells_mv(d, mask) {
+                let mv = mv?;
+                sum += mv as u32;
+                cells_ok &= (1000..5000).contains(&mv);
+            }
+            let pack = d.le32_at(118 + self.offset())?;
+            let tolerance = (pack / 20).max(500);
+            Some(cells_ok && pack > 0 && sum.abs_diff(pack) <= tolerance)
+        };
+        read().unwrap_or(false)
     }
 }
 
@@ -382,23 +368,22 @@ impl CellInfo {
         }
         let d = frame.raw;
         let o = layout.offset();
-        let mask = le32(d, 54 + layout.cell_offset());
-        let cell_mv = (0..layout.cells())
-            .filter(|i| mask & (1 << i) != 0)
+        let mask = d.le32_at(54 + layout.cell_offset())?;
+        let cell_mv = layout
+            .cells_mv(d, mask)
             .take(MAX_CELLS)
-            .map(|i| le16(d, 6 + 2 * i))
-            .collect();
+            .collect::<Option<_>>()?;
 
         let temp = |i: usize| -> Option<DeciCelsius> {
-            let t = le16(d, i) as i16;
+            let t = d.le16_at(i)? as i16;
             (t != NO_PROBE).then_some(DeciCelsius(t))
         };
         let (probes, mosfet, errors) = match layout {
-            Layout::Jk02_24S => ([130, 132], 134, le16(d, 136) as u32),
-            Layout::Jk02_32S => ([162, 164], 144, le32(d, 166)),
+            Layout::Jk02_24S => ([130, 132], 134, d.le16_at(136)? as u32),
+            Layout::Jk02_32S => ([162, 164], 144, d.le32_at(166)?),
         };
         // Presence bitmask: bit0 MOSFET, bit1 T1, bit2 T2.
-        let present = d[182 + o];
+        let present = d.u8_at(182 + o)?;
         let mut temperatures = Vec::new();
         for (bit, &pos) in probes.iter().enumerate() {
             if present & (1 << (bit + 1)) != 0
@@ -410,16 +395,16 @@ impl CellInfo {
 
         Some(Self {
             cell_mv,
-            voltage_mv: le32(d, 118 + o),
-            current_ma: le32(d, 126 + o) as i32,
-            soc_percent: d[141 + o].min(100),
-            remaining_mah: le32(d, 142 + o),
-            capacity_mah: le32(d, 146 + o),
-            cycles: le32(d, 150 + o),
-            soh_percent: d[158 + o],
-            charge_fet_on: d[166 + o] != 0,
-            discharge_fet_on: d[167 + o] != 0,
-            balancing: d[140 + o] != 0,
+            voltage_mv: d.le32_at(118 + o)?,
+            current_ma: d.le32_at(126 + o)? as i32,
+            soc_percent: d.u8_at(141 + o)?.min(100),
+            remaining_mah: d.le32_at(142 + o)?,
+            capacity_mah: d.le32_at(146 + o)?,
+            cycles: d.le32_at(150 + o)?,
+            soh_percent: d.u8_at(158 + o)?,
+            charge_fet_on: d.u8_at(166 + o)? != 0,
+            discharge_fet_on: d.u8_at(167 + o)? != 0,
+            balancing: d.u8_at(140 + o)? != 0,
             errors,
             temperatures,
             mosfet_temperature: if present & 1 != 0 { temp(mosfet) } else { None },
@@ -483,7 +468,7 @@ impl Settings {
             return None;
         }
         Some(Self {
-            balancer_on: le32(frame.raw, 126) != 0,
+            balancer_on: frame.raw.le32_at(126)? != 0,
         })
     }
 

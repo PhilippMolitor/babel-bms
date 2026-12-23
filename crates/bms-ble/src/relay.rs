@@ -14,6 +14,7 @@ use core::fmt::Write;
 
 use bms_jbd::auth;
 pub use bms_jbd::auth::PIN_LEN;
+use checked_bytes::WriteBytes;
 use heapless::{String, Vec};
 
 use crate::BmsKind;
@@ -162,10 +163,13 @@ impl RelaySettings {
         let mut b = [0u8; Self::LEN];
         b[..4].copy_from_slice(&MAGIC);
         b[4] = self.enabled as u8;
-        b[5] = self.name.len() as u8;
-        b[Self::NAME_AT..Self::NAME_AT + self.name.len()].copy_from_slice(self.name.as_bytes());
-        b[Self::PIN_AT - 1] = self.pin.len() as u8;
-        b[Self::PIN_AT..Self::PIN_AT + self.pin.len()].copy_from_slice(self.pin.as_bytes());
+        // The record has room for the longest name and PIN their types hold.
+        if b.put_at(Self::NAME_AT, self.name.as_bytes()).is_some() {
+            b[5] = self.name.len() as u8;
+        }
+        if b.put_at(Self::PIN_AT, self.pin.as_bytes()).is_some() {
+            b[Self::PIN_AT - 1] = self.pin.len() as u8;
+        }
         let crc = crc16(&b[..Self::CRC_AT]);
         b[Self::CRC_AT..].copy_from_slice(&crc.to_le_bytes());
         b

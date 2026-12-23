@@ -24,6 +24,7 @@
 //! (dbus-serialbattery, python-daly-bms).
 
 use bms_core::{BatteryState, DeciCelsius, MAX_CELLS, MAX_TEMPS};
+use checked_bytes::ReadBytes;
 
 pub const START: u8 = 0xA5;
 pub const FRAME_LEN: usize = 13;
@@ -52,10 +53,8 @@ pub enum DataId {
     Temps = 0x96,
 }
 
-/// Low byte of the sum of `bytes`.
-pub fn sum8(bytes: &[u8]) -> u8 {
-    bytes.iter().fold(0u8, |a, &b| a.wrapping_add(b))
-}
+/// Low byte of the sum of the 12 bytes before it: the last byte of a frame.
+pub use checked_bytes::sum8;
 
 /// A read request from host address `addr`.
 pub fn request(addr: u8, id: DataId) -> [u8; FRAME_LEN] {
@@ -187,21 +186,13 @@ pub struct Cycle {
     temp_frames: u8,
 }
 
-fn be16(d: &[u8], i: usize) -> u16 {
-    u16::from_be_bytes([d[i], d[i + 1]])
-}
-
-fn be32(d: &[u8], i: usize) -> u32 {
-    u32::from_be_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]])
-}
-
 fn all_bits(n: usize) -> u16 {
     if n >= 16 { u16::MAX } else { (1u16 << n) - 1 }
 }
 
 /// Rated capacity from a `0x50` answer, if set.
 pub fn parse_rated(f: &Frame) -> Option<u32> {
-    let mah = be32(&f.data, 0);
+    let mah = f.data.be32_at(0)?;
     (f.id == DataId::Rated as u8 && mah > 0).then_some(mah)
 }
 
@@ -241,43 +232,44 @@ impl Cycle {
     /// Takes one answer. `true` if it was the answer to `id`, or one of
     /// its frames.
     pub fn apply(&mut self, id: DataId, f: &Frame) -> bool {
-        if f.id != id as u8 {
-            return false;
-        }
-        let d = &f.data;
+        // Every offset read lies inside the frame's eight data bytes.
+        f.id == id as u8 && self.read(id, &f.data).is_some()
+    }
+
+    fn read(&mut self, id: DataId, d: &[u8; DATA_LEN as usize]) -> Option<()> {
         match id {
             DataId::Rated => {}
             DataId::Soc => {
-                let raw = be16(d, 4) as i32;
+                let raw = d.be16_at(4)? as i32;
                 self.soc = Some(Soc {
-                    voltage_mv: be16(d, 0) as u32 * 100,
+                    voltage_mv: d.be16_at(0)? as u32 * 100,
                     // Above the offset the pack discharges.
                     current_ma: (CURRENT_OFFSET - raw) * 100,
-                    soc_permille: be16(d, 6).min(1000),
+                    soc_permille: d.be16_at(6)?.min(1000),
                 });
             }
             DataId::Mos => {
                 self.mos = Some(Mos {
                     charge_fet_on: d[1] != 0,
                     discharge_fet_on: d[2] != 0,
-                    remaining_mah: be32(d, 4),
+                    remaining_mah: d.be32_at(4)?,
                 })
             }
             DataId::Status => {
                 self.counts = Some(Counts {
                     cells: d[0],
                     sensors: d[1],
-                    cycles: be16(d, 5),
+                    cycles: d.be16_at(5)?,
                 })
             }
             DataId::Cells => {
                 let n = d[0] as usize;
                 let Some(first) = n.checked_sub(1).map(|i| i * CELLS_PER_FRAME) else {
-                    return true;
+                    return Some(());
                 };
                 for k in 0..CELLS_PER_FRAME {
                     if let Some(c) = self.cell_mv.get_mut(first + k) {
-                        *c = be16(d, 1 + 2 * k);
+                        *c = d.be16_at(1 + 2 * k)?;
                     }
                 }
                 if (1..=16).contains(&n) {
@@ -287,11 +279,11 @@ impl Cycle {
             DataId::Temps => {
                 let n = d[0] as usize;
                 let Some(first) = n.checked_sub(1).map(|i| i * TEMPS_PER_FRAME) else {
-                    return true;
+                    return Some(());
                 };
                 for k in 0..TEMPS_PER_FRAME {
                     if let Some(t) = self.temps.get_mut(first + k) {
-                        *t = d[1 + k] as i16 - TEMP_OFFSET;
+                        *t = d.u8_at(1 + k)? as i16 - TEMP_OFFSET;
                     }
                 }
                 if (1..=8).contains(&n) {
@@ -299,7 +291,7 @@ impl Cycle {
                 }
             }
         }
-        true
+        Some(())
     }
 
     /// Whether the answer to `id` is complete. Cell voltages and

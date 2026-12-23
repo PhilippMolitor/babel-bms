@@ -9,6 +9,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | Path | What | Builds on |
 | --- | --- | --- |
 | `crates/bms-core` | The generic battery state everything shares | `no_std`, host-tested |
+| `crates/checked-bytes` | Reads and writes on byte buffers that return `None` instead of panicking, the checksums and the text cleaner more than one BMS protocol uses | `no_std`, host-tested |
 | `crates/board-pins` | Every board's pins and what each can do, which feature uses which pin (`Pins`, saved in flash and sent as `PINS`), conflict checks and suggestions. Shared by the firmware and the setup app | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly, register parsing, and the PIN handshake from both sides (unlocking a module, answering an app) | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
@@ -24,6 +25,8 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `firmware/esp32` | Embassy firmware: BLE central and the passthrough's stand-in peripheral, wired UART poller, USB HID + serial, TWAI, WiFi hotspot + web server | own workspace, `esp` toolchain |
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
 | `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
+
+Bytes from outside never crash the board (hard rule 1). `b[i]` and `b[a..b]` don't pass the gate in the crates, the firmware or the setup app (`clippy::indexing_slicing`). Read with `get`, slice patterns, `first_chunk` or `checked_bytes::ReadBytes`, and pass a missing byte on with `?`. Tests may index.
 
 ## Building
 

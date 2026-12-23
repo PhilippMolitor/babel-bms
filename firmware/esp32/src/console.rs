@@ -45,16 +45,41 @@ pub enum Sink {
 
 const SINKS: [Sink; 2] = [Sink::Usb, Sink::Wifi];
 
+/// One value for each link.
+pub struct PerLink<T> {
+    usb: T,
+    wifi: T,
+}
+
+impl<T> PerLink<T> {
+    pub const fn new(usb: T, wifi: T) -> Self {
+        Self { usb, wifi }
+    }
+
+    /// The value of `sink`'s link.
+    pub const fn of(&self, sink: Sink) -> &T {
+        match sink {
+            Sink::Usb => &self.usb,
+            Sink::Wifi => &self.wifi,
+        }
+    }
+
+    pub const fn each(&self) -> [&T; 2] {
+        [&self.usb, &self.wifi]
+    }
+}
+
 /// Lines for each link. Dropped when full or when nobody listens.
-static OUT: [Channel<CriticalSectionRawMutex, Line, 8>; 2] = [Channel::new(), Channel::new()];
+static OUT: PerLink<Channel<CriticalSectionRawMutex, Line, 8>> =
+    PerLink::new(Channel::new(), Channel::new());
 /// Whether a link has someone listening.
-static OPEN: [AtomicBool; 2] = [AtomicBool::new(true), AtomicBool::new(false)];
+static OPEN: PerLink<AtomicBool> = PerLink::new(AtomicBool::new(true), AtomicBool::new(false));
 /// Whether a link asked for `DATA` lines.
-static WATCH: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static WATCH: PerLink<AtomicBool> = PerLink::new(AtomicBool::new(false), AtomicBool::new(false));
 /// Whether a link asked for the firmware log.
-static LOG: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static LOG: PerLink<AtomicBool> = PerLink::new(AtomicBool::new(false), AtomicBool::new(false));
 /// Each link's place in the firmware log (see `bms_console::LogRing`).
-static LOG_CURSOR: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+static LOG_CURSOR: PerLink<AtomicU32> = PerLink::new(AtomicU32::new(0), AtomicU32::new(0));
 /// Bumped by every new WiFi session; older ones end (newest browser wins).
 static WIFI_SESSION: AtomicU32 = AtomicU32::new(0);
 
@@ -71,8 +96,8 @@ static BOOTLOADER: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 fn send_line(line: &Line) {
     for s in SINKS {
-        if OPEN[s as usize].load(Ordering::Relaxed) {
-            let _ = OUT[s as usize].try_send(line.clone());
+        if OPEN.of(s).load(Ordering::Relaxed) {
+            let _ = OUT.of(s).try_send(line.clone());
         }
     }
 }
@@ -122,7 +147,7 @@ fn name(s: &str) -> Name {
 
 /// Answers to one link only (the one that asked).
 fn reply_to(sink: Sink, r: Reply) {
-    let _ = OUT[sink as usize].try_send(r.to_line());
+    let _ = OUT.of(sink).try_send(r.to_line());
 }
 
 fn display(sink: Sink, ask: Ask) {
@@ -156,13 +181,15 @@ fn handle(line: &str, sink: Sink) {
         ),
         Command::Status => reply_to(sink, Reply::Status(status())),
         Command::Watch(on) => {
-            WATCH[sink as usize].store(on, Ordering::Relaxed);
+            WATCH.of(sink).store(on, Ordering::Relaxed);
             reply_to(sink, Reply::Ok);
         }
         Command::Log(on) => {
             // From the oldest line kept: the page sees what happened before it opened.
-            LOG_CURSOR[sink as usize].store(crate::log::oldest(), Ordering::Relaxed);
-            LOG[sink as usize].store(on, Ordering::Relaxed);
+            LOG_CURSOR
+                .of(sink)
+                .store(crate::log::oldest(), Ordering::Relaxed);
+            LOG.of(sink).store(on, Ordering::Relaxed);
             reply_to(sink, Reply::Ok);
         }
         // Download mode is the ROM's USB port: useless from the hotspot.
@@ -240,10 +267,10 @@ impl Session {
             }),
             Sink::Usb => 0,
         };
-        OUT[sink as usize].clear();
-        WATCH[sink as usize].store(false, Ordering::Relaxed);
-        LOG[sink as usize].store(false, Ordering::Relaxed);
-        OPEN[sink as usize].store(true, Ordering::Relaxed);
+        OUT.of(sink).clear();
+        WATCH.of(sink).store(false, Ordering::Relaxed);
+        LOG.of(sink).store(false, Ordering::Relaxed);
+        OPEN.of(sink).store(true, Ordering::Relaxed);
         Self {
             sink,
             ticker: Ticker::every(Duration::from_secs(1)),
@@ -269,28 +296,28 @@ impl Session {
     /// The next line for the client, or `None` once a newer client took
     /// over. Cancel-safe: no line is lost when the future is dropped.
     pub async fn next_line(&mut self) -> Option<Line> {
-        let i = self.sink as usize;
+        let sink = self.sink;
         loop {
             if self.superseded() {
                 return None;
             }
             // Replies first: a burst of log lines mustn't hold them up.
-            if let Ok(l) = OUT[i].try_receive() {
+            if let Ok(l) = OUT.of(sink).try_receive() {
                 return Some(l);
             }
             if let Some(l) = self.next_log_line() {
                 return Some(l);
             }
             match select3(
-                OUT[i].receive(),
+                OUT.of(sink).receive(),
                 self.ticker.next(),
-                crate::log::NEW[i].wait(),
+                crate::log::NEW.of(sink).wait(),
             )
             .await
             {
                 Either3::First(l) => return Some(l),
                 Either3::Second(()) => {
-                    if !WATCH[i].load(Ordering::Relaxed) {
+                    if !WATCH.of(sink).load(Ordering::Relaxed) {
                         continue;
                     }
                     if let Some(s) = crate::current() {
@@ -305,14 +332,16 @@ impl Session {
 
     /// The next firmware log line this link hasn't had, if it asked for them.
     fn next_log_line(&self) -> Option<Line> {
-        let i = self.sink as usize;
-        if !LOG[i].load(Ordering::Relaxed) {
+        let sink = self.sink;
+        if !LOG.of(sink).load(Ordering::Relaxed) {
             return None;
         }
-        let read = crate::log::read(LOG_CURSOR[i].load(Ordering::Relaxed))?;
+        let read = crate::log::read(LOG_CURSOR.of(sink).load(Ordering::Relaxed))?;
         let line = if read.skipped > 0 {
             // Say so, then send the line on the next call.
-            LOG_CURSOR[i].store(read.cursor.wrapping_sub(1), Ordering::Relaxed);
+            LOG_CURSOR
+                .of(sink)
+                .store(read.cursor.wrapping_sub(1), Ordering::Relaxed);
             LogLine {
                 ms: read.line.ms,
                 level: Level::Warn,
@@ -322,7 +351,7 @@ impl Session {
                 )),
             }
         } else {
-            LOG_CURSOR[i].store(read.cursor, Ordering::Relaxed);
+            LOG_CURSOR.of(sink).store(read.cursor, Ordering::Relaxed);
             read.line
         };
         Some(Reply::Log(line).to_line())
@@ -330,17 +359,17 @@ impl Session {
 
     /// The client stopped listening (USB: the port was closed).
     pub fn pause(&self) {
-        WATCH[self.sink as usize].store(false, Ordering::Relaxed);
-        LOG[self.sink as usize].store(false, Ordering::Relaxed);
+        WATCH.of(self.sink).store(false, Ordering::Relaxed);
+        LOG.of(self.sink).store(false, Ordering::Relaxed);
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         if !self.superseded() {
-            OPEN[self.sink as usize].store(false, Ordering::Relaxed);
-            WATCH[self.sink as usize].store(false, Ordering::Relaxed);
-            LOG[self.sink as usize].store(false, Ordering::Relaxed);
+            OPEN.of(self.sink).store(false, Ordering::Relaxed);
+            WATCH.of(self.sink).store(false, Ordering::Relaxed);
+            LOG.of(self.sink).store(false, Ordering::Relaxed);
         }
     }
 }
@@ -381,7 +410,7 @@ mod usb {
                 rx.wait_connection().await;
                 info!("console: USB serial up");
                 while let Ok(n) = rx.read_packet(&mut buf).await {
-                    lines.push(&buf[..n], |l| match l {
+                    lines.push(buf.get(..n).unwrap_or_default(), |l| match l {
                         Ok(l) => handle(l, Sink::Usb),
                         Err(e) => reply_to(Sink::Usb, Reply::error(e.as_str())),
                     });

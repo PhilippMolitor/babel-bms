@@ -1,6 +1,9 @@
 //! Walks the generated report descriptor with a minimal HID item parser and
 //! checks it against the report encoders.
 
+// The parser below is test code outside `#[test]` functions.
+#![allow(clippy::indexing_slicing)]
+
 use std::collections::BTreeMap;
 
 use bms_core::{BatteryState, DeciCelsius};
