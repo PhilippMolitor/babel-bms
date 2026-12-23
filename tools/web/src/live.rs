@@ -1,5 +1,5 @@
-//! The battery card: pack figures, the cell chart and every cell's voltage,
-//! or, without a BMS, where to start.
+//! The battery at the top of the page: pack figures and the chart with every
+//! cell's voltage, or, without a BMS, where to start.
 
 use bms_console::{DisplayAddr, LinkState};
 use leptos::prelude::*;
@@ -10,13 +10,23 @@ use crate::settings::Tab;
 use crate::setup::{Row, all_off, has_bms};
 use crate::state::Ui;
 use crate::view::{
-    Tone, cell_axis, fmt_milli, fmt_minutes, icon, kind_label, soc_tone, spread_tone, state_label,
+    cell_axis, fmt_milli, fmt_minutes, icon, kind_label, soc_tone, spread_tone, state_label,
     state_tone, time_left,
 };
 
+/// Where a pack with this many cells shows its voltages: under the bars
+/// while the columns have room for them, else in a list below the chart.
+/// The style sheet has a width for each class.
+fn chart_class(cells: usize) -> &'static str {
+    match cells {
+        0..=16 => "cells",
+        17..=24 => "cells many",
+        _ => "cells listed",
+    }
+}
+
 /// Every cell in one chart: a column per cell, up or down from the pack's
-/// mean, with the lowest and highest labelled. Below the chart, every
-/// cell's voltage in volts.
+/// mean, with its number and voltage below it.
 pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
     let Some((mean, half)) = cell_axis(cells) else {
         return ().into_any();
@@ -24,8 +34,13 @@ pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
     let lo = cells.iter().copied().min().unwrap_or_default();
     let hi = cells.iter().copied().max().unwrap_or_default();
     let delta = hi - lo;
-    let lo_at = cells.iter().position(|&c| c == lo).unwrap_or_default();
-    let hi_at = cells.iter().position(|&c| c == hi).unwrap_or_default();
+    // The highest and lowest cells stand out, unless all are equal.
+    let ends = |mv: u16| match mv {
+        _ if delta == 0 => None,
+        mv if mv == hi => Some(("↑", ", highest")),
+        mv if mv == lo => Some(("↓", ", lowest")),
+        _ => None,
+    };
     // Share of the plot's half-height a deviation covers, clamped to the plot.
     let pct = |mv: u16| ((f64::from(mv) - mean) / f64::from(half) * 50.0).clamp(-50.0, 50.0);
     let ticks = [
@@ -37,7 +52,7 @@ pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
     ];
     let tone = spread_tone(delta);
     view! {
-        <div class="cells">
+        <div class=chart_class(cells.len())>
             <div class="cells-head">
                 <h3>"Cells"</h3>
                 <p class="cells-summary">
@@ -46,8 +61,7 @@ pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
                     <span>"spread " <b class=format!("num spread {}", tone.class())>{format!("{delta} mV")}</b></span>
                 </p>
             </div>
-            <div class="chart" role="img"
-                aria-label=format!("{} cells from {:.3} V to {:.3} V, spread {delta} mV", cells.len(), f64::from(lo) / 1000.0, f64::from(hi) / 1000.0)>
+            <div class="chart">
                 <div class="chart-axis" aria-hidden="true">
                     {ticks.iter().map(|t| view! {
                         <span style=format!("top:{}%", 50.0 - f64::from(*t) / f64::from(half) * 50.0)>
@@ -55,7 +69,8 @@ pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
                         </span>
                     }).collect_view()}
                 </div>
-                <div class="chart-plot">
+                <div class="chart-plot" role="img"
+                    aria-label=format!("{} cells from {:.3} V to {:.3} V, spread {delta} mV", cells.len(), f64::from(lo) / 1000.0, f64::from(hi) / 1000.0)>
                     {ticks.iter().map(|t| view! {
                         <i class="grid" class:zero=*t == 0 style=format!("top:{}%", 50.0 - f64::from(*t) / f64::from(half) * 50.0)></i>
                     }).collect_view()}
@@ -63,36 +78,32 @@ pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
                         {cells.iter().enumerate().map(|(i, &mv)| {
                             let p = pct(mv);
                             let (top, height) = if p >= 0.0 { (50.0 - p, p) } else { (50.0, -p) };
-                            let label = (i == lo_at || i == hi_at) && delta > 0;
                             view! {
                                 <div class="col" title=format!("Cell {}: {:.3} V ({:+.0} mV)", i + 1, f64::from(mv) / 1000.0, f64::from(mv) - mean)>
                                     <i class="bar" class:down=p < 0.0 style=format!("top:{top:.2}%;height:max({height:.2}%, 1px)")></i>
-                                    {label.then(|| view! {
-                                        <span class="bar-label" class:below=p < 0.0
-                                            style={if p >= 0.0 { format!("bottom:{:.2}%", 50.0 + p) } else { format!("top:{:.2}%", 50.0 - p) }}>
-                                            {format!("{:.3}", f64::from(mv) / 1000.0)}
-                                        </span>
-                                    })}
                                 </div>
                             }
                         }).collect_view()}
                     </div>
                 </div>
-                <div class="chart-x" class:dense={cells.len() > 12} aria-hidden="true" style=format!("--n:{}", cells.len())>
-                    {(1..=cells.len()).map(|i| view! { <span>{i}</span> }).collect_view()}
+                <div class="chart-x" role="list" aria-label="Voltage of every cell" style=format!("--n:{}", cells.len())>
+                    {cells.iter().enumerate().map(|(i, &mv)| view! {
+                        <span role="listitem" class:end=ends(mv).is_some()
+                            aria-label=format!("Cell {}: {:.3} V{}", i + 1, f64::from(mv) / 1000.0, ends(mv).map_or("", |(_, said)| said))>
+                            <i>{i + 1}</i>
+                            <b>{format!("{:.3}", f64::from(mv) / 1000.0)}</b>
+                        </span>
+                    }).collect_view()}
                 </div>
             </div>
-            <div class="volts" role="list" aria-label="Voltage of every cell">
-                {cells.iter().enumerate().map(|(i, &mv)| {
-                    let (hi, lo) = (delta > 0 && mv == hi, delta > 0 && mv == lo);
-                    view! {
-                        <div class="volt" class:hi=hi class:lo=lo role="listitem">
-                            <i class="num">{i + 1}</i>
-                            <b class="num">{format!("{:.3}", f64::from(mv) / 1000.0)}</b>
-                            {hi.then(|| view! { <small title="Highest cell" aria-label="highest">"↑"</small> })}
-                            {lo.then(|| view! { <small title="Lowest cell" aria-label="lowest">"↓"</small> })}
-                        </div>
-                    }
+            // Read out above already, in every layout.
+            <div class="volts num" aria-hidden="true">
+                {cells.iter().enumerate().map(|(i, &mv)| view! {
+                    <span class:end=ends(mv).is_some()>
+                        <i>{i + 1}</i>
+                        <b>{format!("{:.3}", f64::from(mv) / 1000.0)}</b>
+                        {ends(mv).map(|(mark, _)| format!(" {mark}"))}
+                    </span>
                 }).collect_view()}
             </div>
         </div>
@@ -126,26 +137,26 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
     let live = Memo::new(move |_| ui.is_live());
     let pins = move || ui.caps.with(|c| c.as_ref().is_some_and(|c| c.pins));
     let start = move || pins() && ui.status.with(Option::is_some) && !has_bms(ui);
+    let bms = move || {
+        link().map(|s| view! {
+            <span class="conn">
+                <i class=format!("dot {}", state_tone(s).class())></i>
+                {state_label(s)}
+                {paired().map(|(kind, addr)| view! {
+                    <span class="conn-sub">{kind_label(kind)} " " <span class="num">{DisplayAddr(addr).to_string()}</span></span>
+                })}
+                {wired().map(|l| view! {
+                    <span class="conn-sub">{protocol_label(l.protocol)} " over UART"</span>
+                })}
+            </span>
+        })
+    };
     view! {
         <Show when=move || !start() fallback=move || view! { <FirstStep ui=ui /> }>
-        <section class="panel" id="battery">
-            <div class="panel-head">
-                <h2>"Battery"</h2>
-                {move || link().map(|s| view! {
-                    <span class="conn">
-                        <i class=format!("dot {}", state_tone(s).class())></i>
-                        {state_label(s)}
-                        {paired().map(|(kind, addr)| view! {
-                            <span class="conn-sub">{kind_label(kind)} " " <span class="num">{DisplayAddr(addr).to_string()}</span></span>
-                        })}
-                        {wired().map(|l| view! {
-                            <span class="conn-sub">{protocol_label(l.protocol)} " over UART"</span>
-                        })}
-                    </span>
-                })}
-            </div>
+        <section class="battery" id="battery">
+            <h2 class="sr-only">"Battery"</h2>
             {move || match ui.data.get() {
-                None => match link() {
+                None => view! { <div class="charge">{bms}</div> {match link() {
                     Some(LinkState::Idle) => view! {
                         <p class="empty">{if wired().is_some() {
                             "The wired link has no pins yet. Set it up in the BMS tab."
@@ -158,13 +169,12 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
                     }.into_any(),
                     _ => view! {
                         <div class="skeleton" aria-label="Waiting for the BMS">
-                            <i style="width:9rem;height:3.5rem"></i>
-                            <i style="width:100%;height:6px"></i>
+                            <i style="width:9rem;height:2rem"></i>
                             <i style="width:70%"></i>
                             <i style="width:100%;height:9rem"></i>
                         </div>
                     }.into_any(),
-                },
+                }} }.into_any(),
                 Some(s) => {
                     let live = live.get();
                     let watts = s.voltage_mv as f64 * s.current_ma as f64 / 1e6;
@@ -182,23 +192,18 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
                     view! {
                         <div class:stale=!live>
                         <div class="charge">
-                            <div class="charge-figure">
-                                <b>{s.soc_percent}<small>"%"</small></b>
-                                {if live {
-                                    view! { <span>{state}{left.map(|l| format!(", {l}"))}</span> }.into_any()
-                                } else {
-                                    view! { <span class="state warn">{icon("alert")}{move || old_reading(ui.age_ms())}</span> }.into_any()
-                                }}
-                            </div>
-                            <div class=format!("meter {}", if live { soc_tone(s.soc_percent) } else { Tone::Muted }.class())
-                                role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow=s.soc_percent>
-                                <i style=format!("width:{}%", s.soc_percent.min(100))></i>
-                            </div>
+                            <b class=if live { soc_tone(s.soc_percent).class() } else { "" }>{s.soc_percent}" %"</b>
+                            {if live {
+                                view! { <span>{state}{left.map(|l| format!(", {l}"))}</span> }.into_any()
+                            } else {
+                                view! { <span class="state warn">{icon("alert")}{move || old_reading(ui.age_ms())}</span> }.into_any()
+                            }}
+                            {bms}
                         </div>
                         <dl class="readings">
-                            <div><dt>"Voltage"</dt><dd class="num">{fmt_milli(s.voltage_mv as i64, "V")}</dd></div>
-                            <div><dt>"Current"</dt><dd class="num">{fmt_milli(s.current_ma as i64, "A")}</dd></div>
-                            <div><dt>"Power"</dt><dd class="num">{format!("{:.0} W", watts.abs())}</dd></div>
+                            <div class="main"><dt>"Voltage"</dt><dd class="num">{fmt_milli(s.voltage_mv as i64, "V")}</dd></div>
+                            <div class="main"><dt>"Current"</dt><dd class="num">{fmt_milli(s.current_ma as i64, "A")}</dd></div>
+                            <div class="main"><dt>"Power"</dt><dd class="num">{format!("{:.0} W", watts.abs())}</dd></div>
                             <div><dt>"Capacity"</dt><dd class="num">{format!("{:.1} of {:.1} Ah", s.remaining_mah as f64 / 1000.0, s.full_charge_mah as f64 / 1000.0)}</dd></div>
                             <div><dt>"Temperature"</dt><dd class="num">{if temps.is_empty() { "–".to_string() } else { format!("{}\u{a0}°C", temps.join(" · ")) }}</dd></div>
                             <div><dt>"Cycles"</dt><dd class="num">{s.cycle_count}</dd></div>
@@ -227,7 +232,7 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
     }
 }
 
-/// The card of a board without a BMS: the way in.
+/// Shown for a board without a BMS: the way in.
 #[component]
 fn FirstStep(ui: Ui) -> impl IntoView {
     let start = move |_| {
@@ -235,7 +240,7 @@ fn FirstStep(ui: Ui) -> impl IntoView {
         ui.open.set(Some(Row::Bluetooth));
     };
     view! {
-        <section class="panel first">
+        <section class="first">
             <div>
                 {move || if all_off(ui) {
                     view! {
@@ -259,6 +264,13 @@ fn FirstStep(ui: Ui) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voltages_move_to_a_list_when_columns_get_narrow() {
+        assert_eq!(chart_class(16), "cells");
+        assert_eq!(chart_class(24), "cells many");
+        assert_eq!(chart_class(32), "cells listed");
+    }
 
     #[test]
     fn says_how_old_a_reading_is() {

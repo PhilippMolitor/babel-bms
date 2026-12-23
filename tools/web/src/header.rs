@@ -101,7 +101,7 @@ fn power_label(s: &BatteryState) -> String {
     format!("{:.0} W{way}", watts(s).abs())
 }
 
-/// Charge and power of the connected pack, as a link to the battery card.
+/// Charge and power of the connected pack, as a link to the battery section.
 /// Shows nothing rather than old figures.
 #[component]
 pub(crate) fn PackGlance(ui: Ui) -> impl IntoView {

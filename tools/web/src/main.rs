@@ -15,7 +15,7 @@
 //!
 //! Modules: `board` (the link, `src/platform.js`), `state` (what the page
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
-//! `settings` (the tabs under the battery card), `setup` (the features and
+//! `settings` (the tabs under the battery section), `setup` (the features and
 //! their panels), `header` (the pack at a glance in the top bar), `pinmap`
 //! (choosing pins on a drawing of the board), `usb`
 //! (the USB IDs the port picker lists), and `number` (number fields), and one per panel: `live`, `pairing`,

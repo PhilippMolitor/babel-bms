@@ -268,14 +268,8 @@ pub(crate) fn BluetoothPanel(ui: Ui) -> impl IntoView {
     let asking = RwSignal::new(false);
     let now = move || {
         view! {
-            {move || paired().map(|(kind, addr)| view! {
-                <div class="row">
-                    <span class="row-label">"Paired with"</span>
-                    <span class="row-value">
-                        {kind_label(kind)} " " <span class="muted-text num">{DisplayAddr(addr).to_string()}</span>
-                        {ui.status.get().is_some_and(|s| s.pin).then_some(", PIN saved")}
-                    </span>
-                </div>
+            {move || ui.status.get().is_some_and(|s| s.pin).then(|| view! {
+                <p class="hint">"The board has this BMS's PIN saved."</p>
             })}
             <Show when=move || asking.get()>
                 <div class="alert bad" role="alertdialog" aria-label="Forget this BMS?">
