@@ -469,6 +469,9 @@ fn PowerSwitch(
     });
     let flip = move |_| {
         if on.get_untracked() {
+            // Its settings may be open: left open, the row would count as
+            // being set up, and the switch would stay on.
+            ctx.close();
             power.off.run(());
         } else if shown.get_untracked() {
             ctx.close();
