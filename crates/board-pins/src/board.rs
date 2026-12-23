@@ -48,6 +48,22 @@ pub enum Rule {
     BuiltIn(&'static BuiltIn),
 }
 
+/// A pin the firmware holds at a level while a part is on: it switches the
+/// part's power, or takes it out of standby.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    Low(u8),
+    High(u8),
+}
+
+impl Hold {
+    pub fn gpio(self) -> u8 {
+        match self {
+            Self::Low(g) | Self::High(g) => g,
+        }
+    }
+}
+
 /// A part soldered to the board that one feature uses. The feature is still
 /// off until someone switches it on, but there is nothing to choose: it runs
 /// on these pins or not at all.
@@ -56,6 +72,7 @@ pub struct BuiltIn {
     wires: Wires,
     /// A display's kind and settings.
     panel: Option<PanelSettings>,
+    hold: &'static [Hold],
 }
 
 impl BuiltIn {
@@ -93,16 +110,36 @@ impl BuiltIn {
         }
     }
 
+    /// This part, which also needs these pins held to work.
+    pub const fn holding(self, hold: &'static [Hold]) -> Self {
+        Self { hold, ..self }
+    }
+
     /// Fails the build when a wire that needs a pin has none.
     const fn part(wiring: Wiring, slots: Slots) -> Self {
         match Wires::new(wiring, slots) {
-            Some(wires) => Self { wires, panel: None },
+            Some(wires) => Self {
+                wires,
+                panel: None,
+                hold: &[],
+            },
             None => panic!("a built-in part has a pin for every wire it needs"),
         }
     }
 
     pub fn wires(&self) -> Wires {
         self.wires
+    }
+
+    /// The pins to hold while it is on.
+    pub fn holds(&self) -> &'static [Hold] {
+        self.hold
+    }
+
+    /// Every pin that goes to it.
+    pub fn gpios(&self) -> impl Iterator<Item = u8> + '_ {
+        let wires = self.wires.iter().map(|(g, _)| g);
+        wires.chain(self.hold.iter().map(|h| h.gpio()))
     }
 
     /// The settings a built-in display starts with.
@@ -360,7 +397,8 @@ pub static EXAMPLE: Board = Board {
                 })
             },
             [Some(12), Some(11), Some(9), Some(10), None, Some(38)],
-        ),
+        )
+        .holding(&[Hold::Low(13), Hold::High(21)]),
     ],
     led: None,
     log: 43,
@@ -400,6 +438,16 @@ impl Board {
         self.built_in.iter().find(|b| b.feature() == f)
     }
 
+    /// The pins to hold for the built-in parts that `pins` switches on.
+    pub fn holds(&self, pins: &Pins) -> impl Iterator<Item = Hold> {
+        let on = |b: &&BuiltIn| pins.get(b.feature()) == Some(b.wires);
+        self.built_in
+            .iter()
+            .filter(on)
+            .flat_map(|b| b.hold)
+            .copied()
+    }
+
     /// The display settings to run with, given the saved ones. A built-in
     /// display is what it is: only how it is turned and how bright it is are
     /// the user's. Settings saved for another display don't count.
@@ -427,7 +475,7 @@ impl Board {
 
     /// What may use `gpio`; `None` when the board doesn't bring it out.
     pub fn rule(&self, gpio: u8) -> Option<Rule> {
-        let wired = |b: &&BuiltIn| b.wires.iter().any(|(g, _)| g == gpio);
+        let wired = |b: &&BuiltIn| b.gpios().any(|g| g == gpio);
         if let Some(b) = self.built_in.iter().find(wired) {
             return Some(Rule::BuiltIn(b));
         }

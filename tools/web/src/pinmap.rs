@@ -170,7 +170,8 @@ fn look(board: &Board, pins: &Pins, draft: Option<&Draft>, gpio: u8) -> (Look, S
         // Its feature is off, but nothing else gets the pin.
         Some(Rule::BuiltIn(b)) => {
             let wire = b.wires().iter().find(|(g, _)| *g == gpio);
-            let name = wire.map_or("", |(_, r)| r.name);
+            // Else it is one the part needs held (`Hold`).
+            let name = wire.map_or("Power", |(_, r)| r.name);
             (Look::Reserved, wire_label(b.feature(), name))
         }
         None => (Look::Reserved, String::new()),
@@ -436,6 +437,10 @@ mod tests {
             (Look::Reserved, "CAN TX".into())
         );
         assert_eq!(look(board, &off, None, 12).1, "Clock");
+        assert_eq!(
+            look(board, &off, None, 13),
+            (Look::Reserved, "Power".into())
+        );
         let can = board.built_in(Feature::Can).unwrap().wires();
         assert_eq!(look(board, &off.with(can), None, 4).0, Look::Used);
         let (title, text) = about(board, &off, None, 4);

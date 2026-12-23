@@ -14,7 +14,7 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 
 ## Boards
 
-- **BRD-1 Built-in parts that need more than their pins (S).** `BuiltIn` (`crates/board-pins`) covers a part that works as soon as its own wires are driven. Some boards also switch a display's or a transceiver's power or standby through another GPIO, and the firmware picks the light's driver by chip (WS2812 on the ESP32-S3, a plain LED on the ESP32-C3). Add the levels to hold, and the kind of light, to the board's table with the first board that needs them, so they can be tried on it.
+- **BRD-1 Choose the light's driver per board (S).** The firmware picks it by chip: a WS2812 on the ESP32-S3, a plain LED that is lit when low on the ESP32-C3. A board that differs (the Heltec WiFi LoRa 32 V3 is an ESP32-S3 with a plain LED) has to say `led: None` and stays dark. Add the kind of light to the board's table with the first board that needs it, so it can be tried there.
 
 ## Computer (USB HID)
 

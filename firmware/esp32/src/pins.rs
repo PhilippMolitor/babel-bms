@@ -10,7 +10,7 @@
 use core::cell::Cell;
 
 use bms_console::{CanUpdate, Pins, PinsStatus, PinsUpdate, Reply};
-use board_pins::Feature;
+use board_pins::{Feature, Hold};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -48,7 +48,8 @@ pub async fn load() -> Pins {
 /// A pin [`load`] returned, for the one feature it belongs to.
 pub fn take(gpio: u8) -> AnyPin<'static> {
     // Safety: `Pins::check` made sure that the pin exists on this board and
-    // that one feature has it. `main` hands each feature its pins once, and
+    // that one feature has it, or it is one a built-in part needs held,
+    // which `check` gives to nobody. `main` hands each feature its pins once, and
     // touches no other pins than the board's own BOOT and USB, which
     // `check` refuses. The display takes its pins again for every try,
     // after dropping the last one's.
@@ -66,6 +67,20 @@ pub fn route_log(pin: Option<u8>) {
     if let Some(gpio) = pin {
         let out = Output::new(take(gpio), Level::High, OutputConfig::default());
         OutputSignal::U0TXD.connect_to(&out.into_peripheral_output());
+    }
+}
+
+/// Powers the built-in parts that are on, or takes them out of standby,
+/// before anything talks to them. Until the next restart: a part switched
+/// off without one keeps its power.
+pub fn hold(pins: &Pins) {
+    for h in BOARD.holds(pins) {
+        let level = match h {
+            Hold::Low(_) => Level::Low,
+            Hold::High(_) => Level::High,
+        };
+        // The pin keeps its level: esp-hal resets nothing when this goes.
+        let _ = Output::new(take(h.gpio()), level, OutputConfig::default());
     }
 }
 

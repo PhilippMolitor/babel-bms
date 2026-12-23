@@ -311,11 +311,16 @@ fn garbage_never_panics() {
 fn built_in_parts_are_sound() {
     for b in BOARDS.into_iter().chain([&EXAMPLE]) {
         let mut on = Pins::default();
+        // No pin goes to two parts, or to a part and the light.
+        let all = b.built_in.iter().flat_map(|p| p.gpios());
+        let all: Vec<u8> = all.chain(b.led).collect();
+        let set: HashSet<u8> = all.iter().copied().collect();
+        assert_eq!(all.len(), set.len(), "{}", b.name);
         for part in b.built_in {
             // A second part of a feature would never be used.
             assert_eq!(b.built_in(part.feature()), Some(part), "{}", b.name);
             on = on.with(part.wires());
-            for (g, _) in part.wires().iter() {
+            for g in part.gpios() {
                 let lists = b.care.iter().chain(b.reserved);
                 assert!(!lists.map(|e| e.0).any(|x| x == g), "{}: GPIO{g}", b.name);
             }
@@ -347,8 +352,9 @@ fn built_in_parts_run_only_on_their_own_pins() {
 #[test]
 fn nothing_else_gets_a_built_in_parts_pins() {
     let b = &EXAMPLE;
-    // GPIO4 is on a header, GPIO11 isn't; both features are off.
-    for g in [4, 11] {
+    // GPIO4 is on a header, GPIO11 isn't, and the display needs GPIO13 held;
+    // both features are off.
+    for g in [4, 11, 13] {
         assert!(matches!(b.rule(g), Some(Rule::BuiltIn(_))));
         let p = Pins::default().with(wires(Wiring::Log, &[g]));
         assert_eq!(p.check(b), Err(PinError::Unavailable(g)));
@@ -357,6 +363,18 @@ fn nothing_else_gets_a_built_in_parts_pins() {
     let part = |g: &u8| matches!(b.rule(*g), Some(Rule::BuiltIn(_)));
     let uart = Wiring::Uart.suggest(b, &Pins::default());
     assert!(!uart.iter().flatten().any(part));
+}
+
+#[test]
+fn pins_are_held_only_for_parts_that_are_on() {
+    let b = &EXAMPLE;
+    let held = |p: Pins| b.holds(&p).collect::<Vec<_>>();
+    let part = |f| b.built_in(f).unwrap().wires();
+    assert_eq!(held(Pins::default()), []);
+    let can = Pins::default().with(part(Feature::Can));
+    assert_eq!(held(can), []);
+    let both = can.with(part(Feature::Display));
+    assert_eq!(held(both), [Hold::Low(13), Hold::High(21)]);
 }
 
 #[test]

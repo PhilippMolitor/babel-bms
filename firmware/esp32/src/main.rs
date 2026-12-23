@@ -155,6 +155,7 @@ async fn main(spawner: Spawner) -> ! {
     watchdog::feed();
     let pair = |w: Option<(u8, u8)>| w.map(|(tx, rx)| (pins::take(tx), pins::take(rx)));
     pins::route_log(wiring.log());
+    pins::hold(&wiring);
     spawner.spawn(pins::settings_task(wiring).unwrap_or_else(spawn_failed));
     #[cfg(feature = "esp32c3")]
     spawner.spawn(uart_log::drain_task().unwrap_or_else(spawn_failed));

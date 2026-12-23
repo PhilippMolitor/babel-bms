@@ -79,11 +79,13 @@ built_in: &[
         PanelSettings { bgr: Some(true), ..PanelSettings::for_panel(/* Panel::find("st7789-320x170") */) },
         // Clock, data, DC, CS, reset, backlight.
         [Some(12), Some(11), Some(9), Some(10), None, Some(38)],
-    ),
+    )
+    // Only if another pin switches the part's power or standby.
+    .holding(&[Hold::Low(13)]),
 ],
 ```
 
-That is all a board has to say; the rest follows from it. The part's pins can't be changed or given to anything else, whether the feature is on or not. A display is the one listed, with the settings listed: only its orientation, brightness and layout are the user's. The feature is still off until someone switches it on, which takes one click, as the setup app shows no pins, display list or connection to choose. A board without a light has `led: None`. `EXAMPLE` in `crates/board-pins/src/board.rs` is a complete table, used by the tests; no such board is built. List a UART port only if its isolator is on the board, because the setup app then doesn't ask for one.
+That is all a board has to say; the rest follows from it. The part's pins can't be changed or given to anything else, whether the feature is on or not. A display is the one listed, with the settings listed: only its orientation, brightness and layout are the user's. The feature is still off until someone switches it on, which takes one click, as the setup app shows no pins, display list or connection to choose. Pins listed with `holding` are driven to their level at start-up while the part is on, and left alone while it is off (the Heltec WiFi LoRa 32 V3, for example, powers its OLED only while GPIO36 is low). A board without a light has `led: None`. `EXAMPLE` in `crates/board-pins/src/board.rs` is a complete table, used by the tests; no such board is built. List a UART port only if its isolator is on the board, because the setup app then doesn't ask for one.
 
 The ESP32-C3 has no USB device controller, so it has no HID battery. Its setup console runs on the chip's USB-Serial-JTAG port, the same USB ID (303A:1001) its ROM download mode uses: the setup app asks a port with that ID `HELLO` and treats one that doesn't answer as download mode. `HELLO` says `hid=0`, so the app hides the battery settings. Before it writes an image, the app checks that the chip esptool finds matches the chip in the image's header. The firmware reports its board in `HELLO`, and the setup app picks that board's image. All use the 4 MB flash layout, so a bigger chip leaves the rest unused. The DevKitC-1 v1.0 had its LED on GPIO48: with the DevKitC-1 image it stays dark, the rest works.
 

@@ -7,7 +7,8 @@
 //!
 //! - [`Board`]: the pins a board brings out, and what each may be used for.
 //!   A board with parts of its own (a display, a CAN transceiver) lists them
-//!   as [`BuiltIn`]s: their pins and the display's settings are fixed.
+//!   as [`BuiltIn`]s: their pins, the levels they need held ([`Hold`]) and
+//!   the display's settings are fixed.
 //! - [`Wiring`]: what a feature needs, as a list of [`Role`]s. A display
 //!   comes in two wirings, SPI and I²C.
 //! - [`Pins`]: the pins every feature has, as saved in flash and sent over
@@ -22,7 +23,7 @@ use core::fmt::{self, Write};
 #[cfg(any(test, feature = "example"))]
 pub use board::EXAMPLE;
 pub use board::{
-    BOARDS, Board, BuiltIn, ESP32C3_SUPERMINI, ESP32S3_DEVKITC, ESP32S3_SUPERMINI, Pad, Rule,
+    BOARDS, Board, BuiltIn, ESP32C3_SUPERMINI, ESP32S3_DEVKITC, ESP32S3_SUPERMINI, Hold, Pad, Rule,
     UsbEnd, board,
 };
 
