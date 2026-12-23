@@ -649,4 +649,37 @@ mod tests {
         assert_eq!(end, 3 + BASIC.len());
         assert_eq!(find_frame(&buf[end..]), Err(Error::Incomplete));
     }
+    #[test]
+    fn garbage_never_panics() {
+        let auth = auth::password(&[1, 2, 3, 4, 5, 6], b"123456", 7);
+        // Whole frames, and the data of a frame whose checksum happened to hold.
+        let valid: [&[u8]; 6] = [
+            &BASIC,
+            &BASIC_BLE,
+            &CELLS_BLE,
+            &HW_BLE,
+            &BASIC_BLE[4..33],
+            &auth,
+        ];
+        checked_bytes::garbage::feed(&valid, |input| {
+            let _ = parse_frame(input);
+            let _ = find_frame(input);
+            let mut r = Reassembler::<128>::new();
+            for chunk in input.chunks(20) {
+                r.push(chunk, |f| {
+                    let _ = BasicInfo::parse(f.data);
+                    let _ = parse_cell_voltages(f.data);
+                });
+            }
+            if let Ok(info) = BasicInfo::parse(input) {
+                info.apply(&mut BatteryState::default());
+            }
+            let _ = parse_cell_voltages(input);
+            let _ = parse_hardware_version::<16>(input);
+            let _ = auth::parse(input);
+            let _ = auth::parse_request(input);
+            let mut server = auth::Server::new([1, 2, 3, 4, 5, 6], Some(*b"123456"));
+            let _ = server.on_write(input, 7);
+        });
+    }
 }

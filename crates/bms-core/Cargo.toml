@@ -10,8 +10,15 @@ publish.workspace = true
 
 [features]
 defmt = ["dep:defmt", "heapless/defmt"]
+# `garbage`: hostile battery states for the tests of other crates. Needs std.
+garbage = ["dep:checked-bytes"]
+
+[[test]]
+name = "garbage"
+required-features = ["garbage"]
 
 [dependencies]
+checked-bytes = { workspace = true, features = ["garbage"], optional = true }
 defmt = { workspace = true, optional = true }
 heapless.workspace = true
 

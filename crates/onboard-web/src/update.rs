@@ -645,4 +645,24 @@ mod tests {
         assert!(r.is_ok());
         assert!(actions.iter().rev().take(3).all(|a| *a == Action::Skip));
     }
+
+    #[test]
+    fn garbage_never_panics() {
+        // The image header and the first segment's header decide what
+        // everything after them means.
+        let good = app(&[&[1; 40], &[2; 9]], true);
+        let image = merged(&good, None);
+        let head = &good[..IMAGE_HEADER_LEN + 16];
+        checked_bytes::garbage::feed(&[head], |input| {
+            // Written over the start of the app, of the partition table and
+            // of the whole image.
+            for at in [APP as usize, TABLE_OFFSET as usize, 0] {
+                let mut damaged = image.clone();
+                for (to, &from) in damaged[at..].iter_mut().zip(input) {
+                    *to = from;
+                }
+                let _ = run(&damaged);
+            }
+        });
+    }
 }

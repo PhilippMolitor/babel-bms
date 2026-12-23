@@ -1,6 +1,8 @@
 //! Decodes real captures (see `fixtures/README.md`).
 
-use bms_ant::{Assembler, DeviceInfo, Error, FN_STATUS_ANSWER, Frame, Status};
+use bms_ant::{
+    Assembler, DeviceInfo, Error, FN_DEVICE_INFO_ANSWER, FN_STATUS_ANSWER, Frame, Status,
+};
 use bms_core::{BatteryState, DeciCelsius};
 
 const STATUS: &[u8] = include_bytes!("fixtures/status.bin");
@@ -107,15 +109,29 @@ fn hostile_input_never_panics() {
         data: &data,
     };
     assert_eq!(Status::parse(f), Err(Error::BadTempCount(200)));
-    for len in 0..200 {
-        let junk: Vec<u8> = (0..len).map(|i| (i * 53 + 7) as u8).collect();
-        let _ = Status::parse(Frame { data: &junk, ..f });
-        let _ = DeviceInfo::parse(Frame { data: &junk, ..f });
+    // Whole frames through the assembler, and the data of each answer as
+    // if its checksum had held.
+    let status = assemble(STATUS, 20).remove(0).1;
+    let info = assemble(DEVICE_INFO, 20).remove(0).1;
+    checked_bytes::garbage::feed(&[STATUS, DEVICE_INFO, &status, &info], |input| {
+        let decode = |f: Frame<'_>| {
+            if let Ok(st) = Status::parse(f) {
+                st.apply(&mut BatteryState::default());
+            }
+            let _ = DeviceInfo::parse(f);
+        };
         let mut asm = Assembler::new();
-        let mut j = vec![0x7E, 0xA1];
-        j.extend_from_slice(&junk);
-        asm.push(&j, |_| {});
-    }
+        for chunk in input.chunks(20) {
+            asm.push(chunk, decode);
+        }
+        for function in [FN_STATUS_ANSWER, FN_DEVICE_INFO_ANSWER] {
+            decode(Frame {
+                function,
+                address: 0,
+                data: input,
+            });
+        }
+    });
     // Header that promises an extra section that never ends.
     let mut asm = Assembler::new();
     let mut f = vec![0x7E, 0xA1, 0x12, 0, 0, 0, 0, 0, 0xFF, 0, 0, 0xFF];

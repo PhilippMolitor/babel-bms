@@ -544,4 +544,39 @@ pub(crate) mod tests {
             Some(20_000)
         );
     }
+
+    #[test]
+    fn garbage_never_panics() {
+        const IDS: [DataId; 6] = [
+            DataId::Rated,
+            DataId::Soc,
+            DataId::Mos,
+            DataId::Status,
+            DataId::Cells,
+            DataId::Temps,
+        ];
+        let valid = pack_frames();
+        let valid: StdVec<&[u8]> = valid.iter().map(|f| f.as_slice()).collect();
+        checked_bytes::garbage::feed(&valid, |input| {
+            let mut cycle = Cycle::new();
+            let mut take = |f: Frame| {
+                for id in IDS {
+                    cycle.apply(id, &f);
+                    let _ = cycle.complete(id);
+                }
+                let _ = parse_rated(&f);
+                let _ = cycle.state(None);
+                let _ = cycle.state(Some(1));
+            };
+            let mut reader = Reader::new();
+            reader.push(input, &mut take);
+            // The data of a frame whose checksum happened to hold, as an
+            // answer to each request.
+            if let Some(&data) = input.first_chunk() {
+                for id in IDS {
+                    take(Frame { id: id as u8, data });
+                }
+            }
+        });
+    }
 }

@@ -6,6 +6,9 @@
 //! hardware, so it builds and tests on the host.
 #![no_std]
 
+#[cfg(feature = "garbage")]
+pub mod garbage;
+
 use heapless::Vec;
 
 /// Maximum number of series cells tracked.

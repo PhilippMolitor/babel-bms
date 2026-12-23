@@ -42,13 +42,14 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 
 - **No ACK means the frame never completes.** With nothing else on the bus (or a wrong bitrate) TWAI goes error-passive and `transmit_async` returns `TransmissionAborted`. That is the "no-ack" bus state, not a firmware bug.
 - **VESC forgets BMS data after 2 s** (`MAX_CAN_AGE_SEC`). Send at 1 Hz or faster; the default is 10 Hz.
-- **VESC current is positive when discharging**, the opposite of `BatteryState::current_ma`.
+- **VESC current is positive when discharging**, the opposite of `BatteryState::current_ma`. Turn it around after the conversion to `f32`: `-current_ma` overflows for `i32::MIN`, which a JK can send.
 - **Current limits come from `SOC_SOH_TEMP_STAT`.** Without cell voltages the frame is meaningless, so it is not sent until cells are known.
 
 ## BMS
 
 - **JBD UART ground is the pack's B-.** If the pack also powers the computer, a wired UART link bypasses the low-side FETs. Prefer Bluetooth, or isolate the UART.
 - **JBD's Bluetooth module sits on the UART port.** Most JBD boards have one port for both: unplug the module to wire the UART.
+- **A BMS can send any number.** JK's current and capacities are raw 32-bit values, so a state can hold `u32::MAX` millivolts and `i32::MIN` milliamps. Remaining charge times voltage didn't fit the `i64` the display worked it out in. `bms_core::garbage::states` has such states for tests.
 - **Daly's `A5` current is inverted.** Above the 30000 offset the pack discharges (python-daly-bms, dbus-serialbattery), unlike `BatteryState::current_ma`.
 - **A BMS takes one Bluetooth connection.** The phone app holding it looks like "the BMS doesn't answer".
 - **A JK asks for new connection parameters and hangs up if unanswered.** About a second after connecting it sends an L2CAP Connection Parameter Update Request (15-20 ms interval); without an answer carrying the request's identifier it drops the link 30 s later with "Unacceptable Connection Parameters" and beeps twice on the reconnect. Someone must take `RequestConnectionParams` from the connection's events (`bms_events` in `src/ble/session.rs`), and TrouBLE 0.7.0 sent the answer under a new identifier (`firmware/esp32/vendor/trouble-host/PATCHED.md`). A drop at a fixed time after connecting is a protocol timer, not the radio: log the disconnect reason.

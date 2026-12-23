@@ -172,7 +172,7 @@ impl Counters {
     pub fn update(&mut self, state: &BatteryState, dt_ms: u32) {
         let hours = dt_ms as f32 / 3_600_000.0;
         // VESC's i_in is positive while discharging.
-        let i = -state.current_ma as f32 / 1000.0;
+        let i = -(state.current_ma as f32) / 1000.0;
         let v = state.voltage_mv as f32 / 1000.0;
         let ah = i * hours;
         let wh = ah * v;
@@ -223,7 +223,7 @@ impl Telemetry {
 
         let v_tot = state.voltage_mv as f32 / 1000.0;
         // VESC's i_in is positive while discharging.
-        let i_in = -state.current_ma as f32 / 1000.0;
+        let i_in = -(state.current_ma as f32) / 1000.0;
 
         // V_TOT: pack voltage, charger input voltage.
         let mut b = Buf::new();

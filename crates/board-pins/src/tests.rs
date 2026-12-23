@@ -270,3 +270,31 @@ fn updates_change_one_feature() {
     assert!(!PinsUpdate::off(Feature::Light).apply(p).light);
     assert!(PinsUpdate::default().is_empty());
 }
+
+#[test]
+fn garbage_never_panics() {
+    let saved = Pins::legacy(s3(), true, true).to_bytes();
+    checked_bytes::garbage::feed(&[&saved], |input| {
+        let mut record = [NONE; Pins::LEN];
+        for (to, &from) in record.iter_mut().zip(input) {
+            *to = from;
+        }
+        let _ = (Pins::is_record(&record), Pins::from_bytes(&record));
+        // Then with a checksum that holds, whatever the rest says.
+        if let Some((sum, body)) = record.split_last_mut() {
+            *sum = checksum(body);
+        }
+        // What the firmware does with a record it accepted.
+        if let Some(pins) = Pins::from_bytes(&record) {
+            for board in [s3(), c3()] {
+                let _ = pins.check(board);
+                for gpio in 0..=255 {
+                    let _ = pins.owner(board, gpio);
+                }
+            }
+            let _ = (pins.can(), pins.uart(), pins.log(), pins.display());
+            let _ = pins.write(&mut String::new());
+            let _ = pins.needs_restart(&Pins::legacy(s3(), false, false));
+        }
+    });
+}
