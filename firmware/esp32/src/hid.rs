@@ -131,6 +131,8 @@ pub async fn hid_task(mut writer: HidWriter<'static, UsbDriver, 16>) -> ! {
         was_present = state.is_some();
         let s = settings();
         let status = REPORTER.lock(|r| r.borrow_mut().status(state.as_ref(), &s));
+        // Without a reading the status report says the battery is absent;
+        // the zeros here only fill a report the descriptor promises.
         let electrical = ElectricalReport::from_state(&state.unwrap_or_default());
         for report in [&status.to_bytes()[..], &electrical.to_bytes()[..]] {
             if let Err(e) = writer.write(report).await {

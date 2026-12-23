@@ -297,7 +297,6 @@ pub struct Updater {
     /// and for an image without a bundle.
     web: Option<bundle::Checker>,
     web_len: Option<u32>,
-    web_seen: bool,
     /// The image's partition table matched the board's.
     table_ok: bool,
 }
@@ -311,7 +310,6 @@ impl Updater {
             app: AppParser::new(layout.app_len, layout.chip_id),
             web: None,
             web_len: None,
-            web_seen: false,
             table_ok: false,
         }
     }
@@ -354,7 +352,6 @@ impl Updater {
         if in_region(l.web_offset, l.web_len) {
             let at = offset - l.web_offset;
             if at == 0 {
-                self.web_seen = true;
                 // An image without a bundle keeps the board's.
                 if let Some(h) = bundle::Header::parse(data) {
                     if h.len > l.web_len {
@@ -398,11 +395,6 @@ impl Updater {
             None => None,
         };
         Ok(Summary { app_len, web_len })
-    }
-
-    /// Whether the image reached the `web` partition at all.
-    pub fn saw_web(&self) -> bool {
-        self.web_seen
     }
 }
 

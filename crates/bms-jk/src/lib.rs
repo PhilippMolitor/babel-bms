@@ -328,8 +328,9 @@ impl Layout {
 
     fn plausible(self, d: &[u8; FRAME_LEN]) -> bool {
         let mask = le32(d, 54 + self.cell_offset());
-        let n = mask.count_ones() as usize;
-        if n == 0 || mask >> self.cells().min(31) > 1 {
+        // No cell switched on, or one past what the layout holds.
+        let beyond = mask.checked_shr(self.cells() as u32).unwrap_or(0);
+        if mask == 0 || beyond != 0 {
             return false;
         }
         let sum: u32 = (0..self.cells())
@@ -545,5 +546,26 @@ mod tests {
             assert_eq!(info.software_major(), major, "{sw}");
             assert_eq!(info.layout_hint(), layout, "{sw}");
         }
+    }
+
+    /// Eight cells at 3.3 V in the 24-cell layout, with `mask` as the cells
+    /// switched on.
+    fn cell_info_24s(mask: u32) -> [u8; FRAME_LEN] {
+        let mut d = [0u8; FRAME_LEN];
+        for cell in 0..8 {
+            d[6 + 2 * cell..8 + 2 * cell].copy_from_slice(&3300u16.to_le_bytes());
+        }
+        d[54..58].copy_from_slice(&mask.to_le_bytes());
+        d[118..122].copy_from_slice(&26_400u32.to_le_bytes());
+        d
+    }
+
+    #[test]
+    fn a_cell_past_the_layout_is_not_plausible() {
+        assert!(Layout::Jk02_24S.plausible(&cell_info_24s(0xFF)));
+        // Cell 25 of 24: the check let exactly this bit through.
+        assert!(!Layout::Jk02_24S.plausible(&cell_info_24s(0xFF | 1 << 24)));
+        assert!(!Layout::Jk02_24S.plausible(&cell_info_24s(0xFF | 1 << 31)));
+        assert!(!Layout::Jk02_24S.plausible(&cell_info_24s(0)));
     }
 }

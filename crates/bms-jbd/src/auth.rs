@@ -320,13 +320,6 @@ impl Unlock {
     }
 }
 
-/// Converts on-air (little-endian) address bytes to display order.
-pub fn display_order(on_air: [u8; 6]) -> [u8; 6] {
-    let mut m = on_air;
-    m.reverse();
-    m
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,10 +494,5 @@ mod tests {
             parse_request(&frame(0x42, &[1, 2])),
             Some((0x42, &[1u8, 2][..]))
         );
-    }
-
-    #[test]
-    fn mac_order() {
-        assert_eq!(display_order([1, 2, 3, 4, 5, 6]), [6, 5, 4, 3, 2, 1]);
     }
 }
