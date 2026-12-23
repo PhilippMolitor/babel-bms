@@ -16,7 +16,7 @@ use wasm_bindgen::prelude::*;
 use bms_console::{Command, WifiUpdate};
 
 use crate::board::{fetch_bytes, js_err};
-use crate::firmware::{FwUi, Index, PAGES_URL, board_or_legacy, connected_board, default_release};
+use crate::firmware::{FwUi, Index, PAGES_URL, connected_board, default_release};
 use crate::setup::{Actions, Ctx, Info};
 use crate::state::{Conn, Ui};
 use crate::view::{Tone, icon};
@@ -99,8 +99,7 @@ pub fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl 
     });
     let busy = move || matches!(state.get(), FwUi::Busy(_));
     // The board this page runs on; on-board mode has no board picker.
-    let here =
-        move || connected_board(&ui.conn.get()).unwrap_or_else(|| board_or_legacy("").to_string());
+    let here = move || connected_board(&ui.conn.get());
 
     let install_release = move |_| {
         let Some(release) = releases()
@@ -109,7 +108,11 @@ pub fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl 
         else {
             return state.set(FwUi::Failed("Pick a version first.".into()));
         };
-        let board = here();
+        let Some(board) = here() else {
+            return state.set(FwUi::Failed(
+                "The board hasn't said which board it is. Reconnect, then try again.".into(),
+            ));
+        };
         let Some(entry) = release.targets.iter().find(|t| t.target == board).cloned() else {
             return state.set(FwUi::Failed(format!(
                 "{} has no build for this board.",
@@ -188,7 +191,7 @@ pub fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl 
                     Some(_) => view! {
                         <p class="hint">
                             "No internet here for the release list. Download "
-                            <code>{move || format!("babel-bms-{}.bin", here())}</code>
+                            <code>{move || format!("babel-bms-{}.bin", here().unwrap_or_else(|| "…".into()))}</code>
                             " from the releases on another network first, then pick it below."
                         </p>
                     }.into_any(),

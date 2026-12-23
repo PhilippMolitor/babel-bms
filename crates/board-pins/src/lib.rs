@@ -192,14 +192,6 @@ impl Wires {
         ok.then_some(Self { wiring, slots })
     }
 
-    fn from_pins(wiring: Wiring, pins: &[u8]) -> Option<Self> {
-        let mut slots = [None; MAX_ROLES];
-        for (s, p) in slots.iter_mut().zip(pins) {
-            *s = Some(*p);
-        }
-        Self::new(wiring, slots)
-    }
-
     pub fn wiring(&self) -> Wiring {
         self.wiring
     }
@@ -301,13 +293,6 @@ pub struct Pins {
     pub light: bool,
 }
 
-/// What a board set up with earlier firmware had switched on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Earlier {
-    pub can: bool,
-    pub uart: bool,
-}
-
 /// A new board: every feature off. The light stays on, as the one sign of
 /// life a board without a computer has.
 impl Default for Pins {
@@ -328,26 +313,6 @@ impl Pins {
     /// Bytes in flash (a multiple of 4: flash writes whole words).
     pub const LEN: usize = 24;
     const MAGIC: [u8; 3] = *b"PB1";
-
-    /// The pins for a board that has none saved: a new one, or one that ran
-    /// firmware from before they could be chosen (`earlier`). That one keeps
-    /// what it used.
-    pub fn first_start(board: &Board, earlier: Option<Earlier>) -> Self {
-        earlier.map_or_else(Self::default, |e| Self::legacy(board, e.can, e.uart))
-    }
-
-    /// The fixed pins of earlier firmware: CAN on GPIO4 and GPIO5 and the
-    /// UART on GPIO6 and GPIO7 where switched on, and the log always.
-    fn legacy(board: &Board, can: bool, uart: bool) -> Self {
-        let wires = |on: bool, w, pins: &[u8]| on.then(|| Wires::from_pins(w, pins)).flatten();
-        Self {
-            can: wires(can, Wiring::Can, &[4, 5]),
-            uart: wires(uart, Wiring::Uart, &[6, 7]),
-            display: None,
-            log: wires(true, Wiring::Log, &[board.log]),
-            light: true,
-        }
-    }
 
     pub fn get(&self, f: Feature) -> Option<Wires> {
         match f {

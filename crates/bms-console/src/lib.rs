@@ -12,7 +12,7 @@
 //!
 //! | Line | Does |
 //! |---|---|
-//! | `HELLO` | → `HELLO version=.. link=ble\|uart board=esp32s3-supermini logs=1 hid=1 relay=1 pins=1 display=1` (`link`: the link in use; `logs=1`: it knows `LOG`; `hid=0`: no USB battery, no `HID`; `relay=1`: it knows `RELAY`; `pins=1`: it knows `PINS`; `display=1`: it knows `DISP`, `LAYOUT` and `BLOCK`) |
+//! | `HELLO` | → `HELLO version=.. board=esp32s3-supermini hid=1` (`hid=0`: no USB battery, no `HID`) |
 //! | `STATUS` | → `STATUS ..` (also sent on every change) |
 //! | `SCAN secs=8` | scan for BMSes: one `DEV ..` per BMS, then `SCAN count=N` |
 //! | `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456` | connect, unlock, read once; on success save → `PAIR ok=1 ..` or `PAIR ok=0 reason=..` |
@@ -401,46 +401,29 @@ mod tests {
     }
 
     #[test]
-    fn hello_from_firmware_without_a_board() {
-        assert_eq!(
-            Reply::parse("HELLO version=v0.1.0 link=ble"),
-            Some(Reply::Hello {
-                version: Name::try_from("v0.1.0").unwrap(),
-                link: Name::try_from("ble").unwrap(),
-                board: Name::new(),
-                // Nor `logs=`: it doesn't know `LOG`.
-                logs: false,
-                // Nor `hid=`: every board then had the USB battery.
-                hid: true,
-                relay: false,
-                display: false,
-                // Nor `pins=`: they were fixed.
-                pins: false,
-            })
-        );
+    fn a_reply_that_leaves_something_out_is_not_read() {
+        // No guessing what a board meant: the line shows in the app's log.
+        for line in [
+            "HELLO version=v0.1.0",
+            "HELLO version=v0.1.0 board=esp32s3-supermini",
+            "STATUS state=connected kind=none",
+            "STATUS state=connected kind=jbd addr=A4:C1:37:12:34:56 rnd=0 fets=0",
+        ] {
+            assert_eq!(Reply::parse(line), None, "{line}");
+        }
     }
 
     #[test]
     fn replies() {
         roundtrip_reply(Reply::Hello {
             version: Name::try_from("v0.3.0").unwrap(),
-            link: Name::try_from("ble").unwrap(),
             board: Name::try_from("esp32s3-devkitc").unwrap(),
-            logs: true,
             hid: true,
-            relay: false,
-            display: false,
-            pins: false,
         });
         roundtrip_reply(Reply::Hello {
             version: Name::try_from("v0.4.0").unwrap(),
-            link: Name::try_from("uart").unwrap(),
             board: Name::try_from("esp32c3-supermini").unwrap(),
-            logs: true,
             hid: false,
-            relay: true,
-            display: true,
-            pins: true,
         });
         roundtrip_reply(Reply::Log(LogLine {
             ms: 123_456,
@@ -459,16 +442,6 @@ mod tests {
             pin: false,
             fets: false,
         }));
-        // Older firmware: no `fets`, so no FET switches.
-        assert_eq!(
-            Reply::parse("STATUS state=connected kind=none"),
-            Some(Reply::Status(Status {
-                state: LinkState::Connected,
-                paired: None,
-                pin: false,
-                fets: false,
-            }))
-        );
         roundtrip_reply(Reply::Device {
             kind: BmsKind::Jk,
             addr: A,

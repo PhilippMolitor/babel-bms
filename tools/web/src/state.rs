@@ -28,13 +28,10 @@ pub(crate) enum Conn {
     Connecting,
     Connected {
         version: String,
-        link: String,
         /// The board the firmware runs on, such as `esp32s3-supermini`.
         board: String,
-        /// The firmware sends its log (`LOG on=1`).
-        logs: bool,
     },
-    /// The port opened but the firmware doesn't answer: too old for setup.
+    /// The port opened but nothing on it answers `HELLO`.
     Silent,
 }
 
@@ -63,8 +60,6 @@ pub(crate) struct Caps {
     pub(crate) board: String,
     /// It can be a USB battery.
     pub(crate) hid: bool,
-    /// Its features get their pins here (`PINS`).
-    pub(crate) pins: bool,
 }
 
 /// Everything the page shows; all `Copy` handles.
@@ -74,8 +69,6 @@ pub(crate) struct Ui {
     pub(crate) caps: RwSignal<Option<Caps>>,
     /// Which feature uses which pins.
     pub(crate) pins: RwSignal<Option<PinsStatus>>,
-    /// The firmware can drive a display.
-    pub(crate) display: RwSignal<bool>,
     /// The tab picked, and the row opened on the BMS tab.
     pub(crate) tab: RwSignal<Tab>,
     pub(crate) open: RwSignal<Option<Row>>,
@@ -93,11 +86,11 @@ pub(crate) struct Ui {
     pub(crate) clock: RwSignal<f64>,
     pub(crate) can: RwSignal<Option<CanStatus>>,
     pub(crate) wifi: RwSignal<Option<WifiStatus>>,
-    /// Bluetooth or wired UART; `None` from firmware without the setting.
+    /// Bluetooth or wired UART.
     pub(crate) link: RwSignal<Option<LinkSettings>>,
-    /// The battery the computer sees; `None` from firmware without the setting.
+    /// The battery the computer sees; stays `None` on a board without one.
     pub(crate) hid: RwSignal<Option<HidStatus>>,
-    /// The Bluetooth passthrough; `None` from firmware without it.
+    /// The Bluetooth passthrough.
     pub(crate) relay: RwSignal<Option<RelayStatus>>,
     /// The board's display and its layout.
     pub(crate) screen: Screen,
@@ -159,46 +152,28 @@ impl Ui {
         match reply {
             Reply::Hello {
                 version,
-                link,
                 board,
-                logs,
                 hid,
-                relay,
-                display,
-                pins,
             } => {
                 // Boards without the USB battery (ESP32-C3) answer `HID`
                 // with an error; don't ask them.
                 if hid {
                     send(Command::Hid(HidUpdate::default()));
                 }
-                if relay {
-                    send(Command::Relay(RelayUpdate::default()));
-                }
-                self.display.set(display);
-                if display {
-                    self.screen.reconnected();
-                    send(Command::Display(DisplayUpdate::default()));
-                }
-                if pins {
-                    send(Command::Pins(PinsUpdate::default()));
-                }
-                if logs {
-                    // The board sends the lines it kept first: start afresh.
-                    self.logs.set(Vec::new());
-                    send(Command::Log(true));
-                }
-                let board = crate::firmware::board_or_legacy(&board).to_string();
+                send(Command::Relay(RelayUpdate::default()));
+                self.screen.reconnected();
+                send(Command::Display(DisplayUpdate::default()));
+                send(Command::Pins(PinsUpdate::default()));
+                // The board sends the lines it kept first: start afresh.
+                self.logs.set(Vec::new());
+                send(Command::Log(true));
                 self.caps.set(Some(Caps {
-                    board: board.clone(),
+                    board: board.to_string(),
                     hid,
-                    pins,
                 }));
                 self.conn.set(Conn::Connected {
                     version: version.to_string(),
-                    link: link.to_string(),
-                    board,
-                    logs,
+                    board: board.to_string(),
                 })
             }
             Reply::Log(_) => {}
@@ -289,7 +264,6 @@ impl Ui {
         self.hid.set(None);
         self.relay.set(None);
         self.pins.set(None);
-        self.display.set(false);
         self.screen.clear();
         self.open.set(None);
         self.scanning.set(false);

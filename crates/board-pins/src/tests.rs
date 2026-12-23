@@ -15,7 +15,19 @@ const WIRINGS: [Wiring; 5] = [
 ];
 
 fn wires(w: Wiring, pins: &[u8]) -> Wires {
-    Wires::from_pins(w, pins).unwrap()
+    let mut slots = [None; MAX_ROLES];
+    for (slot, pin) in slots.iter_mut().zip(pins) {
+        *slot = Some(*pin);
+    }
+    Wires::new(w, slots).unwrap()
+}
+
+/// A board with CAN, the UART and the log on.
+fn in_use(b: &Board) -> Pins {
+    Pins::default()
+        .with(wires(Wiring::Can, &[4, 5]))
+        .with(wires(Wiring::Uart, &[6, 7]))
+        .with(wires(Wiring::Log, &[b.log]))
 }
 
 fn s3() -> &'static Board {
@@ -68,23 +80,6 @@ fn a_new_board_uses_only_its_light() {
         assert_eq!(p.check(b), Ok(()));
         let used: Vec<u8> = b.gpios().filter(|g| p.owner(b, *g).is_some()).collect();
         assert_eq!(used, [b.led], "{}", b.name);
-    }
-}
-
-#[test]
-fn older_boards_keep_their_pins() {
-    for b in BOARDS {
-        let old = |can, uart| Pins::first_start(b, Some(Earlier { can, uart }));
-        let p = old(true, true);
-        assert_eq!(p.check(b), Ok(()), "{}", b.name);
-        assert_eq!((p.can(), p.uart()), (Some((4, 5)), Some((6, 7))));
-        assert_eq!(p.log(), Some(b.log));
-        assert!(p.display().is_none() && p.light);
-        let p = old(false, false);
-        assert_eq!((p.can(), p.uart()), (None, None));
-        assert_eq!(p.log(), Some(b.log));
-        // A new board has no earlier settings.
-        assert_eq!(Pins::first_start(b, None), Pins::default());
     }
 }
 
@@ -186,7 +181,7 @@ fn lines_and_bytes_roundtrip() {
             p.light = false;
             assert_eq!(reread(p), p);
             assert_eq!(Pins::from_bytes(&p.to_bytes()), Some(p));
-            let full = Pins::legacy(b, true, true).with(one);
+            let full = in_use(b).with(one);
             assert_eq!(reread(full), full);
             assert_eq!(Pins::from_bytes(&full.to_bytes()), Some(full));
         }
@@ -201,7 +196,7 @@ fn lines_and_bytes_roundtrip() {
 fn refuses_erased_damaged_and_half_records() {
     assert_eq!(Pins::from_bytes(&[0xFF; Pins::LEN]), None);
     assert_eq!(Pins::from_bytes(&[0; Pins::LEN]), None);
-    let good = Pins::legacy(s3(), true, true).to_bytes();
+    let good = in_use(s3()).to_bytes();
     for i in 0..Pins::LEN {
         let mut b = good;
         b[i] ^= 1;
@@ -262,7 +257,7 @@ fn restarts_only_when_pins_must_change_hands() {
 
 #[test]
 fn updates_change_one_feature() {
-    let p = Pins::legacy(s3(), true, true);
+    let p = in_use(s3());
     let off = PinsUpdate::off(Feature::Can).apply(p);
     assert_eq!((off.can(), off.uart()), (None, Some((6, 7))));
     let on = PinsUpdate::assign(wires(Wiring::Can, &[1, 2])).apply(off);
@@ -273,7 +268,7 @@ fn updates_change_one_feature() {
 
 #[test]
 fn garbage_never_panics() {
-    let saved = Pins::legacy(s3(), true, true).to_bytes();
+    let saved = in_use(s3()).to_bytes();
     checked_bytes::garbage::feed(&[&saved], |input| {
         let mut record = [NONE; Pins::LEN];
         for (to, &from) in record.iter_mut().zip(input) {
@@ -294,7 +289,7 @@ fn garbage_never_panics() {
             }
             let _ = (pins.can(), pins.uart(), pins.log(), pins.display());
             let _ = pins.write(&mut String::new());
-            let _ = pins.needs_restart(&Pins::legacy(s3(), false, false));
+            let _ = pins.needs_restart(&Pins::default());
         }
     });
 }
