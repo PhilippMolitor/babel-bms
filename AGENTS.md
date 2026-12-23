@@ -10,6 +10,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 | --- | --- |
 | What the project does, for users | `README.md` |
 | Code layout, flashing, logs, setup protocol, releases | `docs/development.md` |
+| Contributing: pull requests, what agentic work must verify, bug reports | `CONTRIBUTING.md` |
 | BMS protocol research, how each OS treats the USB battery | `docs/research.md` |
 | Wiring the board: pins, CAN transceiver, LED | `docs/wiring.md` |
 | Mistakes already made once | `docs/pitfalls.md` |
@@ -67,6 +68,10 @@ Run cargo with `--locked` in automation. Never edit `Cargo.lock` by hand.
 ## Stop and ask only about
 
 Licensing outside the `deny.toml` allowlist, releases and tags, secrets, destructive git, USB VID/PID changes, and the flash layout. Otherwise keep working.
+
+## Pull requests
+
+Read `CONTRIBUTING.md` before opening one: its section on AI agents applies to you. In short: open it against `main`, one topic each. The person you work for has to read and understand the whole diff, so keep it small. Remove AI slop from code, text and interface, with a fitting skill or by hand; unchecked vibe coded pull requests are declined. Name the source of protocol facts, and say what ran, what was tried on hardware and what was not verified.
 
 ## Commits
 
