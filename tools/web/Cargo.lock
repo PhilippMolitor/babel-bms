@@ -140,6 +140,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-alarms"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "heapless",
+]
+
+[[package]]
 name = "bms-ant"
 version = "0.1.0"
 dependencies = [
@@ -164,6 +172,7 @@ dependencies = [
 name = "bms-console"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-ble",
  "bms-core",
  "bms-display",
@@ -240,6 +249,7 @@ dependencies = [
 name = "board-pins"
 version = "0.1.0"
 dependencies = [
+ "bms-alarms",
  "bms-display",
  "bms-switches",
  "status-light",

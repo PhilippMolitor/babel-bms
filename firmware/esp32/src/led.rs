@@ -8,8 +8,8 @@
 //! The light can be switched off in the setup app (`pins.rs`), which frees
 //! its pin.
 //!
-//! Holding the BOOT button (GPIO0; GPIO9 on the ESP32-C3) for 3 s forgets
-//! the paired BMS. Pairing with another one takes the setup app.
+//! A short press of the BOOT button (GPIO0; GPIO9 on the ESP32-C3) silences
+//! the alarms (`alarms.rs`). Holding it for 3 s forgets the paired BMS. Pairing with another one takes the setup app.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -136,7 +136,7 @@ async fn rgb(
 /// How long BOOT must be held to forget the pairing.
 const FORGET_HOLD: Duration = Duration::from_secs(3);
 
-/// Watches the BOOT button; a long press asks the BLE task to forget the
+/// Watches the BOOT button; a short press silences the alarms, a long one asks the BLE task to forget the
 /// pairing.
 #[embassy_executor::task]
 pub async fn button_task(pin: AnyPin<'static>) {
@@ -151,6 +151,8 @@ pub async fn button_task(pin: AnyPin<'static>) {
             info!("BOOT held: forgetting the paired BMS");
             crate::ble::request_forget();
             button.wait_for_high().await;
+        } else {
+            crate::alarms::silence();
         }
     }
 }

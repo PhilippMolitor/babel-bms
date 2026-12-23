@@ -33,6 +33,12 @@ fn contacts() -> impl Iterator<Item = Wiring> {
         .flat_map(|f| Contact::all().map(move |c| Wiring::Contact(f, c)))
 }
 
+/// Every wiring of the buzzer and the alarm output.
+fn alarm_wirings() -> impl Iterator<Item = Wiring> {
+    let outs = Active::ALL.map(Wiring::AlarmOut);
+    Buzzer::ALL.into_iter().map(Wiring::Buzzer).chain(outs)
+}
+
 /// A board with CAN, the UART and the log on.
 fn in_use(b: &Board) -> Pins {
     Pins::default()
@@ -207,7 +213,7 @@ fn required_wires_need_a_pin() {
 #[test]
 fn lines_and_bytes_roundtrip() {
     for b in BOARDS {
-        for w in WIRINGS.into_iter().chain(contacts()) {
+        for w in WIRINGS.into_iter().chain(contacts()).chain(alarm_wirings()) {
             let one = Wires::new(w, w.suggest(b, &Pins::default())).unwrap();
             let mut p = Pins::default().with(one);
             p.light = false;
@@ -247,6 +253,13 @@ fn refuses_erased_damaged_and_half_records() {
         b[Pins::LEN - 1] = checksum(&b[..Pins::LEN - 1]);
         assert_eq!(Pins::from_bytes(&b), None, "{contact} {pin}");
     }
+    // The same for the buzzer and the alarm output.
+    for (at, kind, pin) in [(22, 0, NONE), (22, 3, 1), (24, NONE, 1), (24, 2, 1)] {
+        let mut b = good;
+        b[at..at + 2].copy_from_slice(&[kind, pin]);
+        b[Pins::LEN - 1] = checksum(&b[..Pins::LEN - 1]);
+        assert_eq!(Pins::from_bytes(&b), None, "{at}: {kind} {pin}");
+    }
 }
 
 #[test]
@@ -270,6 +283,10 @@ fn malformed_values_are_refused() {
         ("charge", "button-up"),
         ("discharge", "button-up:1,2"),
         ("balancer", "lever-up:1"),
+        ("buzzer", "5"),
+        ("buzzer", "loud:5"),
+        ("alarm-out", "tone:5"),
+        ("alarm-out", "high:-"),
         ("light", "2"),
     ] {
         assert_eq!(parse(k, v), None, "{k}={v}");
@@ -323,6 +340,25 @@ fn each_function_has_a_switch_of_its_own() {
     );
     let shared = p.with(wires(Wiring::Contact(Function::Discharge, BUTTON), &[13]));
     assert_eq!(shared.check(s3()), Err(PinError::Twice(13)));
+}
+
+#[test]
+fn the_buzzer_and_the_output_have_a_pin_each() {
+    let p = Pins::default()
+        .with(wires(Wiring::Buzzer(Buzzer::Tone), &[1]))
+        .with(wires(Wiring::AlarmOut(Active::Low), &[2]));
+    assert_eq!(p.check(s3()), Ok(()));
+    assert_eq!(p.buzzer(), Some((Buzzer::Tone, 1)));
+    assert_eq!(p.alarm_out(), Some((Active::Low, 2)));
+    let off = PinsUpdate::off(Feature::Buzzer).apply(p);
+    assert_eq!(
+        (off.buzzer(), off.alarm_out()),
+        (None, Some((Active::Low, 2)))
+    );
+    // Its pin would stay as it is, sounding or not.
+    assert!(off.needs_restart(&p));
+    let same = p.with(wires(Wiring::Buzzer(Buzzer::Tone), &[2]));
+    assert_eq!(same.check(s3()), Err(PinError::Twice(2)));
 }
 
 #[test]

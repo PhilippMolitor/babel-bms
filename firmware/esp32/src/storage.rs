@@ -2,7 +2,7 @@
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
 //! Settings (the paired BMS, the pins, the CAN, hotspot, link, battery,
-//! Bluetooth passthrough and display settings) live in the `nvs` data
+//! Bluetooth passthrough, display and alarm settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
 //! from offset 0 up to the end of the `web` partition, and updates over WiFi
@@ -11,6 +11,7 @@
 //! saved".
 
 use crate::log::{info, warn};
+use bms_alarms::Settings as AlarmSettings;
 use bms_ble::Pairing;
 use bms_ble::relay::RelaySettings;
 use bms_console::Pins;
@@ -70,6 +71,8 @@ enum Record {
     Panel = 8,
     /// What the display shows (`bms_display::Layout`).
     Layout = 9,
+    /// The alarm rules (`bms_alarms::Settings`).
+    Alarms = 14,
 }
 
 /// A flash operation failed (logged where it happened).
@@ -85,7 +88,7 @@ impl Storage {
                 .as_ref()
                 .and_then(|table| table.find_partition(PartitionType::Data(t)).ok().flatten())
         };
-        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 10 * SECTOR);
+        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 15 * SECTOR);
         let web = find(DataPartitionSubType::Spiffs);
         match &nvs {
             Some(p) => info!("settings in nvs at 0x{:X}", p.offset()),
@@ -441,6 +444,23 @@ impl Storage {
         let ok = self.write(Record::Layout, &layout.to_bytes(size));
         if ok {
             info!("display layout saved");
+        }
+        ok
+    }
+
+    pub fn load_alarms(&mut self) -> AlarmSettings {
+        self.read::<{ AlarmSettings::LEN }>(Record::Alarms)
+            .and_then(|b| AlarmSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_alarms(&mut self, s: &AlarmSettings) -> bool {
+        if self.load_alarms() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Alarms, &s.to_bytes());
+        if ok {
+            info!("alarms saved");
         }
         ok
     }
