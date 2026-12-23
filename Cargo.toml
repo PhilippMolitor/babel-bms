@@ -29,6 +29,7 @@ bthome = { path = "crates/bthome" }
 can-bus = { path = "crates/can-bus" }
 checked-bytes = { path = "crates/checked-bytes" }
 hid-power = { path = "crates/hid-power" }
+mqtt-out = { path = "crates/mqtt-out" }
 onboard-web = { path = "crates/onboard-web" }
 status-light = { path = "crates/status-light" }
 

@@ -1,0 +1,25 @@
+[package]
+name = "nut-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std network UPS server: the battery state in the protocol of Network UPS Tools"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "bms-core/defmt", "hid-power/defmt"]
+
+[dependencies]
+bms-core.workspace = true
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+hid-power.workspace = true
+
+[dev-dependencies]
+bms-core = { workspace = true, features = ["garbage"] }
+checked-bytes = { workspace = true, features = ["garbage"] }
+
+[lints]
+workspace = true

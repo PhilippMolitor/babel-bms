@@ -13,7 +13,8 @@ use crate::codec::{
 use crate::display::{DisplayUpdate, LayoutUpdate, parse_block, write_block};
 use crate::{
     CanLimits, CanProtocol, CanSettings, Error, HidSettings, HomeSettings, Line, LinkSettings,
-    OnBattery, PinsUpdate, RelayName, RelayPin, RelaySettings, UartProtocol, WifiName, WifiPass,
+    MqttUpdate, OnBattery, PinsUpdate, RelayName, RelayPin, RelaySettings, UartProtocol, WifiName,
+    WifiPass,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +51,12 @@ pub enum Command {
     Link(LinkUpdate),
     /// `HID` alone reads the computer-side settings; with arguments it changes them.
     Hid(HidUpdate),
+    /// `NUT` alone reads the network UPS's settings and state; with
+    /// arguments it changes them.
+    Nut(HidUpdate),
+    /// `MQTT` alone reads the MQTT settings and state; with arguments it
+    /// changes them.
+    Mqtt(MqttUpdate),
     /// Switch the BMS's charge and/or discharge FET, or its balancer
     /// (`FET chg=1 dsg=0 bal=1`).
     Fet(FetUpdate),
@@ -101,8 +108,8 @@ impl RelayUpdate {
     }
 }
 
-/// Changes to the computer-side (HID battery) settings; `None` keeps a
-/// setting as it is.
+/// Changes to what computers are told about the pack, over USB (`HID`) or
+/// the network (`NUT`); `None` keeps a setting as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct HidUpdate {
@@ -311,6 +318,41 @@ fn wifi_pass(l: &str) -> Result<Option<WifiPass>, Error> {
         .transpose()
 }
 
+/// `on=`, `when=`, `warn=` and `shut=` of an `HID` or `NUT` line.
+pub(crate) fn parse_levels(l: &str) -> Result<HidUpdate, Error> {
+    let percent = |key| {
+        arg(l, key)
+            .map(|v| v.parse().map_err(|_| Error::BadArgument))
+            .transpose()
+    };
+    Ok(HidUpdate {
+        enabled: arg(l, "on")
+            .map(|v| parse_bool(v).ok_or(Error::BadArgument))
+            .transpose()?,
+        on_battery: arg(l, "when")
+            .map(|v| OnBattery::parse(v).ok_or(Error::BadArgument))
+            .transpose()?,
+        warning_percent: percent("warn")?,
+        shutdown_percent: percent("shut")?,
+    })
+}
+
+pub(crate) fn write_levels<W: Write>(w: &mut W, u: &HidUpdate) -> core::fmt::Result {
+    if let Some(v) = u.enabled {
+        write!(w, " on={}", v as u8)?;
+    }
+    if let Some(v) = u.on_battery {
+        write!(w, " when={}", v.as_str())?;
+    }
+    if let Some(v) = u.warning_percent {
+        write!(w, " warn={v}")?;
+    }
+    if let Some(v) = u.shutdown_percent {
+        write!(w, " shut={v}")?;
+    }
+    Ok(())
+}
+
 impl Command {
     pub const DEFAULT_SCAN_SECS: u8 = 8;
     pub const MAX_SCAN_SECS: u8 = 30;
@@ -422,23 +464,9 @@ impl Command {
                     },
                 })
             }
-            "HID" => {
-                fn num(l: &str, k: &str) -> Result<Option<u8>, Error> {
-                    arg(l, k)
-                        .map(|v| v.parse().map_err(|_| Error::BadArgument))
-                        .transpose()
-                }
-                Self::Hid(HidUpdate {
-                    enabled: arg(l, "on")
-                        .map(|v| parse_bool(v).ok_or(Error::BadArgument))
-                        .transpose()?,
-                    on_battery: arg(l, "when")
-                        .map(|v| OnBattery::parse(v).ok_or(Error::BadArgument))
-                        .transpose()?,
-                    warning_percent: num(l, "warn")?,
-                    shutdown_percent: num(l, "shut")?,
-                })
-            }
+            "HID" => Self::Hid(parse_levels(l)?),
+            "NUT" => Self::Nut(parse_levels(l)?),
+            "MQTT" => Self::Mqtt(MqttUpdate::parse(l)?),
             "FET" => {
                 let fet = |k| {
                     arg(l, k)
@@ -602,20 +630,13 @@ impl Command {
             }
             Self::Hid(u) => {
                 w.write_str("HID")?;
-                if let Some(v) = u.enabled {
-                    write!(w, " on={}", v as u8)?;
-                }
-                if let Some(v) = u.on_battery {
-                    write!(w, " when={}", v.as_str())?;
-                }
-                if let Some(v) = u.warning_percent {
-                    write!(w, " warn={v}")?;
-                }
-                if let Some(v) = u.shutdown_percent {
-                    write!(w, " shut={v}")?;
-                }
-                Ok(())
+                write_levels(w, u)
             }
+            Self::Nut(u) => {
+                w.write_str("NUT")?;
+                write_levels(w, u)
+            }
+            Self::Mqtt(u) => u.write(w),
             Self::Fet(u) => {
                 w.write_str("FET")?;
                 if let Some(v) = u.charge {

@@ -238,6 +238,14 @@ The firmware reports percent (`CapacityMode` 2). The other mode is not implement
     than live voltage so the % doesn't jitter.
   - macOS may then show a wrong % if it assumes percent.
 
+### 2.4 On the network: NUT clients
+
+Checked against the clients of NUT 2.8.3 (`upsc`, `upsmon`) and `aionut`, the library Home Assistant uses, talking to `crates/nut-server` on a computer:
+
+- `upsmon` shuts its computer down on `OB LB`, or when a UPS that was last seen on battery stops answering. A board that loses the BMS while it reports `OB` therefore shuts them down.
+- `upsmon` treats the status `ALARM` together with lost communication as critical, so the board doesn't use `ALARM`.
+- Synology asks for a UPS called `ups`, QNAP for `qnapups`, each with a fixed login.
+
 ## 3. References
 
 - USB HID Usage Tables, Power Device (`0x84`) and Battery System (`0x85`) pages,
@@ -254,4 +262,6 @@ The firmware reports percent (`CapacityMode` 2). The other mode is not implement
 - UPower HID UPS backend — <https://gitlab.freedesktop.org/upower/upower/-/blob/v0.99.18/src/linux/up-device-hid.c>
 - macOS UPS handling — <https://eclecticlight.co/2024/06/21/how-macos-keeps-an-eye-on-ups-and-wireless-devices/>
 - JBD protocol in practice — <https://github.com/syssi/esphome-jbd-bms>
+- NUT network protocol — <https://networkupstools.org/docs/developer-guide.chunked/net-protocol.html>, RFC 9271
+- Home Assistant MQTT discovery — <https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery>
 - TrouBLE (Rust BLE host) — <https://github.com/embassy-rs/trouble>

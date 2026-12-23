@@ -1,0 +1,26 @@
+[package]
+name = "mqtt-out"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std MQTT output: the packets of a publisher, the battery state as JSON, and Home Assistant discovery"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "heapless/defmt"]
+
+[dependencies]
+bms-core.workspace = true
+checked-bytes.workspace = true
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+onboard-web.workspace = true
+
+[dev-dependencies]
+bms-core = { workspace = true, features = ["garbage"] }
+checked-bytes = { workspace = true, features = ["garbage"] }
+
+[lints]
+workspace = true

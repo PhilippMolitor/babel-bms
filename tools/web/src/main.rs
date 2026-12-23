@@ -43,10 +43,13 @@ mod home_assistant;
 mod home_wifi;
 #[cfg(feature = "site")]
 mod landing;
+mod levels;
 mod link;
 mod live;
 mod logs;
+mod mqtt;
 mod number;
+mod nut;
 mod onboard;
 mod pairing;
 mod pinmap;
@@ -99,6 +102,8 @@ fn App() -> impl IntoView {
         read_at: RwSignal::new(None),
         clock: RwSignal::new(now()),
         can: RwSignal::new(None),
+        mqtt: RwSignal::new(None),
+        nut: RwSignal::new(None),
         hotspot: RwSignal::new(None),
         wifi: RwSignal::new(None),
         wifi_at: RwSignal::new(0.0),

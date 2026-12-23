@@ -9,6 +9,8 @@ BabelBMS turns a small ESP32-S3 or ESP32-C3 board into a translator for your bat
 - **To a VESC motor controller.** Wire it to the CAN bus and the VESC sees a VESC BMS, with cell voltages, current, temperatures and charge, and can limit current by them.
 - **To a solar inverter.** On the same CAN pins, instead of a VESC, the board is a Pylontech battery: the inverter gets charge, voltage, current and temperature, and charges and discharges within the limits you enter.
 - **To a drone's autopilot.** Also on the CAN pins: ArduPilot and PX4 see a DroneCAN smart battery with charge, voltage, current and temperature.
+- **To an MQTT broker.** On your home WiFi, the board sends its readings there for Home Assistant or any other program that reads MQTT.
+- **To a NAS or other computers, as a network UPS.** Everything on the network that reads a NUT server (Synology, QNAP, Linux and more) sees the pack as a UPS and shuts down before it is empty.
 
 A new board does nothing until you switch something on. In the setup app you pick your BMS, choose where its data goes, and choose the pins where wires are involved. Cell count, capacity and temperature sensors come from the BMS itself.
 
@@ -57,6 +59,7 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 - set up the CAN bus for a VESC, a solar inverter or an autopilot, and see whether it answers,
 - send the readings to Home Assistant, and copy the key it asks for,
 - put the board on your home WiFi, so the app opens from any device there,
+- send the readings to an MQTT broker, and be a network UPS for a NAS or other computers,
 - switch the status light off,
 - update the firmware. Your settings are kept.
 
@@ -86,10 +89,20 @@ On **Linux**, UPower shows the board as a UPS only once it knows its USB IDs. In
 
 The warning level (default 20 %) and the shutdown level (default 5 %) are set there too. Switching the battery on or off restarts the board. While it is off, the computer sees no battery at all.
 
+## The battery on your network
+
+Both need the board on your home WiFi. Switch them on in the **Network** tab of the setup app, below the WiFi settings.
+
+**MQTT.** Enter your broker's address, and a user name and password if it wants them. In Home Assistant (2024.11 or newer), set up its MQTT integration first; the battery then shows up as a device with charge, voltage, current, power, temperatures and more. Other programs read the same values as JSON from the topic `babelbms-xxxx/state`, every 10 seconds. The connection isn't encrypted, so use a broker on your own network.
+
+**Network UPS.** Switch it on, then add a network UPS (or "NUT server") on the device that should shut down in time, with the board's network address. If it asks, the UPS is called `ups`, the port is 3493, and any user name and password work. As for the computer above, you choose when the devices see a power cut and at which level they shut down. Two devices can stay connected at the same time.
+
+Nobody has tried either with a real board yet. Test the shutdown before you rely on it.
+
 ## Good to know
 
 - **Switching to another BMS:** pick it in the setup app's **BMS** tab, under **Bluetooth**. Holding **BOOT** for 3 seconds forgets the current one; the board then waits until you pair another.
-- **If the BMS goes away,** the computer shows the battery as missing (on external power) after 30 seconds and a VESC, inverter or autopilot stops getting battery data after 5 seconds. The board never makes up values, and it keeps trying to reconnect.
+- **If the BMS goes away,** the computer shows the battery as missing (on external power) after 30 seconds and a VESC, inverter or autopilot stops getting battery data after 5 seconds. Home Assistant shows it as unavailable, and devices that use the network UPS lose it; one that was already on battery then shuts down, as with any UPS. The board never makes up values, and it keeps trying to reconnect.
 - **Your BMS phone app still works.** Over Bluetooth, the board holds the BMS's only connection. Once you switch on **The BMS's phone app** in the setup app's **BMS** tab, it offers the app a stand-in with the same service under its own name (**BabelBMS-xxxx** unless you rename it). Connect the app there and it reads and changes the BMS through the board. A JBD app asks for a PIN: by default the one that unlocks the BMS, or one you set. Some apps list only names they know (such as `JK-…` or `DL-…`); give the stand-in such a name if yours doesn't find it. A **JBD on the wired UART** works too, even one without Bluetooth: set a PIN there, as the BMS has none of its own to ask for. A wired Daly doesn't.
 - **Locked JBD modules** are unlocked with the PIN you set in the app, or with the common factory PINs. JK, Daly and ANT need no PIN.
 - **VESC defaults:** node ID 10, 500 kbit/s, 10 updates per second.

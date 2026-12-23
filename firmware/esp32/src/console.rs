@@ -215,6 +215,16 @@ fn handle(line: &str, sink: Sink) {
                 reply_to(sink, Reply::error("busy"));
             }
         }
+        Command::Mqtt(update) => {
+            if crate::mqtt::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
+        Command::Nut(update) => {
+            if crate::nut::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
         Command::WifiScan => {
             if crate::net::scan().is_err() {
                 reply_to(sink, Reply::error("busy"));

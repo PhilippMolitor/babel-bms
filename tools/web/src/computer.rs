@@ -4,7 +4,7 @@
 use bms_console::{Command, HidSettings, HidUpdate, OnBattery};
 use leptos::prelude::*;
 
-use crate::number::NumberField;
+use crate::levels::Levels;
 use crate::setup::{Actions, Ctx, Info, Power};
 use crate::state::Ui;
 use crate::view::Tone;
@@ -63,14 +63,6 @@ fn this_computer(onboard: bool) -> Option<Os> {
     os_from_user_agent(&ua)
 }
 
-fn mode_title(m: OnBattery) -> &'static str {
-    match m {
-        OnBattery::WhenLow => "Only when low",
-        OnBattery::Always => "Whenever the pack discharges",
-        OnBattery::Never => "Never",
-    }
-}
-
 fn mode_detail(m: OnBattery) -> &'static str {
     match m {
         OnBattery::WhenLow => {
@@ -95,22 +87,6 @@ pub(crate) fn shown_state(active: bool, enabled: bool) -> (Tone, &'static str, &
             "Restart pending",
             "Takes effect when the board restarts.",
         ),
-    }
-}
-
-/// The levels, kept valid while one of them is edited: the shutdown level
-/// stays below the warning level.
-pub(crate) fn set_warning(s: &mut HidSettings, v: u8) {
-    s.warning_percent = v.clamp(2, HidSettings::MAX_WARNING);
-    if s.shutdown_percent >= s.warning_percent {
-        s.shutdown_percent = s.warning_percent - 1;
-    }
-}
-
-pub(crate) fn set_shutdown(s: &mut HidSettings, v: u8) {
-    s.shutdown_percent = v.clamp(1, HidSettings::MAX_WARNING - 1);
-    if s.warning_percent <= s.shutdown_percent {
-        s.warning_percent = s.shutdown_percent + 1;
     }
 }
 
@@ -176,7 +152,6 @@ pub(crate) fn ComputerForm(ctx: Ctx) -> impl IntoView {
         }
     });
     let os = Memo::new(move |_| this_computer(ui.onboard.get()));
-    let edit = move |f: &dyn Fn(&mut HidSettings)| draft.update(|d| f(d));
     let save = move |()| {
         let want = draft.get_untracked();
         let update = HidUpdate {
@@ -187,65 +162,35 @@ pub(crate) fn ComputerForm(ctx: Ctx) -> impl IntoView {
         };
         ctx.run(apply(ui, update, move |s| s == want));
     };
-    let (warning_ok, shutdown_ok) = (RwSignal::new(true), RwSignal::new(true));
-    let mode = move || draft.get().on_battery;
+    let valid = RwSignal::new(true);
+    let tag = move |m| match os.get() {
+        Some(o) if o.recommended() == m => Some(format!("Recommended for {}", o.label())),
+        None if m == OnBattery::default() => Some("Recommended".to_string()),
+        _ => None,
+    };
     view! {
         <p class="hint">
             "Windows shows a system battery, macOS and Linux a UPS. The computer can warn you and shut down before the pack runs flat. "
             <a class="small-link" href="https://github.com/PhilippMolitor/babel-bms#the-battery-on-your-computer" target="_blank" rel="noopener">"Linux needs a one-time setup"</a>
         </p>
-        <fieldset class="choices">
-            <legend>"When should the computer see battery power?"</legend>
-            {[OnBattery::WhenLow, OnBattery::Always, OnBattery::Never].into_iter().map(|m| {
-                let tag = move || match os.get() {
-                    Some(o) if o.recommended() == m => Some(format!("Recommended for {}", o.label())),
-                    None if m == OnBattery::default() => Some("Recommended".to_string()),
-                    _ => None,
-                };
-                view! {
-                    <label class="choice">
-                        <input
-                            type="radio"
-                            name="on-battery"
-                            value=m.as_str()
-                            prop:checked=move || mode() == m
-                            on:change=move |_| edit(&|s| s.on_battery = m)
-                        />
-                        <b>{mode_title(m)}{move || tag().map(|t| view! { <span class="tag">{t}</span> })}</b>
-                        <small>{mode_detail(m)}</small>
-                    </label>
-                }
-            }).collect_view()}
-        </fieldset>
-        <div class="fields" hidden=move || mode() == OnBattery::Never>
-            <NumberField
-                label="Low battery at (%)"
-                hint=Signal::derive(move || if mode() == OnBattery::WhenLow {
-                    "The computer warns and runs on battery from here.".to_string()
-                } else {
-                    "The computer warns from here.".to_string()
-                })
-                min=2
-                max=HidSettings::MAX_WARNING
-                value=Signal::derive(move || draft.get().warning_percent)
-                set=move |v| edit(&|s| set_warning(s, v))
-                valid=warning_ok
-            />
-            <NumberField
-                label="Shut down at (%)"
-                hint="The board asks the computer to shut down.".to_string()
-                min=1
-                max=HidSettings::MAX_WARNING - 1
-                value=Signal::derive(move || draft.get().shutdown_percent)
-                set=move |v| edit(&|s| set_shutdown(s, v))
-                valid=shutdown_ok
-            />
-        </div>
+        <Levels
+            name="on-battery"
+            question="When should the computer see battery power?"
+            detail=mode_detail
+            tag=tag
+            warning_hint=Signal::derive(move || if draft.get().on_battery == OnBattery::WhenLow {
+                "The computer warns and runs on battery from here.".to_string()
+            } else {
+                "The computer warns from here.".to_string()
+            })
+            shutdown_hint="The board asks the computer to shut down."
+            draft=draft
+            valid=valid
+        />
         <Actions
             ctx=ctx
             on=on
-            // The levels are hidden, and unused, with "Never".
-            ready=Signal::derive(move || mode() == OnBattery::Never || (warning_ok.get() && shutdown_ok.get()))
+            ready=valid
             changed=Signal::derive(move || board.get().is_some_and(|s| s != draft.get()))
             save=save
         />
@@ -270,23 +215,6 @@ mod tests {
         assert_eq!(os_from_user_agent(chromeos), None);
         assert_eq!(Os::Windows.recommended(), OnBattery::Always);
         assert_eq!(Os::Mac.recommended(), OnBattery::WhenLow);
-    }
-
-    #[test]
-    fn levels_stay_apart() {
-        let mut s = HidSettings::default();
-        set_warning(&mut s, 3);
-        assert_eq!((s.warning_percent, s.shutdown_percent), (3, 2));
-        set_shutdown(&mut s, 50);
-        assert_eq!((s.warning_percent, s.shutdown_percent), (51, 50));
-        set_warning(&mut s, 0);
-        assert_eq!((s.warning_percent, s.shutdown_percent), (2, 1));
-        set_shutdown(&mut s, 200);
-        assert_eq!(
-            (s.warning_percent, s.shutdown_percent),
-            (HidSettings::MAX_WARNING, HidSettings::MAX_WARNING - 1)
-        );
-        assert!(s.is_valid());
     }
 
     #[test]

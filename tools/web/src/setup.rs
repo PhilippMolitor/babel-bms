@@ -25,6 +25,8 @@ use crate::display::{DisplayForm, Views, display_info, display_power, wiring_for
 use crate::home_assistant::{HomeAssistantForm, bthome_info, bthome_power};
 use crate::home_wifi::{HomeWifiForm, wifi_info, wifi_power};
 use crate::link::{UartForm, uart_info, uart_power};
+use crate::mqtt::{MqttForm, mqtt_info, mqtt_power};
+use crate::nut::{NutForm, nut_info, nut_power};
 use crate::onboard::{Hotspot, hotspot_info};
 use crate::pairing::{BluetoothPanel, bluetooth_info};
 use crate::pinmap::{Draft, PinMap, PinSlots};
@@ -47,6 +49,8 @@ pub(crate) enum Row {
     Hotspot,
     HomeWifi,
     HomeAssistant,
+    Mqtt,
+    Nut,
     Log,
     Switch(Function),
     Alarms,
@@ -67,6 +71,8 @@ impl Row {
             Row::Hotspot => "hotspot",
             Row::HomeWifi => "home-wifi",
             Row::HomeAssistant => "home-assistant",
+            Row::Mqtt => "mqtt",
+            Row::Nut => "nut",
             Row::Log => "log",
             Row::Switch(Function::Charge) => "charge-switch",
             Row::Switch(Function::Discharge) => "discharge-switch",
@@ -89,6 +95,8 @@ impl Row {
             Row::Hotspot => "Hotspot",
             Row::HomeWifi => "Home WiFi",
             Row::HomeAssistant => "Home Assistant",
+            Row::Mqtt => "MQTT",
+            Row::Nut => "Network UPS",
             Row::Log => "Debug log on a pin",
             Row::Switch(Function::Charge) => "Charging",
             Row::Switch(Function::Discharge) => "Discharging",
@@ -110,6 +118,8 @@ impl Row {
             Row::Light => "light",
             Row::Hotspot => "wifi",
             Row::HomeWifi | Row::HomeAssistant => "home",
+            Row::Mqtt => "broadcast",
+            Row::Nut => "server",
             Row::Log => "terminal",
             Row::Switch(_) => "switch",
             Row::Alarms => "bell",
@@ -638,22 +648,31 @@ fn light_power(ctx: Ctx) -> Power {
     }
 }
 
-/// How often the CAN bus state is asked for.
-const CAN_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+/// How often the states the board doesn't report by itself are asked for.
+const POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Asks for the bus state while CAN is on: it changes without the board
-/// saying so.
-pub(crate) fn poll_can(ui: Ui) {
+/// Asks for the state of the CAN bus and the network UPS while they are on:
+/// it changes without the board saying so.
+pub(crate) fn poll_states(ui: Ui) {
     if let Ok(poll) = set_interval_with_handle(
         move || {
             let on = ui
                 .can
                 .with_untracked(|c| c.is_some_and(|c| c.settings.enabled));
-            if on && !ui.restarting.get_untracked() {
+            let nut = ui
+                .nut
+                .with_untracked(|n| n.is_some_and(|n| n.settings.enabled));
+            if ui.restarting.get_untracked() {
+                return;
+            }
+            if on {
                 send(Command::Can(Default::default()));
             }
+            if nut {
+                send(Command::Nut(Default::default()));
+            }
         },
-        CAN_POLL,
+        POLL,
     ) {
         on_cleanup(move || poll.clear());
     }
@@ -835,6 +854,12 @@ fn NetworkTab(ctx: Ctx) -> impl IntoView {
                     <FeatureRow ctx=ctx row=Row::HomeAssistant power=bthome_power(ctx) info=Signal::derive(move || bthome_info(ui))>
                         <HomeAssistantForm ctx=ctx />
                     </FeatureRow>
+                    <FeatureRow ctx=ctx row=Row::Mqtt power=mqtt_power(ctx) info=Signal::derive(move || mqtt_info(ui))>
+                        <MqttForm ctx=ctx />
+                    </FeatureRow>
+                    <FeatureRow ctx=ctx row=Row::Nut power=nut_power(ctx) info=Signal::derive(move || nut_info(ui))>
+                        <NutForm ctx=ctx />
+                    </FeatureRow>
                 </section>
             </div>
         </div>
@@ -914,6 +939,8 @@ pub(crate) fn all_off(ui: Ui) -> bool {
         && !ui
             .alarms
             .with(|a| a.as_ref().is_some_and(|a| a.settings.enabled))
+        && !ui.mqtt.with(|m| m.as_ref().is_some_and(|m| m.on))
+        && !ui.nut.get().is_some_and(|n| n.settings.enabled)
 }
 
 /// Waits a little; saves check their result this often.

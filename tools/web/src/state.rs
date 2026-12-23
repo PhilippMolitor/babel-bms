@@ -4,8 +4,8 @@ use bms_ble::BmsKind;
 use bms_console::{
     AlarmsStatus, AlarmsUpdate, BthomeStatus, BthomeUpdate, CanStatus, CanUpdate, Command,
     DisplayUpdate, HidStatus, HidUpdate, HotspotStatus, HotspotUpdate, LinkSettings, LinkState,
-    LinkUpdate, LogLine, Network, PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status,
-    WifiStatus, WifiUpdate,
+    LinkUpdate, LogLine, MqttStatus, MqttUpdate, Network, NutStatus, PinsStatus, PinsUpdate,
+    RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use board_pins::{BuiltIn, Feature};
@@ -75,7 +75,7 @@ pub(crate) struct Ui {
     /// The tab picked, and the row opened on the BMS tab.
     pub(crate) tab: RwSignal<Tab>,
     pub(crate) open: RwSignal<Option<Row>>,
-    /// Counts the `RELAY`, `HOTSPOT` and `WIFI` replies: a changed PIN or password
+    /// Counts the `RELAY`, `HOTSPOT`, `WIFI` and `MQTT` replies: a changed PIN or password
     /// doesn't show in them.
     pub(crate) answers: RwSignal<u32>,
     pub(crate) status: RwSignal<Option<Status>>,
@@ -88,6 +88,9 @@ pub(crate) struct Ui {
     /// The time, once a second: nothing arrives to say that readings stopped.
     pub(crate) clock: RwSignal<f64>,
     pub(crate) can: RwSignal<Option<CanStatus>>,
+    pub(crate) mqtt: RwSignal<Option<MqttStatus>>,
+    /// The network UPS.
+    pub(crate) nut: RwSignal<Option<NutStatus>>,
     pub(crate) hotspot: RwSignal<Option<HotspotStatus>>,
     /// The home network, when that was said, and the networks in range.
     pub(crate) wifi: RwSignal<Option<WifiStatus>>,
@@ -224,6 +227,11 @@ impl Ui {
                 }
             }
             Reply::Can(c) => self.can.set(Some(c)),
+            Reply::Mqtt(s) => {
+                self.mqtt.set(Some(s));
+                self.answers.update(|n| *n = n.wrapping_add(1));
+            }
+            Reply::Nut(s) => self.nut.set(Some(s)),
             Reply::Hotspot(w) => {
                 self.hotspot.set(Some(w));
                 self.answers.update(|n| *n = n.wrapping_add(1));
@@ -294,6 +302,8 @@ impl Ui {
         self.wifi.set(None);
         self.wifi_scan.set(false);
         self.bthome.set(None);
+        self.mqtt.set(None);
+        self.nut.set(None);
         self.link.set(None);
         self.hid.set(None);
         self.relay.set(None);
@@ -314,6 +324,8 @@ impl Ui {
         send(Command::Hotspot(HotspotUpdate::default()));
         send(Command::Wifi(WifiUpdate::default()));
         send(Command::Bthome(BthomeUpdate::default()));
+        send(Command::Mqtt(MqttUpdate::default()));
+        send(Command::Nut(HidUpdate::default()));
         send(Command::Link(LinkUpdate::default()));
         send(Command::Alarms(AlarmsUpdate::default()));
     }
