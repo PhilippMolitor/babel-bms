@@ -17,6 +17,7 @@ use wasm_bindgen::JsCast;
 use crate::board::send;
 use crate::can::{CanForm, can_info};
 use crate::computer::{ComputerForm, computer_info};
+use crate::display::{DisplayForm, display_info, wiring_for};
 use crate::link::{UartForm, uart_info};
 use crate::onboard::{Hotspot, hotspot_info};
 use crate::pairing::{BluetoothPanel, bluetooth_info};
@@ -83,7 +84,7 @@ impl Row {
         }
     }
 
-    /// The pins it needs, if any. A display starts out on SPI.
+    /// The pins it needs, if any.
     fn feature(self) -> Option<(Feature, Wiring)> {
         match self {
             Row::Uart => Some((Feature::Uart, Wiring::Uart)),
@@ -151,16 +152,26 @@ impl Ctx {
 
     /// Runs a save; closes the panel when it worked, else says why not.
     pub(crate) fn run(self, save: impl Future<Output = Result<(), String>> + 'static) {
-        self.work.set(Work::Saving);
         spawn_local(async move {
-            match save.await {
-                Ok(()) => {
-                    self.work.set(Work::Idle);
-                    self.close();
-                }
-                Err(e) => self.work.set(Work::Failed(e)),
+            if self.finish(save).await {
+                self.close();
             }
         });
+    }
+
+    /// Runs a save and leaves the panel open: there is more to set up in it.
+    pub(crate) fn run_open(self, save: impl Future<Output = Result<(), String>> + 'static) {
+        spawn_local(async move {
+            self.finish(save).await;
+        });
+    }
+
+    async fn finish(self, save: impl Future<Output = Result<(), String>>) -> bool {
+        self.work.set(Work::Saving);
+        let done = save.await;
+        let ok = done.is_ok();
+        self.work.set(done.err().map_or(Work::Idle, Work::Failed));
+        ok
     }
 
     /// Gives the feature being set up its chosen pins.
@@ -265,64 +276,6 @@ fn LogForm(ctx: Ctx) -> impl IntoView {
             ready=Signal::derive(move || ctx.pins_ready())
             save=save
             off=move |()| ctx.turn_off(Feature::Log)
-            note=RESTARTS
-        />
-    }
-}
-
-fn display_info(ui: Ui) -> Info {
-    let wires = ui.pins.get().and_then(|p| p.pins.get(Feature::Display));
-    match wires {
-        Some(w) => {
-            let bus = if w.wiring() == Wiring::I2c {
-                "I²C"
-            } else {
-                "SPI"
-            };
-            Info::On(Tone::Good, format!("On · {bus}, {} pins", w.iter().count()))
-        }
-        None => Info::Off("A small screen on SPI or I²C. 2 to 6 pins.".into()),
-    }
-}
-
-#[component]
-fn DisplayForm(ctx: Ctx) -> impl IntoView {
-    let wiring = move || ctx.draft.get().map(|d| d.wiring);
-    let pick = move |w: Wiring| {
-        let pins = ctx
-            .ui
-            .pins
-            .get_untracked()
-            .map(|p| p.pins)
-            .unwrap_or_default();
-        ctx.draft.set(Some(Draft::new(w, ctx.board, &pins)));
-    };
-    let segment = move |w: Wiring, label: &'static str| {
-        view! {
-            <button type="button" class="segment" aria-pressed=move || (wiring() == Some(w)).to_string()
-                on:click=move |_| pick(w)>{label}</button>
-        }
-    };
-    let save = move |()| ctx.run(ctx.save_pins());
-    view! {
-        <div class="segmented" role="group" aria-label="Display connection">
-            {segment(Wiring::Spi, "SPI")}
-            {segment(Wiring::I2c, "I²C")}
-        </div>
-        <p class="hint segmented-hint">
-            {move || if wiring() == Some(Wiring::I2c) {
-                "Most small monochrome screens, such as the SSD1306."
-            } else {
-                "Color screens such as the ST7789, and some monochrome ones."
-            }}
-        </p>
-        <PinSlots ui=ctx.ui board=ctx.board draft=ctx.draft seen=ctx.seen />
-        <Actions
-            ctx=ctx
-            on=Signal::derive(move || display_info(ctx.ui).is_on())
-            ready=Signal::derive(move || ctx.pins_ready())
-            save=save
-            off=move |()| ctx.turn_off(Feature::Display)
             note=RESTARTS
         />
     }
@@ -471,7 +424,12 @@ pub(crate) fn Setup(ui: Ui, board: &'static Board) -> impl IntoView {
         let wiring = ui.open.get().and_then(Row::feature);
         let pins = ui.pins.get_untracked().map(|p| p.pins).unwrap_or_default();
         ctx.draft.set(wiring.map(|(f, usual)| {
-            let w = pins.get(f).map_or(usual, |w| w.wiring());
+            let saved = pins.get(f).map(|w| w.wiring());
+            let w = if f == Feature::Display {
+                wiring_for(ui.screen.panel_untracked().map(|(p, _)| p), saved)
+            } else {
+                saved.unwrap_or(usual)
+            };
             Draft::new(w, board, &pins)
         }));
         ctx.seen.set(None);

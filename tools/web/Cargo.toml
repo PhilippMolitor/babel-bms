@@ -10,6 +10,7 @@ publish = false
 bms-ble = { path = "../../crates/bms-ble" }
 bms-console = { path = "../../crates/bms-console" }
 bms-core = { path = "../../crates/bms-core" }
+bms-display = { path = "../../crates/bms-display" }
 board-pins = { path = "../../crates/board-pins" }
 console_error_panic_hook = "0.1"
 gloo-timers = { version = "0.4", features = ["futures"] }
@@ -25,13 +26,20 @@ web-sys = {
   features = [
     "Blob",
     "BlobPropertyBag",
+    "CanvasRenderingContext2d",
     "Document",
+    "Element",
     "File",
     "FileList",
     "HtmlAnchorElement",
+    "HtmlCanvasElement",
     "HtmlElement",
     "HtmlInputElement",
+    "HtmlSelectElement",
+    "ImageData",
+    "KeyboardEvent",
     "Navigator",
+    "PointerEvent",
     "RequestCache",
     "RequestInit",
     "Response",

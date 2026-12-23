@@ -49,7 +49,8 @@ pub fn take(gpio: u8) -> AnyPin<'static> {
     // Safety: `Pins::check` made sure that the pin exists on this board and
     // that one feature has it. `main` hands each feature its pins once, and
     // touches no other pins than the board's own BOOT and USB, which
-    // `check` refuses.
+    // `check` refuses. The display takes its pins again for every try,
+    // after dropping the last one's.
     unsafe { AnyPin::steal(gpio) }
 }
 

@@ -58,6 +58,31 @@ An ADuM1201 (one channel each way) or ISO7721 fits. Never connect the board's GN
 
 The board polls the BMS once a second. JBD answers the same frames as over Bluetooth (basic info and cell voltages); a password set for the Bluetooth module doesn't apply to the UART. Daly boards get the older `A5` protocol, which most of them answer on their UART port; the board tries host address `0x80`, then `0x40`. It doesn't read Daly's alarm and balancing answers (`0x97`, `0x98`): their bit layouts differ between sources, so faults and balancing show as none on this link. Setting the UART pins restarts the board. Switching between Bluetooth and UART after that takes effect at once and keeps the Bluetooth pairing.
 
+## Display (optional)
+
+LCDs are on SPI. OLEDs are on I²C, or on SPI if the module has those pins. All run on the board's 3V3.
+
+| Display | Interface |
+| --- | --- |
+| OLED 128 × 64, 128 × 32, 64 × 32, 64 × 48, 72 × 40, 96 × 16 (SSD1306), 128 × 64 (SH1106), 128 × 128 (SH1107) | I²C or SPI |
+| LCD 284 × 76, 240 × 240 (1.3" and 1.54"), 240 × 135, 280 × 240, 320 × 170, 320 × 172, 320 × 240 (ST7789) | SPI |
+| LCD 320 × 240 (ILI9341), 240 × 240 round (GC9A01), 160 × 80, 160 × 128, 128 × 128 (ST7735), 480 × 320 (ST7796) | SPI |
+
+| SPI module | Meaning |
+| --- | --- |
+| SCL, SCK or CLK | clock |
+| SDA, DIN or MOSI | data |
+| DC, RS or A0 | command or data |
+| CS | chip select; some modules have none |
+| RES or RST | reset; optional |
+| BL, BLK or LED | backlight; wire it to a pin to set the brightness, else to 3V3 |
+
+An I²C module needs SDA and SCL, and pull-up resistors, which nearly every module has fitted. Its address is `0x3C`, on some modules `0x3D`.
+
+Choose the display in the setup app under Display. It suggests pins, and you can move each wire to any free one. The layout can be arranged before anything is wired.
+
+Modules sold under one name differ. If the picture is shifted, has red and blue swapped, or looks like a negative, change that under the display's settings in the setup app. Not every display in the list has been tried on hardware.
+
 ## Status LED
 
 The light can be switched off in the setup app.

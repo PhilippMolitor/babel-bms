@@ -1,0 +1,298 @@
+//! The display: which one is connected, its pins, how it sits, and its layout
+//! (`editor.rs`).
+
+use bms_console::{DisplayState, DisplayUpdate};
+use bms_display::panel::{PANELS, Panel, PanelSettings};
+use board_pins::{Feature, Wiring};
+use leptos::prelude::*;
+
+use crate::editor::Editor;
+use crate::pinmap::Draft;
+use crate::screen::state_text;
+use crate::setup::{Actions, Ctx, Info, RESTARTS, Slots, pin_list};
+use crate::state::Ui;
+use crate::view::{Tone, icon};
+
+/// How a display is usually wired: LCDs have only SPI, OLEDs mostly come
+/// with I²C.
+pub(crate) fn wiring_for(panel: Option<&Panel>, saved: Option<Wiring>) -> Wiring {
+    match panel {
+        Some(p) if p.color => Wiring::Spi,
+        Some(_) => saved.unwrap_or(Wiring::I2c),
+        None => saved.unwrap_or(Wiring::Spi),
+    }
+}
+
+pub(crate) fn display_info(ui: Ui) -> Info {
+    if pin_list(ui, Feature::Display).is_none() {
+        return Info::Off("A small OLED or color LCD that shows your pack. 2 to 6 pins.".into());
+    }
+    let Some(panel) = ui.screen.panel() else {
+        return Info::On(Tone::Warn, "Choose which display it is".into());
+    };
+    let state = ui.screen.status.with(|s| s.as_ref().map(|s| s.state));
+    let (tone, title, _) = state_text(state.unwrap_or(DisplayState::Off));
+    Info::On(tone, format!("{title} · {}", panel.name))
+}
+
+#[component]
+pub(crate) fn DisplayForm(ctx: Ctx) -> impl IntoView {
+    let ui = ctx.ui;
+    let screen = ui.screen;
+    let panel = Memo::new(move |_| screen.panel());
+    let on = Memo::new(move |_| pin_list(ui, Feature::Display).is_some());
+    let read = Memo::new(move |_| screen.layout.with(Option::is_some));
+    let state = move || {
+        let state = screen.status.with(|s| s.as_ref().map(|s| s.state));
+        state.filter(|_| on.get() && panel.get().is_some()).map(|s| {
+            let (tone, title, detail) = state_text(s);
+            view! {
+                <div class="row">
+                    <span class="row-label">"Display"</span>
+                    <span class="row-value">
+                        <span class=format!("state {}", tone.class())><i class="dot"></i>{title}</span>
+                        <span class="muted-text">" " {detail}</span>
+                    </span>
+                </div>
+            }
+        })
+    };
+    let options = move |color: bool| {
+        let fitting = PANELS.iter().filter(move |p| p.color == color);
+        fitting
+            .map(|p| {
+                view! { <option value=p.id selected=move || panel.get() == Some(p)>{p.name}</option> }
+            })
+            .collect_view()
+    };
+    let pins = move || ui.pins.get_untracked().map(|p| p.pins).unwrap_or_default();
+    let wiring = Memo::new(move |_| ctx.draft.get().map(|d| d.wiring));
+    let wire = move |w: Wiring| {
+        if wiring.get_untracked() != Some(w) {
+            ctx.draft.set(Some(Draft::new(w, ctx.board, &pins())));
+        }
+    };
+    let segment = move |w: Wiring, label: &'static str| {
+        view! {
+            <button type="button" class="segment" aria-pressed=move || (wiring.get() == Some(w)).to_string()
+                on:click=move |_| wire(w)>{label}</button>
+        }
+    };
+    view! {
+        {state}
+        <label class="field">
+            <span>"Your display"</span>
+            <select disabled=move || ctx.saving() on:change=move |ev| {
+                let Some(chosen) = Panel::find(&event_target_value(&ev)) else {
+                    return;
+                };
+                screen.set_panel(DisplayUpdate { panel: Some(Some(chosen)), ..DisplayUpdate::default() });
+                wire(wiring_for(Some(chosen), pins().get(Feature::Display).map(|w| w.wiring())));
+            }>
+                <option value="" disabled=true selected=move || panel.get().is_none()>"Choose yours"</option>
+                <optgroup label="Color LCD">{options(true)}</optgroup>
+                <optgroup label="Monochrome OLED">{options(false)}</optgroup>
+            </select>
+        </label>
+        {move || panel.get().map(|p| view! {
+            {(!p.color).then(|| view! {
+                <h3>"Connection"</h3>
+                <p class="hint">"Four pins on the module: I²C. Six or more: SPI."</p>
+                <div class="segmented" role="group" aria-label="Display connection">
+                    {segment(Wiring::I2c, "I²C")}
+                    {segment(Wiring::Spi, "SPI")}
+                </div>
+            })}
+            <Slots ctx=ctx />
+        })}
+        <Actions
+            ctx=ctx
+            on=on
+            ready=Signal::derive(move || panel.get().is_some() && ctx.pins_ready())
+            save=move |()| ctx.run_open(ctx.save_pins())
+            off=move |()| ctx.turn_off(Feature::Display)
+            note=Signal::derive(move || if ctx.pins_changed() || !on.get() { RESTARTS } else { "" })
+        />
+        {move || panel.get().map(|p| view! {
+            <h3>"Picture"</h3>
+            <p class="hint">"Changes here and in the layout show on the display at once."</p>
+            <PanelFields ui=ui panel=p />
+            <h3>"Layout"</h3>
+            <p class="hint">"This is what the display shows, pixel by pixel. Move the blocks around, and pick one to change it."</p>
+            <div class="osd-box">
+                <Show
+                    when=move || read.get()
+                    fallback=|| view! {
+                        <div class="skeleton" aria-label="Reading the layout">
+                            <i style="width:100%;height:12rem"></i><i style="width:40%"></i>
+                        </div>
+                    }
+                >
+                    <Editor ui=ui />
+                </Show>
+            </div>
+        })}
+    }
+}
+
+/// `auto`, on or off, as a select has it.
+fn from_choice(v: &str) -> Option<bool> {
+    match v {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// How the chosen display sits, and what differs on this module.
+#[component]
+fn PanelFields(ui: Ui, panel: &'static Panel) -> impl IntoView {
+    let screen = ui.screen;
+    let settings = Memo::new(move |_| {
+        screen
+            .status
+            .with(|s| s.as_ref().map(|s| s.settings.clone()))
+            .unwrap_or_default()
+    });
+    let set = move |u: DisplayUpdate| screen.set_panel(u);
+    let none = DisplayUpdate::default;
+    let choice = move |label: &'static str,
+                       names: [&'static str; 3],
+                       get: fn(&PanelSettings) -> Option<bool>,
+                       update: fn(Option<bool>) -> DisplayUpdate| {
+        view! {
+            <label class="field">
+                <span>{label}</span>
+                <select on:change=move |ev| set(update(from_choice(&event_target_value(&ev))))>
+                    {["", "0", "1"].into_iter().zip(names).map(|(v, name)| view! {
+                        <option value=v selected=move || settings.with(get) == from_choice(v)>{name}</option>
+                    }).collect_view()}
+                </select>
+            </label>
+        }
+    };
+    let offset = move |x: Option<u8>, y: Option<u8>| {
+        let now = settings.with_untracked(|s| s.offset);
+        let next = match (x, y) {
+            (None, None) => None,
+            _ => {
+                let (ox, oy) = now.unwrap_or_default();
+                Some((x.unwrap_or(ox), y.unwrap_or(oy)))
+            }
+        };
+        set(DisplayUpdate {
+            offset: Some(next),
+            ..none()
+        });
+    };
+    view! {
+        <div class="fields">
+            <label class="field">
+                <span>"Orientation"</span>
+                <select on:change=move |ev| if let Ok(r) = event_target_value(&ev).parse() {
+                    set(DisplayUpdate { rotation: Some(r), ..none() });
+                }>
+                    {(0..4u8).map(|r| {
+                        let (w, h) = panel.size(r);
+                        // The way round it is usually mounted, and upside down from there.
+                        let turned = if (r + 4 - panel.rotation) % 4 >= 2 { ", turned over" } else { "" };
+                        view! {
+                            <option value=r.to_string() selected=move || settings.with(|s| s.rotation) == r>{format!("{w} × {h}{turned}")}</option>
+                        }
+                    }).collect_view()}
+                </select>
+            </label>
+            <label class="field">
+                <span>{move || format!("Brightness: {} %", settings.with(|s| s.brightness))}</span>
+                <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="5"
+                    prop:value=move || settings.with(|s| s.brightness).to_string()
+                    on:change=move |ev| if let Ok(b) = event_target_value(&ev).parse() {
+                        set(DisplayUpdate { brightness: Some(b), ..none() });
+                    }
+                />
+                {panel.color.then(|| view! { <small>"Needs the backlight pin wired to the board"</small> })}
+            </label>
+        </div>
+        <details class="osd-more">
+            <summary>"Wrong colors, a shifted picture, or nothing at all?"</summary>
+            <p class="hint">{icon("info")}"Modules sold under the same name differ. The usual settings of this display are the automatic ones."</p>
+            <div class="fields">
+                {choice("Inverted colors", ["Automatic", "No", "Yes"], |s| s.invert,
+                    |v| DisplayUpdate { invert: Some(v), ..DisplayUpdate::default() })}
+                {panel.color.then(|| view! {
+                    {choice("Red and blue", ["Automatic", "Red first", "Blue first"], |s| s.bgr,
+                        |v| DisplayUpdate { bgr: Some(v), ..DisplayUpdate::default() })}
+                    <label class="field">
+                        <span>"First column"</span>
+                        <input type="number" class="num" min="0" max="255" placeholder="auto"
+                            prop:value=move || settings.with(|s| s.offset.map(|o| o.0.to_string())).unwrap_or_default()
+                            on:change=move |ev| offset(event_target_value(&ev).parse().ok(), None) />
+                    </label>
+                    <label class="field">
+                        <span>"First row"</span>
+                        <input type="number" class="num" min="0" max="255" placeholder="auto"
+                            prop:value=move || settings.with(|s| s.offset.map(|o| o.1.to_string())).unwrap_or_default()
+                            on:change=move |ev| offset(None, event_target_value(&ev).parse().ok()) />
+                    </label>
+                })}
+                <label class="field">
+                    <span>"SPI clock (MHz)"</span>
+                    <input type="number" class="num" min="1" max=PanelSettings::MAX_MHZ.to_string() placeholder=panel.mhz.to_string()
+                        prop:value=move || settings.with(|s| if s.mhz > 0 { s.mhz.to_string() } else { String::new() })
+                        on:change=move |ev| set(DisplayUpdate {
+                            mhz: Some(event_target_value(&ev).parse().unwrap_or(0).min(PanelSettings::MAX_MHZ)),
+                            ..none()
+                        }) />
+                    <small>"Lower it if the picture flickers"</small>
+                </label>
+                {(!panel.color).then(|| view! {
+                    <label class="field">
+                        <span>"I²C address"</span>
+                        <select on:change=move |ev| if let Ok(a) = event_target_value(&ev).parse() {
+                            set(DisplayUpdate { address: Some(a), ..none() });
+                        }>
+                            {[0x3Cu8, 0x3D].map(|a| view! {
+                                <option value=a.to_string() selected=move || settings.with(|s| s.address) == a>{format!("0x{a:02X}")}</option>
+                            }).collect_view()}
+                        </select>
+                    </label>
+                })}
+            </div>
+            {panel.color.then(|| view! {
+                <label class="check">
+                    <input type="checkbox" class="switch"
+                        prop:checked=move || settings.with(|s| s.mirror)
+                        on:change=move |ev| set(DisplayUpdate { mirror: Some(event_target_checked(&ev)), ..none() }) />
+                    "Mirror the picture"
+                </label>
+                <label class="check">
+                    <input type="checkbox" class="switch"
+                        prop:checked=move || settings.with(|s| s.backlight_low)
+                        on:change=move |ev| set(DisplayUpdate { backlight_low: Some(event_target_checked(&ev)), ..none() }) />
+                    "The backlight lights up when its pin is low"
+                </label>
+            })}
+        </details>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wires_a_display_the_way_it_is_sold() {
+        let lcd = Panel::find("st7789-284x76");
+        let oled = Panel::find("ssd1306-128x64");
+        assert!(lcd.is_some() && oled.is_some());
+        // An LCD has no I²C, also when the last display did.
+        assert_eq!(wiring_for(lcd, Some(Wiring::I2c)), Wiring::Spi);
+        assert_eq!(wiring_for(oled, None), Wiring::I2c);
+        assert_eq!(wiring_for(oled, Some(Wiring::Spi)), Wiring::Spi);
+        assert_eq!(wiring_for(None, Some(Wiring::I2c)), Wiring::I2c);
+    }
+}

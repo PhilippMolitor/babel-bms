@@ -8,7 +8,8 @@
 //!
 //! Commands that need the radio are handed to the BLE task over [`COMMANDS`],
 //! CAN settings go to the CAN task, link settings to `link.rs`, battery
-//! settings to `hid.rs`, pins to `pins.rs`, FET switching to the BMS link via `fet.rs`. Replies and
+//! settings to `hid.rs`, pins to `pins.rs`, the display's to `display.rs`, FET
+//! switching to the BMS link via `fet.rs`. Replies and
 //! status changes go to every open link; `DATA` lines only to the links that
 //! asked with `WATCH`, and the firmware log (`log.rs`) only to the links that
 //! asked with `LOG`.
@@ -29,6 +30,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::with_timeout;
 use embassy_time::{Duration, Ticker, Timer};
 
+use crate::display::Ask;
 use crate::log::info;
 
 /// Firmware version (the release tag in release builds).
@@ -123,6 +125,12 @@ fn reply_to(sink: Sink, r: Reply) {
     let _ = OUT[sink as usize].try_send(r.to_line());
 }
 
+fn display(sink: Sink, ask: Ask) {
+    if crate::display::command(ask).is_err() {
+        reply_to(sink, Reply::error("busy"));
+    }
+}
+
 fn handle(line: &str, sink: Sink) {
     debug!("console ({}): {}", sink, line);
     let cmd = match Command::parse(line) {
@@ -142,6 +150,7 @@ fn handle(line: &str, sink: Sink) {
                 logs: true,
                 hid: crate::board::HID,
                 relay: true,
+                display: true,
                 pins: true,
             },
         ),
@@ -199,6 +208,10 @@ fn handle(line: &str, sink: Sink) {
                 reply_to(sink, Reply::error("busy"));
             }
         }
+        Command::Display(update) => display(sink, Ask::Panel(update)),
+        Command::Layout(update) => display(sink, Ask::Layout(update)),
+        Command::ReadBlock(n) => display(sink, Ask::Read(n)),
+        Command::SetBlock(n, block) => display(sink, Ask::Set(n, block)),
         cmd @ (Command::Scan { .. } | Command::Pair { .. } | Command::Forget) => {
             if COMMANDS.try_send(cmd).is_err() {
                 reply_to(sink, Reply::error("busy"));

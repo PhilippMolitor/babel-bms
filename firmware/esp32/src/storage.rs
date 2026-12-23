@@ -1,8 +1,8 @@
 //! The flash: settings, the quick-reset counter, and the partitions the
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
-//! Settings (the paired BMS, the pins, the CAN, hotspot, link, battery and
-//! Bluetooth passthrough settings) live in the `nvs` data
+//! Settings (the paired BMS, the pins, the CAN, hotspot, link, battery,
+//! Bluetooth passthrough and display settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
 //! from offset 0 up to the end of the `web` partition, and updates over WiFi
@@ -14,6 +14,8 @@ use crate::log::{info, warn};
 use bms_ble::Pairing;
 use bms_ble::relay::RelaySettings;
 use bms_console::Pins;
+use bms_display::Layout as DisplayLayout;
+use bms_display::panel::PanelSettings;
 use bms_uart::LinkSettings;
 use board_pins::{Board, Earlier};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -65,6 +67,10 @@ enum Record {
     Relay = 6,
     /// Which feature uses which pins (`board_pins::Pins`).
     Pins = 7,
+    /// Which display is connected (`bms_display::panel`).
+    Panel = 8,
+    /// What the display shows (`bms_display::Layout`).
+    Layout = 9,
 }
 
 /// A flash operation failed (logged where it happened).
@@ -80,7 +86,7 @@ impl Storage {
                 .as_ref()
                 .and_then(|table| table.find_partition(PartitionType::Data(t)).ok().flatten())
         };
-        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 8 * SECTOR);
+        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 10 * SECTOR);
         let web = find(DataPartitionSubType::Spiffs);
         match &nvs {
             Some(p) => info!("settings in nvs at 0x{:X}", p.offset()),
@@ -448,6 +454,47 @@ impl Storage {
         let ok = self.write(Record::Relay, &s.to_bytes());
         if ok {
             info!("passthrough settings saved");
+        }
+        ok
+    }
+
+    pub fn load_panel(&mut self) -> PanelSettings {
+        self.read::<{ PanelSettings::LEN }>(Record::Panel)
+            .and_then(|b| PanelSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_panel(&mut self, s: &PanelSettings) -> bool {
+        if self.load_panel() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Panel, &s.to_bytes());
+        if ok {
+            info!("display settings saved");
+        }
+        ok
+    }
+
+    /// The saved layout, if it was made for a screen of this size.
+    #[allow(
+        clippy::large_stack_frames,
+        reason = "a layout is 1.5 KiB; read only at start-up and from the setup app"
+    )]
+    #[inline(never)]
+    pub fn load_layout(&mut self, size: (u16, u16)) -> Option<DisplayLayout> {
+        let b = self.read::<{ DisplayLayout::LEN }>(Record::Layout)?;
+        DisplayLayout::from_bytes(&b, size)
+    }
+
+    #[allow(
+        clippy::large_stack_frames,
+        reason = "a layout is 1.5 KiB; written only from the setup app"
+    )]
+    #[inline(never)]
+    pub fn save_layout(&mut self, layout: &DisplayLayout, size: (u16, u16)) -> bool {
+        let ok = self.write(Record::Layout, &layout.to_bytes(size));
+        if ok {
+            info!("display layout saved");
         }
         ok
     }

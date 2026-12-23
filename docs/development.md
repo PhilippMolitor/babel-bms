@@ -20,6 +20,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
 | `crates/hid-power` | HID Power Device report descriptor, reports, and the computer-side settings (when to claim battery power) | `no_std`, host-tested |
 | `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state, CAN settings | `no_std`, host-tested against a port of VESC's decoder |
+| `crates/bms-display` | Displays: the layout and its blocks, drawing for OLEDs and LCDs, graphs, default layouts, and the panels with their start-up commands. Drawn on the board and in the setup app's preview | `no_std`, host-tested |
 | `firmware/esp32` | Embassy firmware: BLE central and the passthrough's stand-in peripheral, wired UART poller, USB HID + serial, TWAI, WiFi hotspot + web server | own workspace, `esp` toolchain |
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
 | `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
@@ -76,6 +77,14 @@ A board that was set up before pins could be chosen has no pin record. At its fi
 ## VESC CAN
 
 The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages, current, Ah/Wh counters, balancing, temperatures, SOC/SOH and charge state) and answers pings, so VESC Tool lists it as a BMS. The setup app shows the bus state (sending, no acknowledgement, bus-off), the VESCs heard and node ID conflicts. Details are in `crates/vesc-can/src/lib.rs`.
+
+## Display
+
+A layout is a list of blocks on a grid of 4 × 4 pixels. There are two sets of components, one for LCDs (`color_ui.rs`) and one for OLEDs (`mono_ui.rs`), and one default layout per size and kind (`defaults.rs`). The firmware (`firmware/esp32/src/display.rs`) draws only blocks that changed, an LCD in bands of 8 KiB because a whole frame doesn't fit in RAM. The setup app draws its preview with the same crate, so it shows the same pixels.
+
+A new panel is a row in `PANELS` (`crates/bms-display/src/panel.rs`), and a new component a `Kind` with a drawing in both sets.
+
+Over the setup protocol, `DISP panel=st7789-284x76 rot=1 bright=80` chooses the display and saves it. `LAYOUT` reads or sets the theme and the number of blocks, `BLOCK n=0` reads a block and `BLOCK n=0 kind=value metric=power x=0 y=0 w=16 h=8` sets one. Layout changes show at once and are kept after `LAYOUT do=save`; `do=revert` and `do=default` go back.
 
 ## On-board web app
 

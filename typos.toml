@@ -9,3 +9,5 @@ jbd = "jbd"
 afe = "afe"
 # Over-temperature, a BMS protection flag.
 ot = "ot"
+# As in 64ths of a pixel.
+ths = "ths"

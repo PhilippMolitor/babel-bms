@@ -9,11 +9,12 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-defmt = ["dep:defmt", "bms-ble/defmt", "bms-core/defmt", "bms-uart/defmt", "board-pins/defmt", "heapless/defmt", "hid-power/defmt", "onboard-web/defmt", "vesc-can/defmt"]
+defmt = ["dep:defmt", "bms-ble/defmt", "bms-core/defmt", "bms-display/defmt", "bms-uart/defmt", "board-pins/defmt", "heapless/defmt", "hid-power/defmt", "onboard-web/defmt", "vesc-can/defmt"]
 
 [dependencies]
 bms-ble.workspace = true
 bms-core.workspace = true
+bms-display.workspace = true
 bms-uart.workspace = true
 board-pins.workspace = true
 defmt = { workspace = true, optional = true }

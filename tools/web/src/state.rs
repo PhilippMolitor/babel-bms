@@ -2,8 +2,9 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, HidStatus, HidUpdate, LinkSettings, LinkUpdate, LogLine,
-    PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
+    CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate, LinkSettings, LinkUpdate,
+    LogLine, PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status, WifiStatus,
+    WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -11,6 +12,7 @@ use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 
 use crate::board::{BOARD, js_err, make_link, send};
+use crate::screen::Screen;
 use crate::settings::Tab;
 use crate::setup::{Row, tick};
 use crate::usb;
@@ -93,6 +95,8 @@ pub(crate) struct Ui {
     pub(crate) hid: RwSignal<Option<HidStatus>>,
     /// The Bluetooth passthrough; `None` from firmware without it.
     pub(crate) relay: RwSignal<Option<RelayStatus>>,
+    /// The board's display and its layout.
+    pub(crate) screen: Screen,
     pub(crate) error: RwSignal<String>,
     /// Protocol lines and installer output, for the log tab's messages
     /// (without `LOG` lines).
@@ -141,6 +145,7 @@ impl Ui {
                 logs,
                 hid,
                 relay,
+                display,
                 pins,
             } => {
                 // Boards without the USB battery (ESP32-C3) answer `HID`
@@ -150,6 +155,11 @@ impl Ui {
                 }
                 if relay {
                     send(Command::Relay(RelayUpdate::default()));
+                }
+                self.display.set(display);
+                if display {
+                    self.screen.reconnected();
+                    send(Command::Display(DisplayUpdate::default()));
                 }
                 if pins {
                     send(Command::Pins(PinsUpdate::default()));
@@ -203,9 +213,13 @@ impl Ui {
                 self.answers.update(|n| *n = n.wrapping_add(1));
             }
             Reply::Pins(p) => self.pins.set(Some(p)),
+            Reply::Display(d) => self.screen.on_display(d),
+            Reply::Layout(l) => self.screen.on_layout(&l),
+            Reply::Block(n, b) => self.screen.on_block(n, b),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
+                self.screen.on_error();
                 if self.pair.get_untracked() == PairUi::Busy {
                     self.pair.set(PairUi::None);
                 }
@@ -225,6 +239,8 @@ impl Ui {
         self.hid.set(None);
         self.relay.set(None);
         self.pins.set(None);
+        self.display.set(false);
+        self.screen.clear();
         self.open.set(None);
         self.scanning.set(false);
         self.pair.set(PairUi::None);

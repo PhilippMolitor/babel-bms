@@ -4,10 +4,12 @@ use core::fmt::Write;
 
 use bms_ble::{Addr, BmsKind, Pin};
 use bms_core::FetUpdate;
+use bms_display::Block;
 
 use crate::codec::{
     DisplayAddr, arg, decode, encode_into, kind_str, line, parse_addr, parse_bool, parse_kind, word,
 };
+use crate::display::{DisplayUpdate, LayoutUpdate, parse_block, write_block};
 use crate::{
     CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery, PinsUpdate, RelayName,
     RelayPin, RelaySettings, UartProtocol, WifiName, WifiPass,
@@ -45,6 +47,16 @@ pub enum Command {
     /// `RELAY` alone reads the Bluetooth passthrough settings; with
     /// arguments it changes them.
     Relay(RelayUpdate),
+    /// `DISP` alone reads the display's settings; with arguments it changes
+    /// them.
+    Display(DisplayUpdate),
+    /// `LAYOUT` alone reads the screen's theme and block count; with
+    /// arguments it changes, saves or resets the layout.
+    Layout(LayoutUpdate),
+    /// Read one block of the layout.
+    ReadBlock(u8),
+    /// Set one block of the layout, or add it at the end.
+    SetBlock(u8, Block),
     /// `PINS` alone reads which pins the features use; with arguments it
     /// changes them. A feature without pins is off.
     Pins(PinsUpdate),
@@ -335,6 +347,18 @@ impl Command {
                     .map(|v| UartProtocol::parse(v).ok_or(Error::BadArgument))
                     .transpose()?,
             }),
+            "DISP" => Self::Display(DisplayUpdate::parse(l).ok_or(Error::BadArgument)?),
+            "LAYOUT" => Self::Layout(LayoutUpdate::parse(l).ok_or(Error::BadArgument)?),
+            "BLOCK" => {
+                let n = arg(l, "n")
+                    .and_then(|n| n.parse().ok())
+                    .ok_or(Error::BadArgument)?;
+                if arg(l, "kind").is_none() {
+                    Self::ReadBlock(n)
+                } else {
+                    Self::SetBlock(n, parse_block(l).ok_or(Error::BadArgument)?)
+                }
+            }
             "PINS" => Self::Pins(PinsUpdate::parse(|k| arg(l, k)).ok_or(Error::BadArgument)?),
             _ => return Err(Error::UnknownCommand),
         })
@@ -435,6 +459,16 @@ impl Command {
                 }
                 Ok(())
             }
+            Self::Display(u) => {
+                w.write_str("DISP")?;
+                u.write(w)
+            }
+            Self::Layout(u) => {
+                w.write_str("LAYOUT")?;
+                u.write(w)
+            }
+            Self::ReadBlock(n) => write!(w, "BLOCK n={n}"),
+            Self::SetBlock(n, b) => write_block(w, *n, b),
             Self::Pins(u) => {
                 w.write_str("PINS")?;
                 u.write(w)

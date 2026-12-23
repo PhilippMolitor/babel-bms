@@ -4,6 +4,7 @@ use core::fmt::{self, Write};
 
 use bms_ble::{Addr, BmsKind};
 use bms_core::{BatteryState, DeciCelsius};
+use bms_display::Block;
 use heapless::Vec;
 
 use crate::codec::{
@@ -11,6 +12,7 @@ use crate::codec::{
     parse_kind, word,
 };
 use crate::command::{parse_via, via_str};
+use crate::display::{DisplayStatus, LayoutStatus, parse_block, write_block};
 use crate::log::{Level, LogLine};
 use crate::{
     CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, PinSource, Pins, PinsUpdate,
@@ -239,6 +241,9 @@ pub enum Reply {
         /// The board answers `RELAY` (the Bluetooth passthrough); older
         /// firmware doesn't.
         relay: bool,
+        /// The board can drive a display (`DISP`, `LAYOUT`, `BLOCK`); older
+        /// firmware can't.
+        display: bool,
         /// The board answers `PINS`: features are switched on by giving them
         /// pins. Older firmware has fixed pins.
         pins: bool,
@@ -267,6 +272,10 @@ pub enum Reply {
     Link(LinkSettings),
     Hid(HidStatus),
     Relay(RelayStatus),
+    Display(DisplayStatus),
+    Layout(LayoutStatus),
+    /// Block `n` of the layout.
+    Block(u8, Block),
     Pins(PinsStatus),
     /// A firmware log line (after `LOG on=1`).
     Log(LogLine),
@@ -294,6 +303,7 @@ impl Reply {
                 logs,
                 hid,
                 relay,
+                display,
                 pins,
             } => {
                 w.write_str("HELLO version=")?;
@@ -304,8 +314,8 @@ impl Reply {
                 encode_into(w, board)?;
                 write!(
                     w,
-                    " logs={} hid={} relay={} pins={}",
-                    *logs as u8, *hid as u8, *relay as u8, *pins as u8
+                    " logs={} hid={} relay={} pins={} display={}",
+                    *logs as u8, *hid as u8, *relay as u8, *pins as u8, *display as u8
                 )
             }
             Self::Status(s) => {
@@ -397,6 +407,15 @@ impl Reply {
                     r.app as u8
                 )
             }
+            Self::Display(d) => {
+                w.write_str("DISP")?;
+                d.write(w)
+            }
+            Self::Layout(s) => {
+                w.write_str("LAYOUT")?;
+                s.write(w)
+            }
+            Self::Block(n, b) => write_block(w, *n, b),
             Self::Pins(p) => {
                 w.write_str("PINS ")?;
                 p.pins.write(w)?;
@@ -431,6 +450,7 @@ impl Reply {
                 // Older firmware ran only on boards with the USB battery.
                 hid: arg(l, "hid").and_then(parse_bool).unwrap_or(true),
                 relay: arg(l, "relay").and_then(parse_bool).unwrap_or(false),
+                display: arg(l, "display").and_then(parse_bool).unwrap_or(false),
                 pins: arg(l, "pins").and_then(parse_bool).unwrap_or(false),
             },
             "STATUS" => Self::Status(Status {
@@ -486,6 +506,9 @@ impl Reply {
                 advertising: parse_bool(arg(l, "adv")?)?,
                 app: parse_bool(arg(l, "app")?)?,
             }),
+            "DISP" => Self::Display(DisplayStatus::parse(l)?),
+            "LAYOUT" => Self::Layout(LayoutStatus::parse(l)?),
+            "BLOCK" => Self::Block(arg(l, "n")?.parse().ok()?, parse_block(l)?),
             "PINS" => Self::Pins(PinsStatus {
                 pins: PinsUpdate::parse(|k| arg(l, k))?.apply(Pins::default()),
                 restart: parse_bool(arg(l, "restart")?)?,
