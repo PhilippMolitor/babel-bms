@@ -750,9 +750,6 @@ fn BmsTab(ctx: Ctx) -> impl IntoView {
                     <FeatureRow ctx=ctx row=Row::Uart power=uart_power(ctx) info=Signal::derive(move || uart_info(ui))>
                         <UartForm ctx=ctx />
                     </FeatureRow>
-                </section>
-                <section class="group">
-                    <h2>"Use the BMS's phone app as well"</h2>
                     <FeatureRow ctx=ctx row=Row::PhoneApp power=relay_power(ctx) info=Signal::derive(move || relay_info(ui))>
                         <RelayForm ctx=ctx />
                     </FeatureRow>

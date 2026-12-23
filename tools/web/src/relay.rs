@@ -81,7 +81,7 @@ pub(crate) fn relay_info(ui: Ui) -> Info {
             };
             Info::On(tone, describe(&r, kind))
         }
-        _ => Info::Off("Lets the app reach the BMS through the board.".into()),
+        _ => Info::Off("Lets the BMS's own phone app reach it through the board.".into()),
     }
 }
 

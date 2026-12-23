@@ -293,7 +293,7 @@ pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
 
     view! {
         <p class="hint">
-            "Press RESET three times quickly and the board opens its own WiFi with this page on it, for phones and computers without USB. It stays available, so you can always get back in."
+            "The board then opens its own WiFi with this page on it, for phones and computers without USB."
         </p>
         {move || ui.wifi.get().map(|w| view! {
             <div class="row">

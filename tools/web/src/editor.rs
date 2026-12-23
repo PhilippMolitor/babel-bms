@@ -77,7 +77,10 @@ fn block_label(b: &Block) -> String {
     } else {
         ""
     };
-    format!("{} {what}", kind_label(b.kind)).trim_end().into()
+    match what {
+        "" => kind_label(b.kind).into(),
+        what => format!("{}: {what}", kind_label(b.kind)),
+    }
 }
 
 /// The metric a block's colors and scale go by.
