@@ -8,7 +8,7 @@ BabelBMS turns a small ESP32-S3 or ESP32-C3 board into a translator for your bat
 
 A new board does nothing until you switch something on. In the setup app you pick your BMS, choose where its data goes, and choose the pins where wires are involved. Cell count, capacity and temperature sensors come from the BMS itself.
 
-> **Status:** the firmware builds and its logic is tested, but it has not yet run on real hardware.
+> **Status:** early. The firmware builds and its logic is tested on a computer. It has run on an ESP32-C3 board, but most features have not been confirmed on real hardware yet.
 
 ![The setup app with a board connected](docs/images/web-app.png)
 
@@ -80,7 +80,7 @@ The warning level (default 20 %) and the shutdown level (default 5 %) are set th
 
 - [Wiring](docs/wiring.md): which pins you can use, the CAN transceiver and the LED colours
 - [Development](docs/development.md): building, flashing from a terminal, the code layout and releases
-- [Plan](docs/PLAN.md): protocol research and how each OS shows the battery
+- [Research](docs/research.md): the BMS protocols and how each OS shows the battery
 - [Backlog](docs/backlog.md): what is still to do
 
 ## License

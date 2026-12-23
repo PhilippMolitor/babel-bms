@@ -1,7 +1,7 @@
 //! What the computer is told about the pack, set from the setup app.
 //!
-//! Operating systems treat a USB Power Device differently (`docs/PLAN.md`
-//! §5): Windows makes it a system battery, macOS and Linux a UPS. To macOS
+//! Operating systems treat a USB Power Device differently
+//! (`docs/research.md` §2): Windows makes it a system battery, macOS and Linux a UPS. To macOS
 //! and Linux, "on battery" means the mains failed: they alert at once and
 //! count down to shutdown. [`OnBattery`] picks when the board claims that.
 

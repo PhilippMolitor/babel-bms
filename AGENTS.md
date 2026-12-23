@@ -10,7 +10,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 | --- | --- |
 | What the project does, for users | `README.md` |
 | Code layout, flashing, logs, setup protocol, releases | `docs/development.md` |
-| Roadmap, protocol research, HID mapping, OS behaviour | `docs/PLAN.md` |
+| BMS protocol research, how each OS treats the USB battery | `docs/research.md` |
 | Wiring the board: pins, CAN transceiver, LED | `docs/wiring.md` |
 | Mistakes already made once | `docs/pitfalls.md` |
 | Later work, with ids and complexity | `docs/backlog.md` |
