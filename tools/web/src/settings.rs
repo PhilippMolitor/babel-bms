@@ -10,7 +10,7 @@ use wasm_bindgen::JsCast;
 
 use crate::firmware::{Firmware, Index};
 use crate::logs::LogPanel;
-use crate::setup::{Info, SetupTab, UnknownBoard, poll_can, poll_wifi, tab_info};
+use crate::setup::{Info, SetupTab, UnknownBoard, poll_states, poll_wifi, tab_info};
 use crate::state::Ui;
 use crate::view::icon;
 
@@ -160,7 +160,7 @@ pub(crate) fn Settings(
     });
     let list = Memo::new(move |_| tabs(offer.get(), log()));
     let busy = RwSignal::new(false);
-    poll_can(ui);
+    poll_states(ui);
     poll_wifi(ui);
     let active = Memo::new(move |_| list.with(|l| shown(picked.get(), l)));
 

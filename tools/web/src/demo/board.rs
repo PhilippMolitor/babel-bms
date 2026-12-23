@@ -10,9 +10,10 @@ use bms_console::{
     AlarmAction, AlarmsStatus, AlarmsUpdate, BthomeKey, BthomeSettings, BthomeState, BthomeStatus,
     BthomeUpdate, CanBus, CanSettings, CanStatus, Command, DisplayAddr, DisplayState,
     DisplayStatus, DisplayUpdate, HidSettings, HidStatus, HomeSettings, HotspotSettings,
-    HotspotStatus, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings, LinkState, Name,
-    Network, PairError, PinSource, Pins, PinsStatus, PinsUpdate, RelaySettings, RelayStatus, Reply,
-    Status, UartProtocol, WifiState, WifiStatus, WifiUpdate, kind_str,
+    HotspotStatus, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings, LinkState, MqttSettings,
+    MqttState, MqttStatus, Name, Network, NutStatus, PairError, PinSource, Pins, PinsStatus,
+    PinsUpdate, RelaySettings, RelayStatus, Reply, Status, UartProtocol, WifiState, WifiStatus,
+    WifiUpdate, kind_str,
 };
 use bms_core::BatteryState;
 use bms_display::panel::{Panel, PanelSettings};
@@ -194,6 +195,8 @@ pub(crate) struct DemoBoard {
     wifi_at: Option<u64>,
     wifi_scan: Option<u64>,
     bthome: BthomeSettings,
+    mqtt: MqttSettings,
+    nut: HidSettings,
     screen: Screen,
     alarms: Alarms,
     /// The `ALARMS` line sent last, to send the next when it differs.
@@ -259,6 +262,8 @@ impl DemoBoard {
             wifi_at: None,
             wifi_scan: None,
             bthome,
+            mqtt: MqttSettings::default(),
+            nut: HidSettings::default(),
             screen: Screen::new(Panel::find("st7789-284x76")),
             alarms: Alarms::new(AlarmSettings {
                 enabled: true,
@@ -434,6 +439,20 @@ impl DemoBoard {
                 self.wifi_scan = Some(self.now + WIFI_SCAN_MS);
                 return;
             }
+            Command::Mqtt(u) => match u.apply(&self.mqtt) {
+                Some(s) => {
+                    self.mqtt = s;
+                    Reply::Mqtt(self.mqtt_status())
+                }
+                None => Reply::error("no MQTT broker entered"),
+            },
+            Command::Nut(u) => match u.apply(self.nut) {
+                Some(s) => {
+                    self.nut = s;
+                    Reply::Nut(self.nut_status())
+                }
+                None => Reply::error("the shutdown level must be below the warning level"),
+            },
             Command::Link(u) => {
                 self.set_link(u.apply(self.link));
                 Reply::Link(self.link)
@@ -719,6 +738,7 @@ impl DemoBoard {
         self.wifi = next;
         if rejoins || (u.pass.is_some() && self.wifi_state != WifiState::Joined) {
             self.join();
+            self.tell_mqtt();
         }
         self.wifi_status()
     }
@@ -763,6 +783,32 @@ impl DemoBoard {
         }
         let status = self.wifi_status();
         self.out.push(status);
+        self.tell_mqtt();
+    }
+
+    /// The broker is on the home network: it comes and goes with it.
+    fn tell_mqtt(&mut self) {
+        if self.mqtt.enabled {
+            self.out.push(Reply::Mqtt(self.mqtt_status()));
+        }
+    }
+
+    fn mqtt_status(&self) -> MqttStatus {
+        let state = match (self.mqtt.enabled, self.wifi_state) {
+            (false, _) => MqttState::Off,
+            (true, WifiState::Joined) => MqttState::Connected,
+            (true, _) => MqttState::NoWifi,
+        };
+        MqttStatus::new(&self.mqtt, state)
+    }
+
+    fn nut_status(&self) -> NutStatus {
+        let reachable = self.nut.enabled && self.wifi_state == WifiState::Joined;
+        NutStatus {
+            settings: self.nut,
+            reachable,
+            clients: u8::from(reachable),
+        }
     }
 
     fn wifi_status(&self) -> Reply {
@@ -1044,6 +1090,28 @@ mod tests {
         b.board.receive("WIFI ssid=Attic");
         let w = last(b.wait(4_000));
         assert_eq!((w.state, w.retry_secs), (WifiState::NotFound, Some(30)));
+    }
+
+    #[test]
+    fn mqtt_and_the_network_ups_need_the_home_wifi() {
+        let mut b = Bench::new();
+        assert!(matches!(
+            b.send(Command::parse("MQTT on=1").unwrap()),
+            Reply::Err(_)
+        ));
+        let mut ask = |line: &str| b.send(Command::parse(line).unwrap());
+        assert!(
+            matches!(ask("MQTT on=1 host=broker"), Reply::Mqtt(s) if s.state == MqttState::NoWifi)
+        );
+        assert!(matches!(ask("NUT on=1"), Reply::Nut(s) if !s.reachable && s.clients == 0));
+        b.board.receive("WIFI on=1 ssid=Home pass=12345678");
+        let got = b.wait(4_000);
+        assert!(
+            got.iter()
+                .any(|r| matches!(r, Reply::Mqtt(s) if s.state == MqttState::Connected))
+        );
+        let nut = b.send(Command::parse("NUT").unwrap());
+        assert!(matches!(nut, Reply::Nut(s) if s.reachable && s.clients == 1));
     }
 
     #[test]

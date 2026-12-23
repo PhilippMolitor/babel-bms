@@ -9,7 +9,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-defmt = ["dep:defmt", "bms-alarms/defmt", "bms-ble/defmt", "bms-core/defmt", "bms-display/defmt", "bms-uart/defmt", "board-pins/defmt", "bthome/defmt", "can-bus/defmt", "heapless/defmt", "hid-power/defmt", "onboard-web/defmt"]
+defmt = ["dep:defmt", "bms-alarms/defmt", "bms-ble/defmt", "bms-core/defmt", "bms-display/defmt", "bms-uart/defmt", "board-pins/defmt", "bthome/defmt", "can-bus/defmt", "heapless/defmt", "hid-power/defmt", "mqtt-out/defmt", "onboard-web/defmt"]
 
 [dependencies]
 bms-alarms.workspace = true
@@ -23,6 +23,7 @@ can-bus.workspace = true
 defmt = { workspace = true, optional = true }
 heapless.workspace = true
 hid-power.workspace = true
+mqtt-out.workspace = true
 onboard-web.workspace = true
 
 [dev-dependencies]

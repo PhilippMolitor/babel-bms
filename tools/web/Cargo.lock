@@ -134,6 +134,7 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "leptos",
+ "mqtt-out",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -214,6 +215,7 @@ dependencies = [
  "can-bus",
  "heapless",
  "hid-power",
+ "mqtt-out",
  "onboard-web",
 ]
 
@@ -1235,6 +1237,16 @@ name = "micromath"
 version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b8215034f6bc076597465737e237afa33ca92c0f16c76647268a6953a4b7fcf"
+
+[[package]]
+name = "mqtt-out"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "checked-bytes",
+ "heapless",
+ "onboard-web",
+]
 
 [[package]]
 name = "next_tuple"

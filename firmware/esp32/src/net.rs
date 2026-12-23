@@ -37,13 +37,13 @@ use static_cell::StaticCell;
 
 use crate::log::{info, warn};
 use crate::storage::STORAGE;
-use crate::{console, web, wifi};
+use crate::{console, mqtt, nut, web, wifi};
 
 /// The home network's sockets: DHCP, embassy-net's own DNS client, the
-/// `.local` answers and the web server.
-const SOCKETS: usize = 3 + web::TASKS;
-/// Tasks that hold a [`Home`]: the `.local` answers.
-const USERS: usize = 1;
+/// `.local` answers, the web server, MQTT and the network UPS.
+const SOCKETS: usize = 3 + web::TASKS + mqtt::SOCKETS + nut::SOCKETS;
+/// Tasks that hold a [`Home`]: the `.local` answers, MQTT and the network UPS.
+const USERS: usize = 3;
 
 /// How long one attempt to log in to the network may take.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
@@ -199,6 +199,8 @@ pub async fn start(spawner: &Spawner, radio: esp_hal::peripherals::WIFI<'static>
     };
     web::start(spawner, stack, hotspot);
     spawner.spawn(mdns_task(Home::new(stack)).unwrap_or_else(crate::spawn_failed));
+    spawner.spawn(mqtt::mqtt_task(Home::new(stack)).unwrap_or_else(crate::spawn_failed));
+    spawner.spawn(nut::nut_task(Home::new(stack)).unwrap_or_else(crate::spawn_failed));
     let state = if settings.on {
         WifiState::Joining
     } else {

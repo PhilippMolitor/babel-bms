@@ -1,8 +1,9 @@
 //! The flash: settings, the quick-reset counter, and the partitions the
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
-//! Settings (the paired BMS, the pins, the CAN, hotspot, home WiFi, link, battery,
-//! Bluetooth passthrough, Home Assistant, display and alarm settings) live in the `nvs` data
+//! Settings (the paired BMS, the pins, the CAN, hotspot, home WiFi, MQTT, network
+//! UPS, link, battery, Bluetooth passthrough, Home Assistant, display and alarm
+//! settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
 //! from offset 0 up to the end of the `web` partition, and updates over WiFi
@@ -29,8 +30,8 @@ use esp_bootloader_esp_idf::partitions::{
     PartitionEntry, PartitionType,
 };
 use esp_hal::flash::Flash;
-#[cfg(feature = "esp32s3")]
 use hid_power::Settings as HidSettings;
+use mqtt_out::Settings as MqttSettings;
 use onboard_web::crc32::Crc32;
 use onboard_web::home::HomeSettings;
 use onboard_web::update::{Layout, TABLE_LEN, TABLE_OFFSET};
@@ -73,6 +74,10 @@ enum Record {
     Panel = 8,
     /// What the display shows (`bms_display::Layout`).
     Layout = 9,
+    /// The MQTT broker (`mqtt_out::Settings`).
+    Mqtt = 10,
+    /// The network UPS, with the settings of the USB battery.
+    Nut = 11,
     /// The home WiFi network (`onboard_web::home`).
     Home = 12,
     /// The Home Assistant broadcast (`bthome`).
@@ -388,6 +393,40 @@ impl Storage {
 
     pub fn save_bthome(&mut self, s: &BthomeSettings) -> bool {
         self.load_bthome() == *s || self.write(Record::Bthome, &s.to_bytes())
+    }
+
+    pub fn load_mqtt(&mut self) -> MqttSettings {
+        self.read::<{ MqttSettings::LEN }>(Record::Mqtt)
+            .and_then(|b| MqttSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_mqtt(&mut self, s: &MqttSettings) -> bool {
+        if self.load_mqtt() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Mqtt, &s.to_bytes());
+        if ok {
+            info!("MQTT settings saved");
+        }
+        ok
+    }
+
+    pub fn load_nut(&mut self) -> HidSettings {
+        self.read::<{ HidSettings::LEN }>(Record::Nut)
+            .and_then(|b| HidSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_nut(&mut self, s: &HidSettings) -> bool {
+        if self.load_nut() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Nut, &s.to_bytes());
+        if ok {
+            info!("network UPS settings saved");
+        }
+        ok
     }
 
     pub fn load_link(&mut self) -> LinkSettings {

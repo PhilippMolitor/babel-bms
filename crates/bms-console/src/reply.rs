@@ -18,8 +18,8 @@ use crate::command::{parse_via, via_str};
 use crate::display::{DisplayStatus, LayoutStatus, parse_block, write_block};
 use crate::log::{Level, LogLine};
 use crate::{
-    BthomeKey, CanLimits, CanProtocol, CanSettings, HidSettings, Line, LinkSettings, Name,
-    OnBattery, PinSource, Pins, PinsUpdate, RelayName, UartProtocol, WifiName,
+    BthomeKey, CanLimits, CanProtocol, CanSettings, HidSettings, Line, LinkSettings, MqttStatus,
+    Name, NutStatus, OnBattery, PinSource, Pins, PinsUpdate, RelayName, UartProtocol, WifiName,
 };
 
 /// The hotspot's settings and state, as in a `HOTSPOT` line.
@@ -371,6 +371,8 @@ pub enum Reply {
     Bthome(BthomeStatus),
     Link(LinkSettings),
     Hid(HidStatus),
+    Nut(NutStatus),
+    Mqtt(MqttStatus),
     Relay(RelayStatus),
     Display(DisplayStatus),
     Layout(LayoutStatus),
@@ -526,6 +528,8 @@ impl Reply {
                 h.settings.shutdown_percent,
                 h.active as u8
             ),
+            Self::Nut(s) => s.write(w),
+            Self::Mqtt(s) => s.write(w),
             Self::Relay(r) => {
                 write!(w, "RELAY on={} name=", r.enabled as u8)?;
                 encode_into(w, &r.name)?;
@@ -701,6 +705,8 @@ impl Reply {
                 },
                 active: parse_bool(arg(l, "active")?)?,
             }),
+            "NUT" => Self::Nut(NutStatus::parse(l)?),
+            "MQTT" => Self::Mqtt(MqttStatus::parse(l)?),
             "LOG" => Self::Log(LogLine {
                 ms: arg(l, "t")?.parse().ok()?,
                 level: Level::parse(arg(l, "lvl")?)?,

@@ -6,7 +6,7 @@ use bms_console::{Command, LineReader, Reply, decode, parse_addr, parse_kind};
 use bms_core::BatteryState;
 
 /// One line of each command, as the setup app sends it.
-const COMMANDS: [&str; 22] = [
+const COMMANDS: [&str; 24] = [
     "HELLO",
     "STATUS",
     "SCAN secs=5",
@@ -21,6 +21,8 @@ const COMMANDS: [&str; 22] = [
     "WIFISCAN",
     "BTHOME on=1 encrypt=1 key=new",
     "HID on=1 when=low warn=20 shut=5",
+    "MQTT on=1 host=homeassistant.local port=1883 user=me pass=my%20secret",
+    "NUT on=1 when=always warn=20 shut=5",
     "LINK via=uart proto=jbd",
     "RELAY on=1 name=JK-Pack%202 pin=123456",
     "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 buzzer=tone:2 alarm-out=low:3 light=1 restart=0",
@@ -42,6 +44,8 @@ fn garbage_never_panics() {
     valid.push(data.as_bytes());
     valid.push(b"WIFI on=1 ssid=Home secured=1 state=joined ip=192.168.1.23 rssi=-61 retry=40 host=babelbms-1a2b web=1");
     valid.push(b"BTHOME on=1 encrypt=1 key=231d39c1d7cc1ab1aee224cd096db932 name=BabelBMS%201A2B state=sending");
+    valid.push(b"MQTT on=1 host=192.168.1.5 port=1883 user=me secured=1 state=connected");
+    valid.push(b"NUT on=1 when=low warn=20 shut=5 net=1 clients=2");
     valid.push(b"NET ssid=My%20Home rssi=-55 secured=1");
     checked_bytes::garbage::feed(&valid, |input| {
         let read = |line: &str| {

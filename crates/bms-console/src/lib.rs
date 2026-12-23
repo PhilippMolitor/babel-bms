@@ -49,6 +49,10 @@
 //! | `WIFISCAN` | look for WiFi networks: one `NET ssid=.. rssi=-55 secured=1` each, the strongest first, then `WIFISCAN count=N`. Hidden networks and names that aren't text are left out |
 //! | `BTHOME` | → `BTHOME on=1 encrypt=1 key=<32 hex digits> name=BabelBMS%201A2B state=sending`: the broadcast for Home Assistant (`crates/bthome`). `state`: `off`, `sending` or `waiting` (no fresh BMS data). `key` once there is one, `name` as Home Assistant shows it. Also sent on every change of state |
 //! | `BTHOME on=1 encrypt=0 key=new` | change and save any of those, at once → `BTHOME ..`. `key=new`: the board makes a new key, as it does when first switched on |
+//! | `MQTT` | → `MQTT on=1 host=homeassistant.local port=1883 user=me secured=1 state=connected`: the broker readings are published to (`crates/mqtt-out`). `state`: `off`, `no-wifi`, `connecting`, `connected`, `not-found` (its name), `no-answer` or `denied` (the login). Also sent on every change of state |
+//! | `MQTT on=1 host=192.168.1.5 port=1883 user=me pass=secret123` | change and save any of those and connect at once → `MQTT ..`. Empty `user`: no login. Another `host` or `user` without a `pass` drops the saved one. The password is never sent back |
+//! | `NUT` | → `NUT on=1 when=low warn=20 shut=5 net=1 clients=2`: the pack as a network UPS (`crates/nut-server`), with the keys of `HID`. `net`: the board is on the home network; `clients`: connections open now |
+//! | `NUT on=1 when=low warn=20 shut=5` | change and save any of those; applies at once → `NUT ..` |
 //!
 //! The same lines travel over the board's WiFi (its hotspot and the home
 //! network), one per WebSocket text message.
@@ -64,6 +68,7 @@ pub use bthome::{Key as BthomeKey, Settings as BthomeSettings};
 pub use can_bus::{Limits as CanLimits, Protocol as CanProtocol, Settings as CanSettings};
 use heapless::String;
 pub use hid_power::{OnBattery, Settings as HidSettings};
+pub use mqtt_out::Settings as MqttSettings;
 pub use onboard_web::home::{HomeSettings, HostName, Network};
 pub use onboard_web::wifi::{HotspotSettings, Name as WifiName, Pass as WifiPass};
 
@@ -97,6 +102,7 @@ mod command;
 mod display;
 mod line_reader;
 pub mod log;
+mod network;
 mod reply;
 
 pub use alarms::{AlarmAction, AlarmsStatus, AlarmsUpdate};
@@ -109,6 +115,7 @@ pub use display::{
 };
 pub use line_reader::LineReader;
 pub use log::{Level, LogLine, LogRing, MsgWriter};
+pub use network::{MqttState, MqttStatus, MqttUpdate, NutStatus};
 pub use reply::{
     BthomeState, BthomeStatus, CanBus, CanStatus, HidStatus, HotspotStatus, LinkState, PairError,
     PinsStatus, RelayStatus, Reply, Status, WifiState, WifiStatus,

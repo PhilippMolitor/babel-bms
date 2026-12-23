@@ -28,8 +28,10 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/can-bus` | What every CAN output shares: the frame, the choice of protocol, the CAN settings with an inverter's limits | `no_std`, host-tested |
 | `crates/inverter-can` | The battery state as a Pylontech low voltage battery for solar inverters | `no_std`, host-tested on frames worked out by hand from Pylontech's document |
 | `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state | `no_std`, host-tested against a port of VESC's decoder |
+| `crates/mqtt-out` | The battery state for an MQTT broker: the packets of an MQTT 3.1.1 client, the readings as JSON, Home Assistant's discovery, the broker settings | `no_std`, host-tested |
+| `crates/nut-server` | The battery state as a UPS on the network: the server side of the NUT protocol | `no_std`, host-tested |
 | `crates/bms-display` | Displays: the layout and its blocks, drawing for OLEDs and LCDs, graphs, default layouts, and the panels with their start-up commands. Drawn on the board and in the setup app's preview | `no_std`, host-tested |
-| `firmware/esp32` | Embassy firmware: BLE central, the passthrough's stand-in peripheral and the Home Assistant broadcast, wired UART poller, USB HID + serial, TWAI, WiFi hotspot and home network + web server | own workspace, `esp` toolchain |
+| `firmware/esp32` | Embassy firmware: BLE central, the passthrough's stand-in peripheral and the Home Assistant broadcast, wired UART poller, USB HID + serial, TWAI, WiFi hotspot and home network + web server, MQTT client, NUT server | own workspace, `esp` toolchain |
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
 | `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
 
@@ -153,6 +155,11 @@ With `WIFI on=1 ssid=Home pass=secret123` the board joins a home network, at onc
 
 The setup page is then at `http://babelbms-xxxx.local/` too (`web=0` switches that off). It has no password, so everyone on the network can use it. The web server only answers requests that name the board (`Host`) and come from its own page (`Origin`, `onboard_web::origin`), so a website open in a browser on that network can't reach it. The page is served on one network at a time: on the hotspot while a device is on it, else on the home network.
 
+Two outputs use it. Both hold their connections only while they are on and the board is on the home network:
+
+- **MQTT** (`mqtt.rs`): `MQTT on=1 host=homeassistant.local port=1883 user=me pass=secret`. Every 10 seconds the readings go to `<host>/state` as JSON, with `null` for what the BMS doesn't report. `<host>/available` says `online` or `offline` (the broker says `offline` if the board vanishes, and the board does when the BMS data is stale). `homeassistant/device/<host>/config` describes the device to Home Assistant. `<host>` is the board's network name, such as `babelbms-1a2b`. There is no TLS: nobody has measured whether its buffers fit next to WiFi and Bluetooth on a C3.
+- **Network UPS** (`nut.rs`): `NUT on=1 when=low warn=20 shut=5`, port 3493. The pack is `ups`, and `qnapups` for QNAP, which asks for no other name. Two clients at a time. Any login is accepted, but nothing on the network can switch anything: `SET`, `INSTCMD` and `FSD` are refused. With stale BMS data every reading is `ERR DATA-STALE`, as from NUT's own server. Try it with `upsc ups@babelbms-1a2b.local`.
+
 A task that uses the home network gets a `Home` in `net::start` and raises `USERS` and `SOCKETS` there.
 
 ## Home Assistant
@@ -172,13 +179,13 @@ The web app is built twice from the same source. The build for the public site h
 - the landing page (`tools/web/src/landing.rs`), shown while no board is connected: what BabelBMS is for, on a simulated pack,
 - the demo (`tools/web/src/demo`), opened with `?demo`. `demo/board.rs` is a board that exists only in the page. It takes the lines of the setup protocol and answers as the firmware does, so every panel works on it unchanged, and `demo/pack.rs` simulates the batteries behind it. The firmware tab doesn't install anything there.
 
-The demo's board sends to Home Assistant and finds four WiFi networks; any password works on them.
+The demo's board sends to Home Assistant and finds four WiFi networks; any password works on them. Once it is on one, every MQTT broker answers and one device uses the network UPS.
 
 A new command in the setup protocol needs an answer in `demo/board.rs` too; the compiler points at the missing match arm.
 
 ## Setup protocol
 
-The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 proto=vesc id=10 kbps=500 hz=10`, `HOTSPOT name=Garage%20pack pass=secret123`, `WIFI on=1 ssid=Home pass=secret123`, `BOOTLOADER`.
+The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 proto=vesc id=10 kbps=500 hz=10`, `HOTSPOT name=Garage%20pack pass=secret123`, `WIFI on=1 ssid=Home pass=secret123`, `MQTT on=1 host=homeassistant.local`, `NUT on=1`, `BOOTLOADER`.
 
 ## Releases
 

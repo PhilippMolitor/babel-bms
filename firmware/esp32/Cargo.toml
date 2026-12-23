@@ -63,6 +63,8 @@ can-bus = { path = "../../crates/can-bus", features = ["defmt"] }
 dronecan-battery = { path = "../../crates/dronecan-battery", features = ["defmt"] }
 hid-power = { path = "../../crates/hid-power", features = ["defmt"] }
 inverter-can = { path = "../../crates/inverter-can", features = ["defmt"] }
+mqtt-out = { path = "../../crates/mqtt-out", features = ["defmt"] }
+nut-server = { path = "../../crates/nut-server", features = ["defmt"] }
 onboard-web = { path = "../../crates/onboard-web", features = ["defmt"] }
 status-light = { path = "../../crates/status-light", features = ["defmt"] }
 vesc-can = { path = "../../crates/vesc-can", features = ["defmt"] }
@@ -120,7 +122,8 @@ edge-dhcp = "0.8"
 edge-nal = "0.7"
 edge-nal-embassy = "0.9"
 # `dhcpv4-hostname` and `multicast`: the home network (net.rs) and `.local` there.
-embassy-net = { version = "0.9", features = ["defmt", "dhcpv4", "dhcpv4-hostname", "medium-ethernet", "multicast", "proto-ipv4", "tcp", "udp"] }
+# `dns` and `mdns`: finding an MQTT broker by name, `homeassistant.local` too.
+embassy-net = { version = "0.9", features = ["defmt", "dhcpv4", "dhcpv4-hostname", "dns", "mdns", "medium-ethernet", "multicast", "proto-ipv4", "tcp", "udp"] }
 picoserve = { version = "0.21", features = ["defmt", "embassy", "ws"] }
 
 # The ESP32-C3 (riscv32imc) has no atomic read-modify-write instructions.

@@ -413,7 +413,9 @@ impl App {
             | Command::SetBlock(..)
             | Command::Pins(_)
             | Command::Relay(_)
-            | Command::Alarms(_) => {}
+            | Command::Alarms(_)
+            | Command::Mqtt(_)
+            | Command::Nut(_) => {}
         }
     }
 

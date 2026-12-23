@@ -120,6 +120,8 @@ dependencies = [
  "heapless 0.9.4",
  "hid-power",
  "inverter-can",
+ "mqtt-out",
+ "nut-server",
  "onboard-web",
  "picoserve",
  "static_cell",
@@ -234,6 +236,7 @@ dependencies = [
  "defmt 1.2.0",
  "heapless 0.9.4",
  "hid-power",
+ "mqtt-out",
  "onboard-web",
 ]
 
@@ -2120,6 +2123,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b8215034f6bc076597465737e237afa33ca92c0f16c76647268a6953a4b7fcf"
 
 [[package]]
+name = "mqtt-out"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "checked-bytes",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
+ "onboard-web",
+]
+
+[[package]]
 name = "mutex-traits"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2188,6 +2202,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "nut-server"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
+ "hid-power",
 ]
 
 [[package]]

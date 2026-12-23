@@ -336,7 +336,7 @@ impl Reporter {
     }
 
     /// Whether to report battery power for `s`.
-    fn on_battery(&mut self, s: &BatteryState, settings: &Settings) -> bool {
+    pub fn on_battery(&mut self, s: &BatteryState, settings: &Settings) -> bool {
         let pct = s.soc_percent.min(100);
         match settings.on_battery {
             OnBattery::Always => s.is_discharging(),
