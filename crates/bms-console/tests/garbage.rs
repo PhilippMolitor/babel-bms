@@ -15,7 +15,7 @@ const COMMANDS: [&str; 19] = [
     "WATCH on=1",
     "LOG on=1",
     "FET chg=1 dsg=0 bal=1",
-    "CAN on=1 id=10 kbps=500 hz=10",
+    "CAN on=1 proto=inverter id=10 kbps=500 hz=10 chgdv=560 disdv=480 chgda=500 disda=1000",
     "WIFI name=My%20Pack pass=12345678",
     "HID on=1 when=low warn=20 shut=5",
     "LINK via=uart proto=jbd",

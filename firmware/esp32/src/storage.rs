@@ -18,6 +18,7 @@ use bms_console::Pins;
 use bms_display::Layout as DisplayLayout;
 use bms_display::panel::PanelSettings;
 use bms_uart::LinkSettings;
+use can_bus::Settings as CanSettings;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use esp_bootloader_esp_idf::ota::OtaImageState;
@@ -33,7 +34,6 @@ use onboard_web::crc32::Crc32;
 use onboard_web::update::{Layout, TABLE_LEN, TABLE_OFFSET};
 use onboard_web::wifi::WifiSettings;
 use onboard_web::{SECTOR as SECTOR_LEN, boots, words};
-use vesc_can::Settings as CanSettings;
 
 /// The settings store, shared by the BLE, CAN and console tasks.
 pub static STORAGE: Mutex<CriticalSectionRawMutex, Option<Storage>> = Mutex::new(None);

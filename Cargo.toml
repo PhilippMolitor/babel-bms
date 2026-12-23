@@ -25,11 +25,11 @@ bms-jk = { path = "crates/bms-jk" }
 bms-switches = { path = "crates/bms-switches" }
 bms-uart = { path = "crates/bms-uart" }
 board-pins = { path = "crates/board-pins" }
+can-bus = { path = "crates/can-bus" }
 checked-bytes = { path = "crates/checked-bytes" }
 hid-power = { path = "crates/hid-power" }
 onboard-web = { path = "crates/onboard-web" }
 status-light = { path = "crates/status-light" }
-vesc-can = { path = "crates/vesc-can" }
 
 defmt = "1.0"
 heapless = "0.9"

@@ -1,0 +1,25 @@
+[package]
+name = "dronecan-battery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std DroneCAN encoder: presents any BMS as a smart battery to an autopilot"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt", "bms-core/defmt", "can-bus/defmt", "heapless/defmt"]
+
+[dependencies]
+bms-core.workspace = true
+can-bus.workspace = true
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+
+[dev-dependencies]
+bms-core = { workspace = true, features = ["garbage"] }
+checked-bytes = { workspace = true, features = ["garbage"] }
+
+[lints]
+workspace = true

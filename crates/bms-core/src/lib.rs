@@ -2,7 +2,7 @@
 //!
 //! BMS protocol crates (`bms-jbd`, `bms-jk`, `bms-daly`, `bms-ant`) fill a
 //! [`BatteryState`]; the outputs read it: `hid-power` turns it into USB HID
-//! reports and `vesc-can` into VESC BMS frames. Nothing here touches
+//! reports, `vesc-can` and `inverter-can` into CAN frames. Nothing here touches
 //! hardware, so it builds and tests on the host.
 #![no_std]
 
@@ -76,6 +76,28 @@ impl Faults {
             || self.frontend_error
             || self.fet_locked
     }
+
+    /// True if a protection that stops charging is active.
+    pub const fn stops_charge(&self) -> bool {
+        self.cell_overvoltage
+            || self.pack_overvoltage
+            || self.charge_overtemp
+            || self.charge_undertemp
+            || self.charge_overcurrent
+            || self.short_circuit
+            || self.frontend_error
+    }
+
+    /// True if a protection that stops discharging is active.
+    pub const fn stops_discharge(&self) -> bool {
+        self.cell_undervoltage
+            || self.pack_undervoltage
+            || self.discharge_overtemp
+            || self.discharge_undertemp
+            || self.discharge_overcurrent
+            || self.short_circuit
+            || self.frontend_error
+    }
 }
 
 /// Snapshot of everything we know about the pack.
@@ -121,6 +143,16 @@ pub const IDLE_CURRENT_MA: i32 = 50;
 impl BatteryState {
     pub const fn is_charging(&self) -> bool {
         self.current_ma > IDLE_CURRENT_MA
+    }
+
+    /// The BMS lets current into the pack.
+    pub const fn can_charge(&self) -> bool {
+        self.charge_fet_on && !self.faults.stops_charge()
+    }
+
+    /// The BMS lets current out of the pack.
+    pub const fn can_discharge(&self) -> bool {
+        self.discharge_fet_on && !self.faults.stops_discharge()
     }
 
     pub const fn is_discharging(&self) -> bool {

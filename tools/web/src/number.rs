@@ -60,6 +60,73 @@ pub(crate) fn NumberField(
     }
 }
 
+/// `56.4` as 564: a voltage or current with one decimal, as the board keeps
+/// it, or what to type instead. Also takes a comma.
+fn parse_tenths(text: &str, max: u16) -> Result<u16, String> {
+    text.trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .map(|v| (v * 10.0).round())
+        .filter(|v| (1.0..=f64::from(max)).contains(v))
+        .map(|v| v as u16)
+        .ok_or_else(|| format!("Enter a number up to {}.", max / 10))
+}
+
+fn tenths(v: u16) -> String {
+    match (v / 10, v % 10) {
+        (0, 0) => String::new(),
+        (whole, 0) => whole.to_string(),
+        (whole, tenth) => format!("{whole}.{tenth}"),
+    }
+}
+
+/// A voltage or current the user has to know, in tenths. It starts empty (0)
+/// and is passed on only when it fits; a wrong or cleared entry passes on 0.
+#[component]
+pub(crate) fn TenthsField(
+    label: &'static str,
+    #[prop(into)] hint: Signal<String>,
+    max: u16,
+    #[prop(into)] value: Signal<u16>,
+    #[prop(into)] set: Callback<u16>,
+) -> impl IntoView {
+    let text = RwSignal::new(String::new());
+    let wrong = RwSignal::new(None::<String>);
+    let value = Memo::new(move |_| value.get());
+    Effect::new(move || {
+        let v = value.get();
+        // A wrong entry stays to be corrected.
+        if v != 0 || wrong.with_untracked(Option::is_none) {
+            text.set(tenths(v));
+            wrong.set(None);
+        }
+    });
+    view! {
+        <label class="field">
+            <span>{label}</span>
+            <input
+                type="text"
+                inputmode="decimal"
+                class="num"
+                aria-invalid=move || wrong.with(Option::is_some).to_string()
+                prop:value=move || text.get()
+                on:change=move |ev| {
+                    let typed = event_target_value(&ev);
+                    let parsed = parse_tenths(&typed, max);
+                    wrong.set(parsed.clone().err().filter(|_| !typed.trim().is_empty()));
+                    text.set(typed);
+                    set.run(parsed.unwrap_or(0));
+                }
+            />
+            {move || match wrong.get() {
+                Some(e) => view! { <small class="field-error" role="alert">{e}</small> }.into_any(),
+                None => view! { <small>{hint.get()}</small> }.into_any(),
+            }}
+        </label>
+    }
+}
+
 /// The number typed into an optional field, brought to at most `max`; the
 /// field shows what became of it. Empty means "automatic".
 pub(crate) fn typed_up_to(ev: &leptos::ev::Event, max: u8) -> Option<u8> {
@@ -89,6 +156,23 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn reads_tenths() {
+        assert_eq!(parse_tenths("56.4", 1440), Ok(564));
+        assert_eq!(parse_tenths(" 56,4 ", 1440), Ok(564));
+        assert_eq!(parse_tenths("144", 1440), Ok(1440));
+        for bad in ["144.1", "0", "-5", "", "NaN", "inf", "56 V"] {
+            assert_eq!(
+                parse_tenths(bad, 1440),
+                Err("Enter a number up to 144.".into()),
+                "{bad}"
+            );
+        }
+        assert_eq!(tenths(564), "56.4");
+        assert_eq!(tenths(560), "56");
+        assert_eq!(tenths(0), "");
     }
 
     #[test]
