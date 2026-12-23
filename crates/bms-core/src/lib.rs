@@ -25,9 +25,15 @@ impl DeciCelsius {
         if dk < 0 { 0 } else { dk as u16 }
     }
 
-    /// Builds from tenths of a Kelvin (the unit JBD reports).
+    /// Builds from tenths of a Kelvin (the unit JBD reports). A value past
+    /// what fits stays at the top instead of wrapping to a negative one.
     pub const fn from_deci_kelvin(dk: u16) -> Self {
-        Self((dk as i32 - 2731) as i16)
+        let dc = dk as i32 - 2731;
+        Self(if dc > i16::MAX as i32 {
+            i16::MAX
+        } else {
+            dc as i16
+        })
     }
 }
 
@@ -269,6 +275,16 @@ mod tests {
         assert_eq!(t, DeciCelsius(203));
         assert_eq!(t.to_deci_kelvin(), 2934);
         assert_eq!(DeciCelsius(-3000).to_deci_kelvin(), 0);
+    }
+
+    #[test]
+    fn absurd_kelvin_stays_hot() {
+        // 0xFFFF tenths of a Kelvin wrapped to -273.2 degrees.
+        assert_eq!(
+            DeciCelsius::from_deci_kelvin(u16::MAX),
+            DeciCelsius(i16::MAX)
+        );
+        assert_eq!(DeciCelsius::from_deci_kelvin(0), DeciCelsius(-2731));
     }
 
     #[test]
