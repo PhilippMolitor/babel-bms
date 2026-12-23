@@ -1,0 +1,9 @@
+# zizmor lints the workflows in `cargo xtask check`.
+rules:
+  cache-poisoning:
+    ignore:
+      # Release builds restore caches, but only ci.yml on main writes the ones a tag can read.
+      - release.yml
+  dependabot-cooldown:
+    config:
+      days: 2 # what dependabot.yml waits

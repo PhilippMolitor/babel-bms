@@ -30,11 +30,12 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 
 | Command | What it does |
 | --- | --- |
-| `mise install` | Installs every pinned tool (`mise.toml`) and the git hooks (lefthook). Host Rust comes from `rust-toolchain.toml` |
+| `mise install` | Installs every pinned tool (`mise.toml`) and the git hooks (lefthook). Host Rust comes from `rust-toolchain.toml`. After changing a version, run `mise lock` and commit `mise.lock`: CI installs only what it lists |
 | `cargo xtask setup` | Installs the Xtensa Rust toolchain and linker (espup); writes `~/export-esp.sh`, which xtask reads by itself |
 | `cargo xtask fix` | rustfmt (all three workspaces) and TOML format, in place |
-| `cargo xtask check` | Fast gate: rustfmt, TOML format and lint, typos, actionlint, backlog markers, clippy `-D warnings` for host, web and firmware. Pre-commit runs `fix` then `check` |
+| `cargo xtask check` | Fast gate: rustfmt, TOML format and lint, typos, actionlint (with shellcheck), zizmor, backlog markers, clippy `-D warnings` for host, web and firmware. Pre-commit runs `fix` then `check` |
 | `cargo xtask ci` | `check` plus nextest, web tests, doctests, the `no_std` build, cargo-deny, cargo-shear and the firmware release build. Pre-push and CI run it |
+| `cargo xtask advisories` | Security advisories for all three lock files; CI runs it weekly (`advisories.yml`). Needs no firmware toolchain |
 | `cargo xtask build` / `flash` `[--board <b>]` | Firmware release build; build and flash over USB with espflash (board in download mode). Default board: the first in `BOARDS` |
 | `cargo xtask image [--board <b>] [--out <f>] [--no-web]` | One merged image to write at offset 0, as the web app does (`--no-web`: without the on-board web app) |
 | `cargo xtask web-bundle [--out <f>]` | The web app packed for the board's `web` partition |
