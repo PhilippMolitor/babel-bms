@@ -73,8 +73,10 @@ dependencies = [
  "bms-uart",
  "board-pins",
  "bt-hci",
+ "can-bus",
  "critical-section",
  "defmt 1.2.0",
+ "dronecan-battery",
  "edge-dhcp",
  "edge-nal",
  "edge-nal-embassy",
@@ -93,6 +95,7 @@ dependencies = [
  "esp-rtos",
  "heapless 0.9.4",
  "hid-power",
+ "inverter-can",
  "onboard-web",
  "picoserve",
  "static_cell",
@@ -202,11 +205,11 @@ dependencies = [
  "bms-display",
  "bms-uart",
  "board-pins",
+ "can-bus",
  "defmt 1.2.0",
  "heapless 0.9.4",
  "hid-power",
  "onboard-web",
- "vesc-can",
 ]
 
 [[package]]
@@ -341,6 +344,13 @@ name = "byteorder"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
+
+[[package]]
+name = "can-bus"
+version = "0.1.0"
+dependencies = [
+ "defmt 1.2.0",
+]
 
 [[package]]
 name = "ccm"
@@ -669,6 +679,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
+]
+
+[[package]]
+name = "dronecan-battery"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
 ]
 
 [[package]]
@@ -1886,6 +1906,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "inverter-can"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2812,6 +2842,7 @@ name = "vesc-can"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "can-bus",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]

@@ -105,7 +105,7 @@ pub(crate) fn Notice(ui: Ui) -> impl IntoView {
             <p>
                 <b>"This is a demo with a simulated board and battery."</b>
                 " Try anything, nothing real is switched. Choose what "
-                {go(Tab::Computer, None, "your computer")} ", " {go(Tab::Vesc, None, "a VESC")} " and "
+                {go(Tab::Computer, None, "your computer")} ", " {go(Tab::Can, None, "a VESC")} " and "
                 {go(Tab::Display, None, "a display")} " get, or " {go(Tab::Bms, Some(Row::Bluetooth), "pair another BMS")} "."
             </p>
             <a class="btn" href="./">{icon("x")}"Leave the demo"</a>

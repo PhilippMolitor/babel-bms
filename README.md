@@ -5,6 +5,8 @@ BabelBMS turns a small ESP32-S3 or ESP32-C3 board into a translator for your bat
 - **To your computer.** Plug the board in over USB and Windows shows the pack as a system battery, macOS and Linux (after a one-time UPower setup) as a UPS, with percentage, charging state, low-battery warnings and automatic shutdown. You choose when the computer is told it runs on the pack, or switch the battery off.
 - **To a small display.** A monochrome OLED or a color LCD on the board shows charge, voltage, current, graphs and more, in a layout you arrange in the setup app.
 - **To a VESC motor controller.** Wire it to the CAN bus and the VESC sees a VESC BMS, with cell voltages, current, temperatures and charge, and can limit current by them.
+- **To a solar inverter.** On the same CAN pins, instead of a VESC, the board is a Pylontech battery: the inverter gets charge, voltage, current and temperature, and charges and discharges within the limits you enter.
+- **To a drone's autopilot.** Also on the CAN pins: ArduPilot and PX4 see a DroneCAN smart battery with charge, voltage, current and temperature.
 
 A new board does nothing until you switch something on. In the setup app you pick your BMS, choose where its data goes, and choose the pins where wires are involved. Cell count, capacity and temperature sensors come from the BMS itself.
 
@@ -18,7 +20,7 @@ A new board does nothing until you switch something on. In the setup app you pic
 
 - An **ESP32-S3 SuperMini** board or a Waveshare **ESP32-S3-Zero** (4 MB flash each; they look alike, so check the name on the back), or an Espressif **ESP32-S3-DevKitC-1** (any flash size; plug into the port marked USB).
 - Or a Waveshare **ESP32-S3-LCD-1.47**, a USB stick with a color display on it. Get the one with the USB-A plug: the 1.47B with USB-C has other pins and isn't supported.
-- Or an **ESP32-C3 SuperMini** (4 MB flash) for the VESC side only: the C3 has no USB device support, so your computer sees no battery. Setup over USB and WiFi works the same.
+- Or an **ESP32-C3 SuperMini** (4 MB flash) without the computer side: the C3 has no USB device support, so your computer sees no battery. Setup over USB and WiFi works the same.
 - A BMS with Bluetooth, one of:
   - **JBD** (also sold as Xiaoxiang or Jiabaida) with its Bluetooth module,
   - **JK** (Jikong) on firmware 10.x or newer, including the PB series,
@@ -26,13 +28,13 @@ A new board does nothing until you switch something on. In the setup app you pic
   - **ANT** BMS from 2021 on (shows up as `ANT-BLE…`).
 - Or, without Bluetooth: a **JBD** or older **Daly** BMS on its UART port, wired through a **digital isolator** (ADuM1201 or similar). The BMS's UART ground is the pack's B−: a direct wire defeats its protection when the computer runs from the same pack. See [wiring](docs/wiring.md#wired-uart-to-the-bms-optional).
 - For a display (optional): a small OLED or color LCD, see [the list](docs/wiring.md#display-optional).
-- For a VESC: an **SN65HVD230** CAN transceiver board. See [wiring](docs/wiring.md).
+- For a VESC, a solar inverter or an autopilot: an **SN65HVD230** CAN transceiver board. See [wiring](docs/wiring.md).
 
 ## Get started
 
 1. **Install the firmware.** Open the [setup app](https://babel-bms.molitor.dev/) in Chrome or Edge. Hold the board's **BOOT** button while you plug it in, then click **Install** and pick "USB JTAG/serial debug unit". No other tools needed.
 2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), connect the setup app to the board and click **Pair a BMS over Bluetooth**. Pick yours from the list, enter its PIN if it has one, and check the reading. The board never pairs by itself, so it can't pick up a neighbour's pack.
-3. **Switch on what you want.** Each has its own tab: **Computer**, **VESC** and **Display**. The BMS's own phone app is switched on in the **BMS** tab. Everything else stays off, and a dot on a tab shows what is on.
+3. **Switch on what you want.** Each has its own tab: **Computer**, **CAN** and **Display**. The BMS's own phone app is switched on in the **BMS** tab. Everything else stays off, and a dot on a tab shows what is on.
 
 The board remembers all of it and reconnects by itself on every start. The light on the board tells you what it is doing: a short flash with no BMS set up, a fast blink while it searches or pairs, a slow blink while it connects, steady when data is flowing. RGB lights add a color to each. The full list is in [wiring](docs/wiring.md#status-led).
 
@@ -49,7 +51,7 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 - switch the BMS's balancing off and on (JK),
 - give charging, discharging and balancing a [switch or button](docs/wiring.md#switches-and-buttons-optional) of their own on the board's pins,
 - choose a display, its pins and arrange what it shows: add numbers, bars, gauges and graphs, move them around on a pixel-exact preview by dragging or with buttons, and set their size, colors, decimals, smoothing and update rate,
-- set up VESC CAN (pins, node ID, speed, update rate) and see whether the VESC answers,
+- set up the CAN bus for a VESC, a solar inverter or an autopilot, and see whether it answers,
 - switch the status light off,
 - update the firmware. Your settings are kept.
 
@@ -74,10 +76,11 @@ The warning level (default 20 %) and the shutdown level (default 5 %) are set th
 ## Good to know
 
 - **Switching to another BMS:** pick it in the setup app's **BMS** tab, under **Bluetooth**. Holding **BOOT** for 3 seconds forgets the current one; the board then waits until you pair another.
-- **If the BMS goes away,** the computer shows the battery as missing (on external power) after 30 seconds and the VESC stops getting data after 5 seconds. The board never makes up values, and it keeps trying to reconnect.
+- **If the BMS goes away,** the computer shows the battery as missing (on external power) after 30 seconds and a VESC, inverter or autopilot stops getting battery data after 5 seconds. The board never makes up values, and it keeps trying to reconnect.
 - **Your BMS phone app still works.** Over Bluetooth, the board holds the BMS's only connection. Once you switch on **The BMS's phone app** in the setup app's **BMS** tab, it offers the app a stand-in with the same service under its own name (**BabelBMS-xxxx** unless you rename it). Connect the app there and it reads and changes the BMS through the board. A JBD app asks for a PIN: by default the one that unlocks the BMS, or one you set. Some apps list only names they know (such as `JK-…` or `DL-…`); give the stand-in such a name if yours doesn't find it. A **JBD on the wired UART** works too, even one without Bluetooth: set a PIN there, as the BMS has none of its own to ask for. A wired Daly doesn't.
 - **Locked JBD modules** are unlocked with the PIN you set in the app, or with the common factory PINs. JK, Daly and ANT need no PIN.
 - **VESC defaults:** node ID 10, 500 kbit/s, 10 updates per second.
+- **Solar inverters** charge the pack up to the voltage and current you enter, so take those from the datasheets of your cells and BMS. While the BMS blocks charging or discharging, the board tells the inverter that none is allowed. This is new and hasn't been tried on an inverter yet: watch the first full charge.
 
 ## Contributing
 
