@@ -66,7 +66,7 @@ impl Row {
             Row::Computer => "This computer",
             Row::Can => "VESC motor controller",
             Row::Display => "Display",
-            Row::PhoneApp => "The BMS's phone app",
+            Row::PhoneApp => "Phone app",
             Row::Light => "Status light",
             Row::Hotspot => "WiFi hotspot",
             Row::Log => "Debug log on a pin",
@@ -348,8 +348,10 @@ pub(crate) fn Actions(
 
 fn log_info(ui: Ui) -> Info {
     match pin_list(ui, Feature::Log) {
-        Some(p) => Info::On(Tone::Good, format!("On · {p}")),
-        None => Info::Off("For a serial adapter. The Log tab works without it. 1 pin.".into()),
+        Some(p) => Info::On(Tone::Good, format!("On ({p})")),
+        None => Info::Off(
+            "Sends the log to a serial adapter. The Log tab works without it. Needs 1 pin.".into(),
+        ),
     }
 }
 
@@ -453,7 +455,7 @@ fn light_info(ui: Ui, board: &'static Board) -> Info {
         Some((Feature::Light, _)) => {
             Info::On(Tone::Good, format!("GPIO{}, on the board", board.led))
         }
-        Some(_) => Info::Unavailable("Its pin is used by something else."),
+        Some(_) => Info::Unavailable("Something else uses its pin."),
         None => Info::Off("Off".into()),
     }
 }
@@ -619,8 +621,7 @@ fn BmsTab(ctx: Ctx) -> impl IntoView {
         <div class="setup" class:editing=pins class:wide=move || !pins.get()>
             <div class="features">
                 <section class="group">
-                    <h2>"Read the battery from"</h2>
-                    <p>"One BMS at a time."</p>
+                    <h2>"BMS connection"</h2>
                     <FeatureRow ctx=ctx row=Row::Bluetooth info=Signal::derive(move || bluetooth_info(ui))>
                         <BluetoothPanel ui=ui />
                     </FeatureRow>
@@ -629,8 +630,7 @@ fn BmsTab(ctx: Ctx) -> impl IntoView {
                     </FeatureRow>
                 </section>
                 <section class="group">
-                    <h2>"Share the connection"</h2>
-                    <p>"A BMS takes one Bluetooth connection, and the board holds it."</p>
+                    <h2>"Use the BMS's phone app as well"</h2>
                     <FeatureRow ctx=ctx row=Row::PhoneApp info=Signal::derive(move || relay_info(ui))>
                         <RelayForm ctx=ctx />
                     </FeatureRow>
@@ -650,7 +650,6 @@ fn BoardTab(ctx: Ctx) -> impl IntoView {
             <div class="features">
                 <section class="group">
                     <h2>{ctx.board.label}</h2>
-                    <p>"What the board does by itself."</p>
                     <LightRow ctx=ctx />
                     <FeatureRow ctx=ctx row=Row::Hotspot fixed=true info=Signal::derive(move || hotspot_info(ui))>
                         <Hotspot ctx=ctx />

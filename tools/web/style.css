@@ -17,7 +17,7 @@
   --rule-strong: #cbc7bc;
   --ink: #1b1d1a;
   --ink-2: #555a52;
-  --ink-3: #6f7369;
+  --ink-3: #60645a;
 
   /* The shell: a deep cell-green bar. */
   --shell: #15302a;
@@ -193,7 +193,7 @@ code { font-family: var(--mono); font-size: 0.9em; }
   color: var(--ink-3);
   font-size: 0.8125rem;
 }
-.footer .build { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.footer .build { font-variant-numeric: tabular-nums; }
 .footer .build a { color: inherit; }
 
 /* --- controls --------------------------------------------------------- */
@@ -262,6 +262,8 @@ input.pin { width: 11rem; font-family: var(--mono); font-size: 0.875rem; }
 .field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
 .field > span { font-size: 0.8125rem; font-weight: 600; color: var(--ink-2); }
 .field > small { font-size: 0.8125rem; color: var(--ink-3); }
+.field > small.field-error { color: var(--bad); }
+input[aria-invalid="true"] { border-color: var(--bad); }
 .field.inline { flex-direction: row; align-items: center; gap: 0.6rem; }
 /* Fields keep one width whatever their number, so two in a row line up
  * with three in the next section. */
@@ -418,6 +420,8 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .charge-figure small { font-size: 1.5rem; font-weight: 500; color: var(--ink-2); margin-left: 0.1em; letter-spacing: 0; }
 .charge-figure span { color: var(--ink-2); font-size: 1rem; }
 
+/* Old readings: still readable, but not shown as what the pack does now. */
+.stale { --ink: var(--ink-3); --ink-2: var(--ink-3); --bar: var(--bar-down); }
 .meter { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: 3px; background: var(--tone, var(--accent)); transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
 .progress { margin-top: 1rem; }
@@ -435,11 +439,8 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 
 /* The FET switches, when the BMS takes them. */
 .fets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1.5rem; margin-top: 1.25rem; }
-.fet { display: flex; align-items: flex-start; gap: 0.7rem; cursor: pointer; }
-.fet input { margin-top: 0.15rem; }
-.fet span { display: flex; flex-direction: column; }
+.fet { display: flex; align-items: center; gap: 0.7rem; cursor: pointer; }
 .fet b { font-size: 0.9375rem; }
-.fet small { font-size: 0.8125rem; color: var(--ink-3); }
 .fet:has(input:disabled) { cursor: default; }
 .panel .alert { margin: 1rem 0 0; }
 @media (max-width: 560px) { .fets { grid-template-columns: 1fr; } }
@@ -464,10 +465,8 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .chart-plot .grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--rule); }
 .chart-plot .grid.zero { background: var(--ink-3); opacity: 0.6; }
 .cols { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
-.col { position: relative; outline: none; }
-.col:hover, .col:focus-visible { background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.col:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
-.bar {
+.col { position: relative; }
+.col:hover, .bar {
   position: absolute;
   left: 50%;
   width: min(60%, 24px);
@@ -652,9 +651,8 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .group { padding: 1.5rem 1.75rem 0.5rem; }
 .group + .group { border-top: 1px solid var(--rule); }
 .group > h2 { font-size: 1rem; }
-.group > p { color: var(--ink-3); font-size: 0.875rem; margin-bottom: 0.4rem; }
 .feat { border-top: 1px solid var(--rule); }
-.group > p + .feat:not(.open) { border-top: 0; }
+.group > h2 + .feat:not(.open) { border-top: 0; }
 .feat.open {
   margin: 0.35rem -1rem 0.85rem;
   padding: 0 1rem;
@@ -760,9 +758,8 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .read b { display: block; color: var(--ink); font-size: 1.125rem; font-weight: 600; }
 .side { padding: 1.5rem 1.25rem 1.75rem; }
 .side h2 { font-size: 1rem; }
-.side-hint { color: var(--ink-3); font-size: 0.875rem; margin-top: 0.15rem; min-height: 2.7rem; }
-.side-hint.pick { color: var(--accent-hover); font-weight: 600; }
-.map { position: relative; margin-top: 1rem; display: grid; gap: 3px; }
+.side-hint { color: var(--accent-hover); font-size: 0.875rem; font-weight: 600; margin-top: 0.15rem; }
+.map { position: relative; margin-top: 1.6rem; display: grid; gap: 3px; }
 .pcb {
   position: absolute;
   top: -12px;

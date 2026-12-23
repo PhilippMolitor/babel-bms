@@ -20,9 +20,9 @@ pub(crate) fn uart_info(ui: Ui) -> Info {
     match (pin_list(ui, Feature::Uart), ui.status.get()) {
         (Some(pins), Some(s)) if wired => Info::On(
             state_tone(s.state),
-            format!("{} · {pins}", state_label(s.state)),
+            format!("{} ({pins})", state_label(s.state)),
         ),
-        _ => Info::Off("JBD or older Daly, through an isolator. 2 pins.".into()),
+        _ => Info::Off("For JBD and older Daly. Needs an isolator and 2 pins.".into()),
     }
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn UartForm(ctx: Ctx) -> impl IntoView {
                 wired: Some(true),
                 protocol: Some(want.protocol),
             });
-            ui.data.set(None);
+            ui.clear_data();
             ui.change(cmd, move |ui| ui.link.get_untracked() == Some(want))
                 .await?;
             ctx.save_pins().await

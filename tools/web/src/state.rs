@@ -2,9 +2,9 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate, LinkSettings, LinkUpdate,
-    LogLine, PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status, WifiStatus,
-    WifiUpdate,
+    CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate, LinkSettings, LinkState,
+    LinkUpdate, LogLine, PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status,
+    WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -87,6 +87,10 @@ pub(crate) struct Ui {
     pub(crate) scanning: RwSignal<bool>,
     pub(crate) pair: RwSignal<PairUi>,
     pub(crate) data: RwSignal<Option<BatteryState>>,
+    /// When the last reading came in from a connected BMS.
+    pub(crate) read_at: RwSignal<Option<f64>>,
+    /// The time, once a second: nothing arrives to say that readings stopped.
+    pub(crate) clock: RwSignal<f64>,
     pub(crate) can: RwSignal<Option<CanStatus>>,
     pub(crate) wifi: RwSignal<Option<WifiStatus>>,
     /// Bluetooth or wired UART; `None` from firmware without the setting.
@@ -108,6 +112,21 @@ pub(crate) struct Ui {
     pub(crate) restarting: RwSignal<bool>,
     /// The board serves this page over its WiFi hotspot.
     pub(crate) onboard: RwSignal<bool>,
+}
+
+/// The time in milliseconds.
+pub(crate) fn now() -> f64 {
+    js_sys::Date::now()
+}
+
+/// The board sends a reading a second; after this long without one the last
+/// is old.
+pub(crate) const FRESH_MS: f64 = 5_000.0;
+
+/// Whether the last reading says what the pack does now. The board repeats
+/// it for a while after the BMS is gone, so the link counts too.
+fn is_live(link: Option<LinkState>, age_ms: Option<f64>) -> bool {
+    link == Some(LinkState::Connected) && age_ms.is_some_and(|a| a < FRESH_MS)
 }
 
 impl Ui {
@@ -200,7 +219,17 @@ impl Ui {
             Reply::ScanDone { .. } => self.scanning.set(false),
             Reply::Paired { .. } => self.pair.set(PairUi::Done),
             Reply::PairFailed(e) => self.pair.set(PairUi::Failed(pair_error(e))),
-            Reply::Data(s) => self.data.set(Some(s)),
+            Reply::Data(s) => {
+                self.data.set(Some(s));
+                if self
+                    .status
+                    .with_untracked(|s| s.as_ref().is_some_and(|s| s.state == LinkState::Connected))
+                {
+                    let at = now();
+                    self.clock.set(at);
+                    self.read_at.set(Some(at));
+                }
+            }
             Reply::Can(c) => self.can.set(Some(c)),
             Reply::Wifi(w) => {
                 self.wifi.set(Some(w));
@@ -229,10 +258,31 @@ impl Ui {
     }
 
     /// The board went away: so does what the page knew about it.
+    fn link(&self) -> Option<LinkState> {
+        self.status.with(|s| s.as_ref().map(|s| s.state))
+    }
+
+    /// How old the last reading is.
+    pub(crate) fn age_ms(&self) -> Option<f64> {
+        let now = self.clock.get();
+        self.read_at.get().map(|t| (now - t).max(0.0))
+    }
+
+    /// Whether the figures on the page are the pack's current ones.
+    pub(crate) fn is_live(&self) -> bool {
+        is_live(self.link(), self.age_ms())
+    }
+
+    /// Drops the last reading: it is another pack's, or about to be.
+    pub(crate) fn clear_data(&self) {
+        self.data.set(None);
+        self.read_at.set(None);
+    }
+
     fn forget_board(&self) {
         self.caps.set(None);
         self.status.set(None);
-        self.data.set(None);
+        self.clear_data();
         self.can.set(None);
         self.wifi.set(None);
         self.link.set(None);
@@ -301,7 +351,7 @@ impl Ui {
     /// Waits for the board while it restarts, and connects again.
     pub(crate) async fn after_restart(self) -> Result<(), String> {
         self.restarting.set(true);
-        self.data.set(None);
+        self.clear_data();
         // Until it says HELLO again.
         self.conn.set(Conn::Connecting);
         TimeoutFuture::new(2500).await;
@@ -384,5 +434,21 @@ impl Ui {
             self.conn.set(Conn::Silent);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readings_are_live_only_from_a_connected_bms() {
+        assert!(is_live(Some(LinkState::Connected), Some(900.0)));
+        // The board still repeats the last reading.
+        assert!(!is_live(Some(LinkState::Connecting), Some(900.0)));
+        assert!(!is_live(None, Some(900.0)));
+        // Readings stopped.
+        assert!(!is_live(Some(LinkState::Connected), Some(FRESH_MS)));
+        assert!(!is_live(Some(LinkState::Connected), None));
     }
 }

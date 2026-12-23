@@ -15,7 +15,7 @@ pub(crate) fn bluetooth_info(ui: Ui) -> Info {
     let wired = ui.link.with(|l| l.is_some_and(|l| l.wired));
     let Some((status, (kind, addr))) = ui.status.get().and_then(|s| Some((s.state, s.paired?)))
     else {
-        return Info::Off("JBD, JK, Daly or ANT. No wires.".into());
+        return Info::Off("Works with JBD, JK, Daly and ANT.".into());
     };
     let name = format!("{} {}", kind_label(kind), DisplayAddr(addr));
     if wired {
@@ -24,10 +24,11 @@ pub(crate) fn bluetooth_info(ui: Ui) -> Info {
     let state = match status {
         // Between two tries, or while the app scans.
         LinkState::Idle => return Info::On(Tone::Busy, name),
-        LinkState::Locked => "asks for a PIN: pair it again",
-        s => state_label(s),
+        LinkState::Locked => format!("{name} asks for a PIN. Pair it again."),
+        LinkState::Connected => format!("Connected to {name}"),
+        s => format!("{} ({name})", state_label(s)),
     };
-    Info::On(state_tone(status), format!("{name} · {state}"))
+    Info::On(state_tone(status), state)
 }
 
 /// Where the user is.
@@ -98,7 +99,7 @@ pub(crate) fn BluetoothPanel(ui: Ui) -> impl IntoView {
         };
         problem.set(None);
         ui.pair.set(PairUi::Busy);
-        ui.data.set(None);
+        ui.clear_data();
         let cmd = Command::Pair {
             kind: d.kind,
             addr: d.addr,
@@ -126,7 +127,7 @@ pub(crate) fn BluetoothPanel(ui: Ui) -> impl IntoView {
     };
     let forget = move || {
         ui.pair.set(PairUi::None);
-        ui.data.set(None);
+        ui.clear_data();
         send(Command::Forget);
     };
     let close = move || {
@@ -147,17 +148,17 @@ pub(crate) fn BluetoothPanel(ui: Ui) -> impl IntoView {
             {if found.is_empty() {
                 view! {
                     <p class="status warn">{icon("info")}
-                        <span>"No BMS found. Is it awake (some sleep until current flows), in range, and is its phone app closed?"</span>
+                        <span>"No BMS found. Check that it is awake (some sleep until current flows), in range, and not connected to its phone app."</span>
                     </p>
                 }.into_any()
             } else {
                 view! {
-                    <p class="hint">"Pick your BMS. Yours missing? Close its phone app: a BMS takes one Bluetooth connection at a time."</p>
+                    <p class="hint">"If yours is missing, close its phone app. A BMS takes one Bluetooth connection at a time."</p>
                     <div class="devs">
                         {found.into_iter().map(|d| {
                             let bars = signal_bars(d.rssi);
                             let name = device_name(&d);
-                            let detail = format!("{} · {}", kind_label(d.kind), DisplayAddr(d.addr));
+                            let detail = format!("{}, {}", kind_label(d.kind), DisplayAddr(d.addr));
                             let aria = format!("Pair {name}");
                             view! {
                                 <div class="dev">
@@ -264,6 +265,7 @@ pub(crate) fn BluetoothPanel(ui: Ui) -> impl IntoView {
     }
     };
 
+    let asking = RwSignal::new(false);
     let now = move || {
         view! {
             {move || paired().map(|(kind, addr)| view! {
@@ -275,6 +277,19 @@ pub(crate) fn BluetoothPanel(ui: Ui) -> impl IntoView {
                     </span>
                 </div>
             })}
+            <Show when=move || asking.get()>
+                <div class="alert bad" role="alertdialog" aria-label="Forget this BMS?">
+                    {icon("alert")}
+                    <div>
+                        <p><b>"Forget this BMS?"</b></p>
+                        <p>"The board stops reading it and deletes its saved PIN. To use it again, pair it again."</p>
+                        <div class="actions">
+                            <button type="button" class="btn danger" on:click=move |_| { forget(); close(); }>"Forget it"</button>
+                            <button type="button" class="btn quiet" on:click=move |_| asking.set(false)>"Cancel"</button>
+                        </div>
+                    </div>
+                </div>
+            </Show>
             <div class="actions">
                 <Show when=wired>
                     <button type="button" class="btn primary" on:click=move |_| spawn_local(async move {
@@ -285,7 +300,7 @@ pub(crate) fn BluetoothPanel(ui: Ui) -> impl IntoView {
                     })>"Switch to Bluetooth"</button>
                 </Show>
                 <button type="button" class="btn" on:click=move |_| scan()>"Pair another BMS"</button>
-                <button type="button" class="btn quiet" on:click=move |_| { forget(); close(); }>"Forget this BMS"</button>
+                <button type="button" class="btn quiet" disabled=move || asking.get() on:click=move |_| asking.set(true)>"Forget this BMS"</button>
             </div>
         }
         .into_any()

@@ -298,8 +298,8 @@ pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
                 <span class="row-value">
                     <b>{w.name.to_string()}</b>
                     <span class="muted-text">
-                        {if w.secured { " · password protected" } else { " · open, no password" }}
-                        {if w.on { " · on now" } else { "" }}
+                        {if w.secured { ", password protected" } else { ", open to anyone" }}
+                        {if w.on { ", on now" } else { "" }}
                     </span>
                 </span>
             </div>

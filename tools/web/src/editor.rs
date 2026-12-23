@@ -938,7 +938,7 @@ fn fields(
     if kind == Kind::Graph {
         main.push(choice(
             picked,
-            "Reaches back",
+            "Time span",
             WINDOWS.map(|(s, name)| (s, name.into())).to_vec(),
             |b| {
                 let near = WINDOWS.iter().map(|(s, _)| *s);
@@ -1259,7 +1259,7 @@ fn ThemeFields(screen: Screen) -> impl IntoView {
                     </div>
                 </Show>
             </div>
-            <p class="hint">{format!("Up to {MAX_BLOCKS} blocks, and {MAX_GRAPHS} graphs with a past of their own.")}</p>
+            <p class="hint">{format!("Up to {MAX_BLOCKS} blocks. Only {MAX_GRAPHS} graphs can have their own time span.")}</p>
         </div>
     }
 }

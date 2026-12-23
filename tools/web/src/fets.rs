@@ -132,7 +132,7 @@ pub(crate) fn track(ui: Ui, req: RwSignal<Request>) {
 pub(crate) fn controls(s: &BatteryState, req: RwSignal<Request>) -> impl IntoView + use<> {
     let r = req.get();
     let busy = matches!(r, Request::Pending { .. } | Request::Confirm);
-    let row = |fet: Fet, label: &'static str, hint: &'static str| {
+    let row = |fet: Fet, label: &'static str| {
         let on = r.shown(fet, s);
         view! {
             <label class="fet">
@@ -150,24 +150,16 @@ pub(crate) fn controls(s: &BatteryState, req: RwSignal<Request>) -> impl IntoVie
                         }
                     }
                 />
-                <span>
-                    <b>{label}</b>
-                    <small>{match (fet, fet.is_on(s)) {
-                        (Fet::Balancer, true) => "On",
-                        (Fet::Balancer, false) => "Off",
-                        (_, true) => "Allowed",
-                        (_, false) => "Blocked",
-                    }} " · " {hint}</small>
-                </span>
+                <b>{label}</b>
             </label>
         }
     };
     view! {
         <div class="fets">
-            {row(Fet::Charge, "Charging", "off: chargers can't fill the pack")}
-            {row(Fet::Discharge, "Discharging", "off: the pack powers nothing")}
+            {row(Fet::Charge, "Allow charging")}
+            {row(Fet::Discharge, "Allow discharging")}
             {s.balancer_enabled.is_some().then(|| {
-                row(Fet::Balancer, "Balancing", "off: cells drift apart over time")
+                row(Fet::Balancer, "Balance cells")
             })}
         </div>
         {match r {
