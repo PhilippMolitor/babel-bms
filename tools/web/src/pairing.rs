@@ -9,7 +9,7 @@ use leptos::task::spawn_local;
 use crate::board::send;
 use crate::setup::Info;
 use crate::state::{Device, PairUi, Ui};
-use crate::view::{Tone, fmt_milli, icon, kind_label, signal_bars, state_label, state_tone};
+use crate::view::{Tone, fmt_milli, icon, kind_label, signal, state_label, state_tone};
 
 pub(crate) fn bluetooth_info(ui: Ui) -> Info {
     let wired = ui.link.with(|l| l.is_some_and(|l| l.wired));
@@ -48,16 +48,6 @@ fn device_name(d: &Device) -> String {
         format!("Unnamed {}", kind_label(d.kind))
     } else {
         d.name.clone()
-    }
-}
-
-/// How a signal reads aloud.
-fn signal_label(bars: usize) -> &'static str {
-    match bars {
-        0 | 1 => "weak signal",
-        2 => "fair signal",
-        3 => "good signal",
-        _ => "strong signal",
     }
 }
 
@@ -156,15 +146,12 @@ pub(crate) fn BluetoothPanel(ui: Ui) -> impl IntoView {
                     <p class="hint">"If yours is missing, close its phone app. A BMS takes one Bluetooth connection at a time."</p>
                     <div class="devs">
                         {found.into_iter().map(|d| {
-                            let bars = signal_bars(d.rssi);
                             let name = device_name(&d);
                             let detail = format!("{}, {}", kind_label(d.kind), DisplayAddr(d.addr));
                             let aria = format!("Pair {name}");
                             view! {
                                 <div class="dev">
-                                    <span class="bars" role="img" aria-label=signal_label(bars) title=format!("{} dBm", d.rssi)>
-                                        {(1..=4).map(|i| view! { <i class:on=i <= bars></i> }).collect_view()}
-                                    </span>
+                                    {signal(d.rssi)}
                                     <span><b>{name}</b><small class="num">{detail}</small></span>
                                     <button type="button" class="btn" aria-label=aria on:click=move |_| pick(d.clone())>"Pair"</button>
                                 </div>

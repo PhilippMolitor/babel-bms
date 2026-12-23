@@ -6,7 +6,7 @@ use bms_console::{Command, LineReader, Reply, decode, parse_addr, parse_kind};
 use bms_core::BatteryState;
 
 /// One line of each command, as the setup app sends it.
-const COMMANDS: [&str; 19] = [
+const COMMANDS: [&str; 22] = [
     "HELLO",
     "STATUS",
     "SCAN secs=5",
@@ -16,7 +16,10 @@ const COMMANDS: [&str; 19] = [
     "LOG on=1",
     "FET chg=1 dsg=0 bal=1",
     "CAN on=1 proto=inverter id=10 kbps=500 hz=10 chgdv=560 disdv=480 chgda=500 disda=1000",
-    "WIFI name=My%20Pack pass=12345678",
+    "HOTSPOT name=My%20Pack pass=12345678",
+    "WIFI on=1 ssid=My%20Home pass=12345678 web=1",
+    "WIFISCAN",
+    "BTHOME on=1 encrypt=1 key=new",
     "HID on=1 when=low warn=20 shut=5",
     "LINK via=uart proto=jbd",
     "RELAY on=1 name=JK-Pack%202 pin=123456",
@@ -37,6 +40,9 @@ fn garbage_never_panics() {
     let data = Reply::Data(BatteryState::default()).to_line();
     let mut valid: Vec<&[u8]> = COMMANDS.iter().map(|l| l.as_bytes()).collect();
     valid.push(data.as_bytes());
+    valid.push(b"WIFI on=1 ssid=Home secured=1 state=joined ip=192.168.1.23 rssi=-61 retry=40 host=babelbms-1a2b web=1");
+    valid.push(b"BTHOME on=1 encrypt=1 key=231d39c1d7cc1ab1aee224cd096db932 name=BabelBMS%201A2B state=sending");
+    valid.push(b"NET ssid=My%20Home rssi=-55 secured=1");
     checked_bytes::garbage::feed(&valid, |input| {
         let read = |line: &str| {
             // What was understood is written back out, as the app and the

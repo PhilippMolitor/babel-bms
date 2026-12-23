@@ -13,7 +13,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
-use bms_console::{Command, WifiUpdate};
+use bms_console::{Command, HotspotUpdate};
 
 use crate::board::{fetch_bytes, js_err};
 use crate::firmware::{FwUi, Index, PAGES_URL, connected_board, default_release};
@@ -243,7 +243,14 @@ const MAX_NAME: usize = 32;
 fn check(name: &str, pass: &str) -> Option<&'static str> {
     if name.len() > MAX_NAME {
         Some("The name can be at most 32 bytes long.")
-    } else if !pass.is_empty() && !(MIN_PASS..=MAX_PASS).contains(&pass.len()) {
+    } else {
+        check_pass(pass)
+    }
+}
+
+/// Why a WiFi password can't be one, if it can't. Empty: an open network.
+pub(crate) fn check_pass(pass: &str) -> Option<&'static str> {
+    if !pass.is_empty() && !(MIN_PASS..=MAX_PASS).contains(&pass.len()) {
         Some("A password needs 8 to 63 characters, or leave it empty for an open network.")
     } else if !pass.bytes().all(|b| (0x20..0x7F).contains(&b)) {
         Some("Use only plain letters, digits and punctuation in the password.")
@@ -253,9 +260,11 @@ fn check(name: &str, pass: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn hotspot_info(ui: Ui) -> Info {
-    match ui.wifi.get() {
+    match ui.hotspot.get() {
         Some(w) if w.on => Info::On(Tone::Good, format!("{} is on now", w.name)),
-        _ => Info::Off("Starts after three quick presses of RESET.".into()),
+        _ => Info::Off(
+            "Three quick presses of RESET open the board's own WiFi with this page on it.".into(),
+        ),
     }
 }
 
@@ -263,11 +272,11 @@ pub(crate) fn hotspot_info(ui: Ui) -> Info {
 #[component]
 pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
     let ui = ctx.ui;
-    let saved = ui.wifi.get_untracked().filter(|w| w.custom);
+    let saved = ui.hotspot.get_untracked().filter(|w| w.custom);
     let name = RwSignal::new(saved.map(|w| w.name.to_string()).unwrap_or_default());
     let pass = RwSignal::new(String::new());
     let problem = move || check(name.get().trim(), &pass.get());
-    let secured = move || ui.wifi.get().is_some_and(|w| w.secured);
+    let secured = move || ui.hotspot.get().is_some_and(|w| w.secured);
 
     // `clear`: drop the password (open network). An empty password field
     // otherwise keeps whatever the board has.
@@ -277,7 +286,7 @@ pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
         if check(&n, &p).is_some() {
             return;
         }
-        let cmd = Command::Wifi(WifiUpdate {
+        let cmd = Command::Hotspot(HotspotUpdate {
             name: n.as_str().try_into().ok(),
             pass: if clear {
                 Some(Default::default())
@@ -293,9 +302,9 @@ pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
 
     view! {
         <p class="hint">
-            "The board then opens its own WiFi with this page on it, for phones and computers without USB."
+            "For phones and computers without USB."
         </p>
-        {move || ui.wifi.get().map(|w| view! {
+        {move || ui.hotspot.get().map(|w| view! {
             <div class="row">
                 <span class="row-label">"Network"</span>
                 <span class="row-value">
@@ -339,7 +348,7 @@ pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
             ctx=ctx
             on=true
             changed=Signal::derive(move || {
-                let board = ui.wifi.get().filter(|w| w.custom);
+                let board = ui.hotspot.get().filter(|w| w.custom);
                 let board = board.map(|w| w.name.to_string()).unwrap_or_default();
                 name.get().trim() != board || !pass.get().is_empty()
             })

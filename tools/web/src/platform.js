@@ -311,3 +311,27 @@ export async function flashImage(port, bytes, offset, onProgress, onLog) {
     } catch (_) {}
   }
 }
+
+/**
+ * Copies a text; whether it worked. The clipboard API is only there on
+ * https and localhost, and the board serves this page over plain http: there
+ * the old way through a selection still works.
+ */
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    const focused = document.activeElement;
+    document.body.append(area);
+    area.select();
+    const done = document.execCommand("copy");
+    area.remove();
+    focused?.focus();
+    return done;
+  }
+}

@@ -5,7 +5,9 @@ use core::fmt::{self, Write};
 use bms_ble::{Addr, BmsKind};
 use bms_core::{BatteryState, DeciCelsius};
 use bms_display::Block;
+use core::net::Ipv4Addr;
 use heapless::Vec;
+use onboard_web::home::{HostName, Network};
 
 use crate::alarms::AlarmsStatus;
 use crate::codec::{
@@ -16,14 +18,14 @@ use crate::command::{parse_via, via_str};
 use crate::display::{DisplayStatus, LayoutStatus, parse_block, write_block};
 use crate::log::{Level, LogLine};
 use crate::{
-    CanLimits, CanProtocol, CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery,
-    PinSource, Pins, PinsUpdate, RelayName, UartProtocol, WifiName,
+    BthomeKey, CanLimits, CanProtocol, CanSettings, HidSettings, Line, LinkSettings, Name,
+    OnBattery, PinSource, Pins, PinsUpdate, RelayName, UartProtocol, WifiName,
 };
 
-/// The hotspot's settings and state, as in a `WIFI` line.
+/// The hotspot's settings and state, as in a `HOTSPOT` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct WifiStatus {
+pub struct HotspotStatus {
     /// The name it uses (the default one unless `custom`).
     pub name: WifiName,
     /// It has a password (WPA2); else it is open.
@@ -32,6 +34,116 @@ pub struct WifiStatus {
     pub custom: bool,
     /// The hotspot is on right now.
     pub on: bool,
+}
+
+/// How far the board is with joining the home network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum WifiState {
+    /// Switched off in the settings.
+    Off,
+    Joining,
+    /// On the network, with an address.
+    Joined,
+    /// The network refused the password.
+    WrongPassword,
+    /// The network isn't in range.
+    NotFound,
+    /// On the network, but it gave the board no address.
+    NoAddress,
+    /// Anything else; the log has the reason.
+    Failed,
+}
+
+impl WifiState {
+    /// `state=`, and `reason=` where the state alone doesn't say enough.
+    fn as_strs(self) -> (&'static str, Option<&'static str>) {
+        match self {
+            Self::Off => ("off", None),
+            Self::Joining => ("joining", None),
+            Self::Joined => ("joined", None),
+            Self::WrongPassword => ("wrong-password", None),
+            Self::NotFound => ("not-found", None),
+            Self::NoAddress => ("failed", Some("no-address")),
+            Self::Failed => ("failed", None),
+        }
+    }
+
+    fn parse(state: &str, reason: Option<&str>) -> Option<Self> {
+        [
+            Self::Off,
+            Self::Joining,
+            Self::Joined,
+            Self::WrongPassword,
+            Self::NotFound,
+            Self::NoAddress,
+            Self::Failed,
+        ]
+        .into_iter()
+        .find(|v| v.as_strs() == (state, reason))
+    }
+}
+
+/// The home network's settings and state, as in a `WIFI` line. The password
+/// is never sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct WifiStatus {
+    pub on: bool,
+    /// Empty: no network chosen.
+    pub ssid: WifiName,
+    pub secured: bool,
+    pub state: WifiState,
+    /// The board's address, once joined.
+    pub ip: Option<[u8; 4]>,
+    /// Signal in dBm, once joined.
+    pub rssi: Option<i8>,
+    /// Seconds until the next attempt, while the board waits for it.
+    pub retry_secs: Option<u16>,
+    /// The board's name there, without `.local`.
+    pub host: HostName,
+    /// The setup page is served there.
+    pub web: bool,
+}
+
+/// What the Home Assistant broadcast is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum BthomeState {
+    /// Switched off in the settings.
+    Off,
+    Sending,
+    /// On, but there is nothing to send: no fresh reading from the BMS.
+    Waiting,
+}
+
+impl BthomeState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Sending => "sending",
+            Self::Waiting => "waiting",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        [Self::Off, Self::Sending, Self::Waiting]
+            .into_iter()
+            .find(|v| v.as_str() == s)
+    }
+}
+
+/// The Home Assistant broadcast's settings and state, as in a `BTHOME` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct BthomeStatus {
+    pub on: bool,
+    pub encrypt: bool,
+    /// What Home Assistant asks for; `None` until first switched on.
+    pub key: Option<BthomeKey>,
+    /// The board's name in Home Assistant.
+    pub name: Name,
+    pub state: BthomeState,
 }
 
 /// The Bluetooth passthrough's settings and state, as in a `RELAY` line.
@@ -249,7 +361,14 @@ pub enum Reply {
     PairFailed(PairError),
     Data(BatteryState),
     Can(CanStatus),
+    Hotspot(HotspotStatus),
     Wifi(WifiStatus),
+    /// A WiFi network in range (`WIFISCAN`).
+    Network(Network),
+    WifiScanDone {
+        count: u8,
+    },
+    Bthome(BthomeStatus),
     Link(LinkSettings),
     Hid(HidStatus),
     Relay(RelayStatus),
@@ -348,7 +467,43 @@ impl Reply {
                 c.heard
             ),
             Self::Wifi(s) => {
-                w.write_str("WIFI name=")?;
+                write!(w, "WIFI on={} ssid=", s.on as u8)?;
+                encode_into(w, &s.ssid)?;
+                let (state, reason) = s.state.as_strs();
+                write!(w, " secured={} state={state}", s.secured as u8)?;
+                if let Some(r) = reason {
+                    write!(w, " reason={r}")?;
+                }
+                if let Some(ip) = s.ip {
+                    write!(w, " ip={}", Ipv4Addr::from(ip))?;
+                }
+                if let Some(v) = s.rssi {
+                    write!(w, " rssi={v}")?;
+                }
+                if let Some(v) = s.retry_secs {
+                    write!(w, " retry={v}")?;
+                }
+                w.write_str(" host=")?;
+                encode_into(w, &s.host)?;
+                write!(w, " web={}", s.web as u8)
+            }
+            Self::Network(n) => {
+                w.write_str("NET ssid=")?;
+                encode_into(w, &n.ssid)?;
+                write!(w, " rssi={} secured={}", n.rssi, n.secured as u8)
+            }
+            Self::WifiScanDone { count } => write!(w, "WIFISCAN count={count}"),
+            Self::Bthome(s) => {
+                write!(w, "BTHOME on={} encrypt={}", s.on as u8, s.encrypt as u8)?;
+                if let Some(k) = &s.key {
+                    write!(w, " key={k}")?;
+                }
+                w.write_str(" name=")?;
+                encode_into(w, &s.name)?;
+                write!(w, " state={}", s.state.as_str())
+            }
+            Self::Hotspot(s) => {
+                w.write_str("HOTSPOT name=")?;
                 encode_into(w, &s.name)?;
                 write!(
                     w,
@@ -480,6 +635,38 @@ impl Reply {
                 heard: arg(l, "heard")?.parse().ok()?,
             }),
             "WIFI" => Self::Wifi(WifiStatus {
+                on: parse_bool(arg(l, "on")?)?,
+                ssid: decode(arg(l, "ssid")?)?,
+                secured: parse_bool(arg(l, "secured")?)?,
+                state: WifiState::parse(arg(l, "state")?, arg(l, "reason"))?,
+                ip: match arg(l, "ip") {
+                    Some(ip) => Some(ip.parse::<Ipv4Addr>().ok()?.octets()),
+                    None => None,
+                },
+                rssi: arg(l, "rssi").map(str::parse).transpose().ok()?,
+                retry_secs: arg(l, "retry").map(str::parse).transpose().ok()?,
+                host: decode(arg(l, "host")?)?,
+                web: parse_bool(arg(l, "web")?)?,
+            }),
+            "NET" => Self::Network(Network {
+                ssid: decode(arg(l, "ssid")?)?,
+                rssi: arg(l, "rssi")?.parse().ok()?,
+                secured: parse_bool(arg(l, "secured")?)?,
+            }),
+            "WIFISCAN" => Self::WifiScanDone {
+                count: arg(l, "count")?.parse().ok()?,
+            },
+            "BTHOME" => Self::Bthome(BthomeStatus {
+                on: parse_bool(arg(l, "on")?)?,
+                encrypt: parse_bool(arg(l, "encrypt")?)?,
+                key: match arg(l, "key") {
+                    Some(k) => Some(BthomeKey::parse(k)?),
+                    None => None,
+                },
+                name: decode(arg(l, "name")?)?,
+                state: BthomeState::parse(arg(l, "state")?)?,
+            }),
+            "HOTSPOT" => Self::Hotspot(HotspotStatus {
                 name: decode(arg(l, "name")?)?,
                 secured: parse_bool(arg(l, "secured")?)?,
                 custom: parse_bool(arg(l, "custom")?)?,

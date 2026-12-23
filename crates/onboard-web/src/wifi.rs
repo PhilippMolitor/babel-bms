@@ -4,7 +4,7 @@
 //! board's MAC address. An empty name means that default; an empty password
 //! means an open network, else WPA2 with that password.
 //!
-//! Saved in its own flash sector as [`WifiSettings::LEN`] bytes with a CRC,
+//! Saved in its own flash sector as [`HotspotSettings::LEN`] bytes with a CRC,
 //! so erased or damaged flash reads as the defaults.
 
 use core::fmt::Write;
@@ -27,7 +27,7 @@ const MAGIC: [u8; 4] = *b"BBWF";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct WifiSettings {
+pub struct HotspotSettings {
     /// Empty: the default name from the MAC address.
     pub name: Name,
     /// Empty: an open network.
@@ -53,7 +53,7 @@ pub fn default_name(mac: [u8; 6]) -> Name {
     n
 }
 
-impl WifiSettings {
+impl HotspotSettings {
     /// Bytes in flash (a multiple of 4: flash writes whole words).
     pub const LEN: usize = 108;
     const NAME_AT: usize = 5;
@@ -118,8 +118,8 @@ impl WifiSettings {
 mod tests {
     use super::*;
 
-    fn s(name: &str, pass: &str) -> WifiSettings {
-        WifiSettings {
+    fn s(name: &str, pass: &str) -> HotspotSettings {
+        HotspotSettings {
             name: name.try_into().unwrap(),
             pass: pass.try_into().unwrap(),
         }
@@ -132,17 +132,20 @@ mod tests {
             s("Garage pack", "correct horse"),
             s(&"n".repeat(MAX_NAME), &"p".repeat(MAX_PASS)),
         ] {
-            assert_eq!(WifiSettings::from_bytes(&w.to_bytes()), Some(w));
+            assert_eq!(HotspotSettings::from_bytes(&w.to_bytes()), Some(w));
         }
     }
 
     #[test]
     fn erased_or_damaged_flash_reads_as_nothing() {
-        assert_eq!(WifiSettings::from_bytes(&[0xFF; WifiSettings::LEN]), None);
+        assert_eq!(
+            HotspotSettings::from_bytes(&[0xFF; HotspotSettings::LEN]),
+            None
+        );
         let mut b = s("x", "12345678").to_bytes();
         b[6] ^= 1;
-        assert_eq!(WifiSettings::from_bytes(&b), None);
-        assert_eq!(WifiSettings::from_bytes(&b[..10]), None);
+        assert_eq!(HotspotSettings::from_bytes(&b), None);
+        assert_eq!(HotspotSettings::from_bytes(&b[..10]), None);
     }
 
     #[test]
@@ -171,15 +174,15 @@ mod tests {
     fn garbage_never_panics() {
         let saved = s("My Pack", "correct horse").to_bytes();
         checked_bytes::garbage::feed(&[&saved], |input| {
-            let _ = WifiSettings::from_bytes(input);
+            let _ = HotspotSettings::from_bytes(input);
             // Then with a checksum that holds, whatever the rest says.
-            let mut sealed = [0u8; WifiSettings::LEN];
+            let mut sealed = [0u8; HotspotSettings::LEN];
             for (to, &from) in sealed.iter_mut().zip(input) {
                 *to = from;
             }
-            let (body, crc) = sealed.split_at_mut(WifiSettings::CRC_AT);
+            let (body, crc) = sealed.split_at_mut(HotspotSettings::CRC_AT);
             crc.copy_from_slice(&Crc32::of(body).to_le_bytes());
-            if let Some(w) = WifiSettings::from_bytes(&sealed) {
+            if let Some(w) = HotspotSettings::from_bytes(&sealed) {
                 assert!(valid_name(&w.name) && valid_pass(&w.pass));
             }
             let text = core::str::from_utf8(input).unwrap_or_default();

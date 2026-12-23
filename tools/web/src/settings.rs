@@ -10,7 +10,7 @@ use wasm_bindgen::JsCast;
 
 use crate::firmware::{Firmware, Index};
 use crate::logs::LogPanel;
-use crate::setup::{Info, SetupTab, UnknownBoard, poll_can, tab_info};
+use crate::setup::{Info, SetupTab, UnknownBoard, poll_can, poll_wifi, tab_info};
 use crate::state::Ui;
 use crate::view::icon;
 
@@ -20,17 +20,19 @@ pub(crate) enum Tab {
     Computer,
     Can,
     Display,
+    Network,
     Board,
     Firmware,
     Log,
 }
 
 impl Tab {
-    const ALL: [Tab; 7] = [
+    const ALL: [Tab; 8] = [
         Tab::Bms,
         Tab::Computer,
         Tab::Can,
         Tab::Display,
+        Tab::Network,
         Tab::Board,
         Tab::Firmware,
         Tab::Log,
@@ -42,6 +44,7 @@ impl Tab {
             Tab::Computer => "Computer",
             Tab::Can => "CAN",
             Tab::Display => "Display",
+            Tab::Network => "Network",
             Tab::Board => "Board",
             Tab::Firmware => "Firmware",
             Tab::Log => "Log",
@@ -54,6 +57,7 @@ impl Tab {
             Tab::Computer => "laptop",
             Tab::Can => "bus",
             Tab::Display => "display",
+            Tab::Network => "wifi",
             Tab::Board => "chip",
             Tab::Firmware => "download",
             Tab::Log => "terminal",
@@ -66,6 +70,7 @@ impl Tab {
             Tab::Computer => "computer",
             Tab::Can => "can",
             Tab::Display => "display",
+            Tab::Network => "network",
             Tab::Board => "board",
             Tab::Firmware => "firmware",
             Tab::Log => "log",
@@ -94,7 +99,7 @@ pub(crate) fn tabs(offer: Offer, log: bool) -> Vec<Tab> {
     Tab::ALL
         .into_iter()
         .filter(|t| match t {
-            Tab::Bms | Tab::Can | Tab::Display => setup,
+            Tab::Bms | Tab::Can | Tab::Display | Tab::Network => setup,
             Tab::Computer => offer == Offer::Setup { hid: true },
             Tab::Board => offer != Offer::NoBoard,
             Tab::Firmware => true,
@@ -151,6 +156,7 @@ pub(crate) fn Settings(
     let list = Memo::new(move |_| tabs(offer.get(), log()));
     let busy = RwSignal::new(false);
     poll_can(ui);
+    poll_wifi(ui);
     let active = Memo::new(move |_| list.with(|l| shown(picked.get(), l)));
 
     // With many tabs the row scrolls sideways: the one shown stays in view.
@@ -279,7 +285,14 @@ mod tests {
         let c3 = Offer::Setup { hid: false };
         assert_eq!(
             tabs(c3, false),
-            [Tab::Bms, Tab::Can, Tab::Display, Tab::Board, Tab::Firmware]
+            [
+                Tab::Bms,
+                Tab::Can,
+                Tab::Display,
+                Tab::Network,
+                Tab::Board,
+                Tab::Firmware
+            ]
         );
     }
 

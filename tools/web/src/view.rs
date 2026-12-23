@@ -110,6 +110,7 @@ pub(crate) fn icon(name: &'static str) -> impl IntoView {
         "display" => {
             "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM7 9h6M7 13h10"
         }
+        "home" => "M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-5h4v5",
         "phone" => "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2",
         "light" => "M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z",
         "switch" => "M8 6h8a6 6 0 0 1 0 12H8A6 6 0 0 1 8 6zM16 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
@@ -169,6 +170,26 @@ pub(crate) fn signal_bars(rssi: i8) -> usize {
         r if r >= -70 => 3,
         r if r >= -80 => 2,
         _ => 1,
+    }
+}
+
+/// How a signal reads aloud.
+pub(crate) fn signal_label(bars: usize) -> &'static str {
+    match bars {
+        0 | 1 => "weak signal",
+        2 => "fair signal",
+        3 => "good signal",
+        _ => "strong signal",
+    }
+}
+
+/// A signal as bars.
+pub(crate) fn signal(rssi: i8) -> impl IntoView {
+    let bars = signal_bars(rssi);
+    view! {
+        <span class="bars" role="img" aria-label=signal_label(bars) title=format!("{rssi} dBm")>
+            {(1..=4).map(|i| view! { <i class:on=move || i <= bars></i> }).collect_view()}
+        </span>
     }
 }
 

@@ -2,14 +2,15 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate, LinkSettings, LinkState,
-    LinkUpdate, LogLine, PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status,
-    WifiStatus, WifiUpdate,
+    BthomeStatus, BthomeUpdate, CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate,
+    HotspotStatus, HotspotUpdate, LinkSettings, LinkState, LinkUpdate, LogLine, Network,
+    PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use board_pins::{BuiltIn, Feature};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
 use crate::board::{BOARD, js_err, make_link, send};
@@ -73,7 +74,7 @@ pub(crate) struct Ui {
     /// The tab picked, and the row opened on the BMS tab.
     pub(crate) tab: RwSignal<Tab>,
     pub(crate) open: RwSignal<Option<Row>>,
-    /// Counts the `RELAY` and `WIFI` replies: a changed PIN or password
+    /// Counts the `RELAY`, `HOTSPOT` and `WIFI` replies: a changed PIN or password
     /// doesn't show in them.
     pub(crate) answers: RwSignal<u32>,
     pub(crate) status: RwSignal<Option<Status>>,
@@ -86,7 +87,14 @@ pub(crate) struct Ui {
     /// The time, once a second: nothing arrives to say that readings stopped.
     pub(crate) clock: RwSignal<f64>,
     pub(crate) can: RwSignal<Option<CanStatus>>,
+    pub(crate) hotspot: RwSignal<Option<HotspotStatus>>,
+    /// The home network, when that was said, and the networks in range.
     pub(crate) wifi: RwSignal<Option<WifiStatus>>,
+    pub(crate) wifi_at: RwSignal<f64>,
+    pub(crate) networks: RwSignal<Vec<Network>>,
+    pub(crate) wifi_scan: RwSignal<bool>,
+    /// The broadcast for Home Assistant.
+    pub(crate) bthome: RwSignal<Option<BthomeStatus>>,
     /// Bluetooth or wired UART.
     pub(crate) link: RwSignal<Option<LinkSettings>>,
     /// The battery the computer sees; stays `None` on a board without one.
@@ -104,7 +112,7 @@ pub(crate) struct Ui {
     /// The board restarts after a setting it reads only at start (pins, the
     /// USB battery); the page reconnects by itself.
     pub(crate) restarting: RwSignal<bool>,
-    /// The board serves this page over its WiFi hotspot.
+    /// The board serves this page, over its hotspot or the home network.
     pub(crate) onboard: RwSignal<bool>,
 }
 
@@ -213,10 +221,20 @@ impl Ui {
                 }
             }
             Reply::Can(c) => self.can.set(Some(c)),
+            Reply::Hotspot(w) => {
+                self.hotspot.set(Some(w));
+                self.answers.update(|n| *n = n.wrapping_add(1));
+            }
             Reply::Wifi(w) => {
+                let at = now();
+                self.clock.set(at);
+                self.wifi_at.set(at);
                 self.wifi.set(Some(w));
                 self.answers.update(|n| *n = n.wrapping_add(1));
             }
+            Reply::Network(n) => self.networks.update(|l| l.push(n)),
+            Reply::WifiScanDone { .. } => self.wifi_scan.set(false),
+            Reply::Bthome(b) => self.bthome.set(Some(b)),
             Reply::Link(l) => self.link.set(Some(l)),
             Reply::Hid(h) => self.hid.set(Some(h)),
             Reply::Relay(r) => {
@@ -232,6 +250,7 @@ impl Ui {
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
+                self.wifi_scan.set(false);
                 self.screen.on_error();
                 if self.pair.get_untracked() == PairUi::Busy {
                     self.pair.set(PairUi::None);
@@ -269,7 +288,10 @@ impl Ui {
         self.status.set(None);
         self.clear_data();
         self.can.set(None);
+        self.hotspot.set(None);
         self.wifi.set(None);
+        self.wifi_scan.set(false);
+        self.bthome.set(None);
         self.link.set(None);
         self.hid.set(None);
         self.relay.set(None);
@@ -286,7 +308,9 @@ impl Ui {
         send(Command::Status);
         send(Command::Watch(true));
         send(Command::Can(CanUpdate::default()));
+        send(Command::Hotspot(HotspotUpdate::default()));
         send(Command::Wifi(WifiUpdate::default()));
+        send(Command::Bthome(BthomeUpdate::default()));
         send(Command::Link(LinkUpdate::default()));
     }
 
@@ -387,6 +411,9 @@ impl Ui {
             // Restarting, it is back in a moment, with the same settings.
             if !ui.restarting.get_untracked() {
                 ui.forget_board();
+                if ui.onboard.get_untracked() {
+                    ui.come_back();
+                }
             }
         });
         let board = make_link(
@@ -418,6 +445,21 @@ impl Ui {
         }
         BOARD.with(|b| *b.borrow_mut() = Some(board));
         self.meet().await
+    }
+
+    /// Over WiFi the link can break for a moment: a board that joins the home
+    /// network moves its hotspot to that network's channel.
+    fn come_back(self) {
+        spawn_local(async move {
+            for _ in 0..20 {
+                TimeoutFuture::new(3000).await;
+                if self.conn.get_untracked() != Conn::Disconnected
+                    || self.connect(true).await.is_ok()
+                {
+                    return;
+                }
+            }
+        });
     }
 
     /// Greets the board on a link that just opened, and gives it time to answer.
