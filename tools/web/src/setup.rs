@@ -162,7 +162,7 @@ impl Ctx {
             work: RwSignal::new(Work::Idle),
             busy,
         };
-        // Whoever opens a row (also the battery card).
+        // Whoever opens a row (also the battery section).
         Effect::new(move || {
             open.track();
             ctx.seen.set(None);
@@ -599,11 +599,8 @@ fn Page(
     view! {
         <div class="setup" class:editing=pins class:wide=move || !pins.get()>
             <section class="features">
-                <div class="group page-feature" class:on=move || info.get().is_on()>
-                    <div class="feat-head">
-                        {icon(row.icon())}
-                        {feat_name(row, info)}
-                    </div>
+                <div class="group page-feature">
+                    <div class="feat-head">{feat_name(row, info)}</div>
                     <div class="feat-body">{children()}</div>
                 </div>
             </section>

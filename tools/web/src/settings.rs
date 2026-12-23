@@ -1,4 +1,4 @@
-//! What sits under the battery card: a tab for the BMS, one for each thing
+//! What sits under the battery section: a tab for the BMS, one for each thing
 //! its data goes to, the board, its firmware, and the log (the firmware's own
 //! and the raw board messages).
 //!

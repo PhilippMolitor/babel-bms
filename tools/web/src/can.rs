@@ -43,7 +43,12 @@ pub(crate) fn can_info(ui: Ui) -> Info {
         );
     }
     let (tone, title, _) = bus_state(c.bus);
-    Info::On(tone, format!("{title} ({pins})"))
+    let heard = match c.vescs {
+        0 => String::new(),
+        1 => ", 1 VESC heard".into(),
+        n => format!(", {n} VESCs heard"),
+    };
+    Info::On(tone, format!("{title}{heard} ({pins})"))
 }
 
 #[component]
@@ -82,18 +87,12 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
     };
     view! {
         {move || ui.can.get().filter(|_| on.get()).map(|c| {
-            let (tone, title, detail) = bus_state(c.bus);
+            let (tone, _, detail) = bus_state(c.bus);
             view! {
-                <div class="row">
-                    <span class="row-label">"Bus"</span>
-                    <span class="row-value">
-                        <span class=format!("state {}", tone.class())><i class="dot"></i>{title}</span>
-                        <span class="muted-text">" " {detail}</span>
-                        {(c.vescs > 0).then(|| view! {
-                            <span class="muted-text">{format!(" {} VESC{} heard.", c.vescs, if c.vescs == 1 { "" } else { "s" })}</span>
-                        })}
-                    </span>
-                </div>
+                // The line under the tab's name has the state; this is what to do about it.
+                {(c.bus != CanBus::Ok).then(|| view! {
+                    <p class=format!("status {}", tone.class())>{icon("info")}<span>{detail}</span></p>
+                })}
                 {c.id_conflict.then(|| view! {
                     <p class="status bad">{icon("alert")}<span>"Another device on the bus uses node ID " {c.settings.node_id} ". Pick a different one."</span></p>
                 })}
