@@ -34,8 +34,6 @@ pub(crate) struct Release {
     pub(crate) tag: String,
     #[serde(default)]
     pub(crate) prerelease: bool,
-    #[serde(default)]
-    pub(crate) published_at: String,
     pub(crate) url: String,
     pub(crate) targets: Vec<TargetEntry>,
 }
@@ -51,19 +49,6 @@ pub(crate) struct TargetEntry {
     /// Flash address the image goes to.
     #[serde(default)]
     pub(crate) offset: u32,
-}
-
-/// The SuperMini, the only board before firmware named its board in `HELLO`.
-const LEGACY_BOARD: &str = "esp32s3-supermini";
-
-/// The board a `HELLO` names; firmware from before the field ran only on
-/// the SuperMini.
-pub(crate) fn board_or_legacy(board: &str) -> &str {
-    if board.is_empty() {
-        LEGACY_BOARD
-    } else {
-        board
-    }
 }
 
 /// A board's name for people; unknown ids (a newer release) show as they are.
@@ -268,8 +253,7 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
                                 <select prop:value=move || tag.get() on:change=move |ev| tag.set(event_target_value(&ev))>
                                     {i.releases.iter().map(|r| view! {
                                         <option value=r.tag.clone()>
-                                            {format!("{}{}{}", r.tag, if r.prerelease { " (pre-release)" } else { "" },
-                                                r.published_at.get(..10).map(|d| format!(", {d}")).unwrap_or_default())}
+                                            {format!("{}{}", r.tag, if r.prerelease { " (pre-release)" } else { "" })}
                                         </option>
                                     }).collect_view()}
                                 </select>
@@ -304,8 +288,7 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
                     view! {
                         {move || (state.get() == FwUi::WaitPort).then(|| view! {
                             <p class="status busy">{icon("info")}"The board restarted into its download mode. Click Install, then pick it once more (“USB JTAG/serial debug unit” on most computers)."</p>
-                            // Firmware up to v0.0.14 leaves an ESP32-S3's USB port
-                            // off here, so no port shows up at all.
+                            // For a board whose port doesn't come up in download mode.
                             <p class="hint">"Not in the list? Unplug the board, hold BOOT while you plug it back in, release it, then click Install again. Your settings stay on the board."</p>
                         })}
                         <div class="actions">
@@ -352,7 +335,6 @@ mod tests {
         Release {
             tag: tag.into(),
             prerelease,
-            published_at: String::new(),
             url: String::new(),
             targets: Vec::new(),
         }
@@ -374,9 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn firmware_without_a_board_name_is_a_supermini() {
-        assert_eq!(board_or_legacy(""), "esp32s3-supermini");
-        assert_eq!(board_or_legacy("esp32s3-devkitc"), "esp32s3-devkitc");
+    fn a_board_the_page_has_no_name_for_shows_as_its_id() {
         assert_eq!(board_label("esp32s3-devkitc"), "ESP32-S3-DevKitC-1");
         assert_eq!(board_label("esp32s3-new"), "esp32s3-new");
     }

@@ -167,16 +167,8 @@ fn handle(line: &str, sink: Sink) {
             sink,
             Reply::Hello {
                 version: name(VERSION),
-                link: name(match crate::link::current() {
-                    Some(l) if l.wired => "uart",
-                    _ => "ble",
-                }),
                 board: name(crate::board::PINS.name),
-                logs: true,
                 hid: crate::board::HID,
-                relay: true,
-                display: true,
-                pins: true,
             },
         ),
         Command::Status => reply_to(sink, Reply::Status(status())),

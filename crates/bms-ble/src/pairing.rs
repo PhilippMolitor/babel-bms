@@ -24,8 +24,6 @@ impl Pairing {
     pub const LEN: usize = 32;
     const MAGIC: [u8; 4] = *b"BMSP";
     const VERSION: u8 = 2;
-    /// Version 1 records (16 bytes, no PIN) are still read.
-    const V1_LEN: usize = 16;
 
     pub fn to_bytes(&self) -> [u8; Self::LEN] {
         let mut b = [0u8; Self::LEN];
@@ -48,36 +46,26 @@ impl Pairing {
     /// Decodes a stored record. Erased flash (all `0xFF`), an unknown
     /// version or a bad checksum all read as "not paired".
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        // What both versions start with.
+        let b: &[u8; Self::LEN] = b.first_chunk()?;
         let [m0, m1, m2, m3, version, kind, random] = b.array_at(0)?;
-        if [m0, m1, m2, m3] != Self::MAGIC {
+        if [m0, m1, m2, m3] != Self::MAGIC || version != Self::VERSION {
             return None;
         }
-        let (crc_at, pin) = match version {
-            1 => (Self::V1_LEN - 2, None),
-            2 => {
-                let n = b.u8_at(13)? as usize;
-                if n > MAX_PIN_LEN {
-                    return None;
-                }
-                let pin = core::str::from_utf8(b.get(14..14 + n)?).ok()?;
-                (
-                    Self::LEN - 2,
-                    (n > 0).then(|| Pin::try_from(pin).ok()).flatten(),
-                )
-            }
-            _ => return None,
-        };
-        if crc16(b.get(..crc_at)?).to_le_bytes() != b.array_at(crc_at)? {
+        if crc16(&b[..30]).to_le_bytes() != b[30..] {
             return None;
         }
+        let n = b[13] as usize;
+        if n > MAX_PIN_LEN {
+            return None;
+        }
+        let pin = core::str::from_utf8(b.get(14..14 + n)?).ok()?;
         Some(Self {
             kind: BmsKind::from_u8(kind)?,
             addr: Addr {
                 bytes: b.array_at(7)?,
                 random: random != 0,
             },
-            pin,
+            pin: (n > 0).then(|| Pin::try_from(pin).ok()).flatten(),
         })
     }
 }
@@ -145,17 +133,23 @@ mod tests {
     }
 
     #[test]
-    fn pairing_v1_still_reads() {
-        // A record written by the first firmware release.
-        let mut b = [0u8; 16];
-        b[..4].copy_from_slice(b"BMSP");
-        b[4] = 1;
-        b[5] = 1;
-        b[7..13].copy_from_slice(&ADDR_A.bytes);
-        let crc = crc16(&b[..14]);
-        b[14..].copy_from_slice(&crc.to_le_bytes());
-        let p = Pairing::from_bytes(&b).unwrap();
-        assert_eq!((p.kind, p.addr, p.pin), (BmsKind::Jbd, ADDR_A, None));
+    fn an_address_shows_the_way_people_write_it() {
         assert_eq!(ADDR_A.display(), [6, 5, 4, 3, 2, 1]);
+    }
+
+    #[test]
+    fn another_version_reads_as_not_paired() {
+        let mut b = Pairing {
+            kind: BmsKind::Jbd,
+            addr: ADDR_A,
+            pin: None,
+        }
+        .to_bytes();
+        for version in [0, 1, 3, 0xFF] {
+            b[4] = version;
+            let crc = crc16(&b[..30]);
+            b[30..].copy_from_slice(&crc.to_le_bytes());
+            assert_eq!(Pairing::from_bytes(&b), None, "version {version}");
+        }
     }
 }
