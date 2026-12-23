@@ -13,7 +13,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
-use bms_console::{Command, WifiUpdate};
+use bms_console::{Command, HotspotUpdate};
 
 use crate::board::{fetch_bytes, js_err};
 use crate::firmware::{FwUi, Index, PAGES_URL, connected_board, default_release};
@@ -253,7 +253,7 @@ fn check(name: &str, pass: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn hotspot_info(ui: Ui) -> Info {
-    match ui.wifi.get() {
+    match ui.hotspot.get() {
         Some(w) if w.on => Info::On(Tone::Good, format!("{} is on now", w.name)),
         _ => Info::Off("Starts after three quick presses of RESET.".into()),
     }
@@ -263,11 +263,11 @@ pub(crate) fn hotspot_info(ui: Ui) -> Info {
 #[component]
 pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
     let ui = ctx.ui;
-    let saved = ui.wifi.get_untracked().filter(|w| w.custom);
+    let saved = ui.hotspot.get_untracked().filter(|w| w.custom);
     let name = RwSignal::new(saved.map(|w| w.name.to_string()).unwrap_or_default());
     let pass = RwSignal::new(String::new());
     let problem = move || check(name.get().trim(), &pass.get());
-    let secured = move || ui.wifi.get().is_some_and(|w| w.secured);
+    let secured = move || ui.hotspot.get().is_some_and(|w| w.secured);
 
     // `clear`: drop the password (open network). An empty password field
     // otherwise keeps whatever the board has.
@@ -277,7 +277,7 @@ pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
         if check(&n, &p).is_some() {
             return;
         }
-        let cmd = Command::Wifi(WifiUpdate {
+        let cmd = Command::Hotspot(HotspotUpdate {
             name: n.as_str().try_into().ok(),
             pass: if clear {
                 Some(Default::default())
@@ -295,7 +295,7 @@ pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
         <p class="hint">
             "Press RESET three times quickly and the board opens its own WiFi with this page on it, for phones and computers without USB. It stays available, so you can always get back in."
         </p>
-        {move || ui.wifi.get().map(|w| view! {
+        {move || ui.hotspot.get().map(|w| view! {
             <div class="row">
                 <span class="row-label">"Network"</span>
                 <span class="row-value">

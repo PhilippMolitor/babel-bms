@@ -2,9 +2,9 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate, LinkSettings, LinkState,
-    LinkUpdate, LogLine, PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status,
-    WifiStatus, WifiUpdate,
+    CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate, HotspotStatus,
+    HotspotUpdate, LinkSettings, LinkState, LinkUpdate, LogLine, PinsStatus, PinsUpdate,
+    RelayStatus, RelayUpdate, Reply, Status,
 };
 use bms_core::BatteryState;
 use board_pins::{BuiltIn, Feature};
@@ -73,7 +73,7 @@ pub(crate) struct Ui {
     /// The tab picked, and the row opened on the BMS tab.
     pub(crate) tab: RwSignal<Tab>,
     pub(crate) open: RwSignal<Option<Row>>,
-    /// Counts the `RELAY` and `WIFI` replies: a changed PIN or password
+    /// Counts the `RELAY` and `HOTSPOT` replies: a changed PIN or password
     /// doesn't show in them.
     pub(crate) answers: RwSignal<u32>,
     pub(crate) status: RwSignal<Option<Status>>,
@@ -86,7 +86,7 @@ pub(crate) struct Ui {
     /// The time, once a second: nothing arrives to say that readings stopped.
     pub(crate) clock: RwSignal<f64>,
     pub(crate) can: RwSignal<Option<CanStatus>>,
-    pub(crate) wifi: RwSignal<Option<WifiStatus>>,
+    pub(crate) hotspot: RwSignal<Option<HotspotStatus>>,
     /// Bluetooth or wired UART.
     pub(crate) link: RwSignal<Option<LinkSettings>>,
     /// The battery the computer sees; stays `None` on a board without one.
@@ -213,10 +213,12 @@ impl Ui {
                 }
             }
             Reply::Can(c) => self.can.set(Some(c)),
-            Reply::Wifi(w) => {
-                self.wifi.set(Some(w));
+            Reply::Hotspot(w) => {
+                self.hotspot.set(Some(w));
                 self.answers.update(|n| *n = n.wrapping_add(1));
             }
+            // The app has no page for the home network yet and doesn't ask.
+            Reply::Wifi(_) | Reply::Network(_) | Reply::WifiScanDone { .. } => {}
             Reply::Link(l) => self.link.set(Some(l)),
             Reply::Hid(h) => self.hid.set(Some(h)),
             Reply::Relay(r) => {
@@ -267,7 +269,7 @@ impl Ui {
         self.status.set(None);
         self.clear_data();
         self.can.set(None);
-        self.wifi.set(None);
+        self.hotspot.set(None);
         self.link.set(None);
         self.hid.set(None);
         self.relay.set(None);
@@ -284,7 +286,7 @@ impl Ui {
         send(Command::Status);
         send(Command::Watch(true));
         send(Command::Can(CanUpdate::default()));
-        send(Command::Wifi(WifiUpdate::default()));
+        send(Command::Hotspot(HotspotUpdate::default()));
         send(Command::Link(LinkUpdate::default()));
     }
 

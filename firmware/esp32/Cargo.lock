@@ -90,6 +90,8 @@ dependencies = [
  "esp-println",
  "esp-radio",
  "esp-rtos",
+ "esp-wifi-sys-esp32c3",
+ "esp-wifi-sys-esp32s3",
  "heapless 0.9.4",
  "hid-power",
  "onboard-web",

@@ -1,7 +1,7 @@
 //! The flash: settings, the quick-reset counter, and the partitions the
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
-//! Settings (the paired BMS, the pins, the CAN, hotspot, link, battery,
+//! Settings (the paired BMS, the pins, the CAN, hotspot, home WiFi, link, battery,
 //! Bluetooth passthrough and display settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
@@ -29,8 +29,9 @@ use esp_hal::flash::Flash;
 #[cfg(feature = "esp32s3")]
 use hid_power::Settings as HidSettings;
 use onboard_web::crc32::Crc32;
+use onboard_web::home::HomeSettings;
 use onboard_web::update::{Layout, TABLE_LEN, TABLE_OFFSET};
-use onboard_web::wifi::WifiSettings;
+use onboard_web::wifi::HotspotSettings;
 use onboard_web::{SECTOR as SECTOR_LEN, boots, words};
 use vesc_can::Settings as CanSettings;
 
@@ -52,7 +53,7 @@ enum Record {
     /// Quick-reset counter (`onboard_web::boots`).
     Boots = 2,
     /// The hotspot's name and password.
-    Wifi = 3,
+    Hotspot = 3,
     /// Bluetooth or wired UART, and the UART protocol.
     Link = 4,
     /// What the computer is told (`hid_power::Settings`). Unused on the
@@ -70,7 +71,12 @@ enum Record {
     Panel = 8,
     /// What the display shows (`bms_display::Layout`).
     Layout = 9,
+    /// The home WiFi network (`onboard_web::home`).
+    Home = 12,
 }
+
+/// Sectors in `nvs`, on every board (`partitions.csv`).
+const SECTORS: u32 = 16;
 
 /// A flash operation failed (logged where it happened).
 #[derive(Debug, Clone, Copy, defmt::Format)]
@@ -85,7 +91,7 @@ impl Storage {
                 .as_ref()
                 .and_then(|table| table.find_partition(PartitionType::Data(t)).ok().flatten())
         };
-        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= 10 * SECTOR);
+        let nvs = find(DataPartitionSubType::Nvs).filter(|p| p.len() >= SECTORS * SECTOR);
         let web = find(DataPartitionSubType::Spiffs);
         match &nvs {
             Some(p) => info!("settings in nvs at 0x{:X}", p.offset()),
@@ -334,19 +340,36 @@ impl Storage {
         ok
     }
 
-    pub fn load_wifi(&mut self) -> WifiSettings {
-        self.read::<{ WifiSettings::LEN }>(Record::Wifi)
-            .and_then(|b| WifiSettings::from_bytes(&b))
+    pub fn load_hotspot(&mut self) -> HotspotSettings {
+        self.read::<{ HotspotSettings::LEN }>(Record::Hotspot)
+            .and_then(|b| HotspotSettings::from_bytes(&b))
             .unwrap_or_default()
     }
 
-    pub fn save_wifi(&mut self, s: &WifiSettings) -> bool {
-        if self.load_wifi() == *s {
+    pub fn save_hotspot(&mut self, s: &HotspotSettings) -> bool {
+        if self.load_hotspot() == *s {
             return true;
         }
-        let ok = self.write(Record::Wifi, &s.to_bytes());
+        let ok = self.write(Record::Hotspot, &s.to_bytes());
         if ok {
             info!("hotspot settings saved");
+        }
+        ok
+    }
+
+    pub fn load_home(&mut self) -> HomeSettings {
+        self.read::<{ HomeSettings::LEN }>(Record::Home)
+            .and_then(|b| HomeSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_home(&mut self, s: &HomeSettings) -> bool {
+        if self.load_home() == *s {
+            return true;
+        }
+        let ok = self.write(Record::Home, &s.to_bytes());
+        if ok {
+            info!("home WiFi settings saved");
         }
         ok
     }

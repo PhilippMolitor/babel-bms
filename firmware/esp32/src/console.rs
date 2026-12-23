@@ -3,7 +3,7 @@
 //! - USB: a serial port (CDC ACM) next to the HID battery on the ESP32-S3,
 //!   the chip's USB-Serial-JTAG port on the ESP32-C3, for the setup web app
 //!   over Web Serial ([`console_task`]).
-//! - WiFi: a WebSocket on the hotspot's web server, for the same app served
+//! - WiFi: a WebSocket on the board's web server, for the same app served
 //!   by the board (`web.rs`, through a [`Session`]).
 //!
 //! Commands that need the radio are handed to the BLE task over [`COMMANDS`],
@@ -26,9 +26,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-#[cfg(feature = "esp32c3")]
-use embassy_time::with_timeout;
-use embassy_time::{Duration, Ticker, Timer};
+use embassy_time::{Duration, Ticker, Timer, with_timeout};
 
 use crate::display::Ask;
 use crate::log::info;
@@ -105,6 +103,17 @@ fn send_line(line: &Line) {
 /// Sends a reply to the app on every open link.
 pub fn reply(r: Reply) {
     send_line(&r.to_line());
+}
+
+/// Sends a reply that is one of many: waits for room on each link, but not
+/// for long on one that doesn't read.
+pub async fn reply_waiting(r: Reply) {
+    let line = r.to_line();
+    for s in SINKS {
+        if OPEN.of(s).load(Ordering::Relaxed) {
+            let _ = with_timeout(Duration::from_millis(500), OUT.of(s).send(line.clone())).await;
+        }
+    }
 }
 
 /// Updates the status; the app gets a `STATUS` line when it changed.
@@ -184,7 +193,7 @@ fn handle(line: &str, sink: Sink) {
             LOG.of(sink).store(on, Ordering::Relaxed);
             reply_to(sink, Reply::Ok);
         }
-        // Download mode is the ROM's USB port: useless from the hotspot.
+        // Download mode is the ROM's USB port: useless over WiFi.
         Command::Bootloader if sink == Sink::Wifi => {
             reply_to(sink, Reply::error("download mode needs USB"));
         }
@@ -193,8 +202,21 @@ fn handle(line: &str, sink: Sink) {
             BOOTLOADER.signal(());
         }
         Command::Can(update) => crate::can::command(update),
-        Command::Wifi(update) => {
+        Command::Hotspot(update) => {
             if crate::wifi::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
+        Command::Wifi(update) if update.is_empty() => {
+            reply_to(sink, Reply::Wifi(crate::net::status()));
+        }
+        Command::Wifi(update) => {
+            if crate::net::change(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
+        Command::WifiScan => {
+            if crate::net::scan().is_err() {
                 reply_to(sink, Reply::error("busy"));
             }
         }

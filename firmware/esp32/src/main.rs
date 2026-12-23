@@ -23,7 +23,8 @@
 //!
 //! Three quick resets in a row start a WiFi hotspot with the same setup app
 //! served by the board itself, firmware updates included (`wifi.rs`,
-//! `web.rs`).
+//! `web.rs`). The board can also join the home WiFi and serve it there
+//! (`net.rs`).
 //!
 //! Features get their pins in the setup app (`pins.rs`), or run on those of a
 //! part built into the board. Fixed on every board are only:
@@ -54,6 +55,7 @@ mod hid;
 mod led;
 mod link;
 mod log;
+mod net;
 mod pins;
 mod storage;
 mod switches;
@@ -186,10 +188,8 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(boot_counter_task(hotspot).unwrap_or_else(spawn_failed));
     spawner.spawn(wifi::settings_task().unwrap_or_else(spawn_failed));
     watchdog::feed();
-    if hotspot {
-        wifi::start(&spawner, p.WIFI).await;
-        watchdog::feed();
-    }
+    net::start(&spawner, p.WIFI, hotspot).await;
+    watchdog::feed();
 
     #[cfg(feature = "esp32c3")]
     usb(spawner, p.USB_DEVICE, p.GPIO19, p.GPIO18).await;

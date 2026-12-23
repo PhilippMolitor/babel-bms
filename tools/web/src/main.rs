@@ -94,7 +94,7 @@ fn App() -> impl IntoView {
         read_at: RwSignal::new(None),
         clock: RwSignal::new(now()),
         can: RwSignal::new(None),
-        wifi: RwSignal::new(None),
+        hotspot: RwSignal::new(None),
         link: RwSignal::new(None),
         hid: RwSignal::new(None),
         relay: RwSignal::new(None),

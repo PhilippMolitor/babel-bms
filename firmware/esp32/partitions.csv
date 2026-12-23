@@ -10,7 +10,8 @@
 # sector 3 holds the hotspot's name and password, sector 4 the BMS link,
 # sector 5 the computer-side battery settings, sector 6 the phone app
 # passthrough (Bluetooth stand-in name and PIN), sector 7 which feature uses
-# which pins, sector 8 the display panel, sector 9 the display's layout.
+# which pins, sector 8 the display panel, sector 9 the display's layout,
+# sector 12 the home WiFi network.
 #
 # Name,    Type, SubType, Offset,   Size
 otadata,   data, ota,     0xd000,   0x2000

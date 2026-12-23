@@ -341,7 +341,9 @@ impl App {
             | Command::Log(_)
             | Command::Bootloader
             | Command::Can(_)
+            | Command::Hotspot(_)
             | Command::Wifi(_)
+            | Command::WifiScan
             | Command::Link(_)
             | Command::Hid(_)
             | Command::Fet(_)

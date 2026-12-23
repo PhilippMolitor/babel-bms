@@ -7,9 +7,9 @@ use bms_ble::{BmsKind, Pin};
 use bms_console::log::{Level, LogLine, LogRing, MsgWriter};
 use bms_console::{
     CanBus, CanSettings, CanStatus, Command, DisplayAddr, DisplayState, DisplayStatus,
-    DisplayUpdate, HidSettings, HidStatus, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings,
-    LinkState, Name, PairError, PinSource, Pins, PinsStatus, PinsUpdate, RelaySettings,
-    RelayStatus, Reply, Status, UartProtocol, WifiSettings, WifiStatus, kind_str,
+    DisplayUpdate, HidSettings, HidStatus, HotspotSettings, HotspotStatus, LayoutAction,
+    LayoutStatus, LayoutUpdate, LinkSettings, LinkState, Name, PairError, PinSource, Pins,
+    PinsStatus, PinsUpdate, RelaySettings, RelayStatus, Reply, Status, UartProtocol, kind_str,
 };
 use bms_core::BatteryState;
 use bms_display::panel::{Panel, PanelSettings};
@@ -161,7 +161,7 @@ pub(crate) struct DemoBoard {
     hid: HidStatus,
     can: CanSettings,
     relay: RelaySettings,
-    wifi: WifiSettings,
+    hotspot: HotspotSettings,
     screen: Screen,
 }
 
@@ -213,7 +213,7 @@ impl DemoBoard {
                 enabled: true,
                 ..RelaySettings::default()
             },
-            wifi: WifiSettings::default(),
+            hotspot: HotspotSettings::default(),
             screen: Screen::new(Panel::find("st7789-284x76")),
         };
         b.start();
@@ -363,16 +363,17 @@ impl DemoBoard {
                 self.relay = u.apply(&self.relay);
                 self.relay_status()
             }
-            Command::Wifi(u) => {
-                self.wifi.name = u.name.unwrap_or(self.wifi.name.clone());
-                self.wifi.pass = u.pass.unwrap_or(self.wifi.pass.clone());
-                Reply::Wifi(WifiStatus {
-                    name: self.wifi.name_or_default(MAC),
-                    secured: self.wifi.secured(),
-                    custom: !self.wifi.name.is_empty(),
+            Command::Hotspot(u) => {
+                self.hotspot.name = u.name.unwrap_or(self.hotspot.name.clone());
+                self.hotspot.pass = u.pass.unwrap_or(self.hotspot.pass.clone());
+                Reply::Hotspot(HotspotStatus {
+                    name: self.hotspot.name_or_default(MAC),
+                    secured: self.hotspot.secured(),
+                    custom: !self.hotspot.name.is_empty(),
                     on: false,
                 })
             }
+            Command::Wifi(_) | Command::WifiScan => Reply::error("the demo has no WiFi"),
             Command::Link(u) => {
                 self.set_link(u.apply(self.link));
                 Reply::Link(self.link)

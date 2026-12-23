@@ -37,12 +37,15 @@
 //! | `LAYOUT do=save` | save the layout (`do=revert`: back to the saved one, `do=default`: to the one the panel starts with) → `LAYOUT ..` |
 //! | `BLOCK n=0` | → `BLOCK n=0 kind=value metric=soc x=0 y=0 w=20 h=8 ..`: one block of the layout (`src/display.rs` has every key) |
 //! | `BLOCK n=0 kind=bar metric=power x=0 y=0 w=20 h=4` | set block `n`, or add it if `n` is the count. Shows at once, lasts once saved → `OK` |
-//! | `WIFI` | → `WIFI name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
+//! | `HOTSPOT` | → `HOTSPOT name=.. secured=0\|1 custom=0\|1 on=0\|1`: the hotspot's name, whether it has a password, whether the name was set, whether it is on |
 //! | `FET chg=1 dsg=0 bal=1` | switch the BMS's charge and/or discharge FET, or its balancer (`1` on, `0` off; any may be left out) → `OK` once the BMS was sent the write, or `ERR`. `DATA` shows the result; `STATUS ... fets=1` says the BMS in reach takes the FET switches, and `bal=` in `DATA` that it takes the balancer switch too |
-//! | `WIFI name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `WIFI ..` |
+//! | `HOTSPOT name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `HOTSPOT ..` |
+//! | `WIFI` | → `WIFI on=1 ssid=Home secured=1 state=joined ip=192.168.1.23 rssi=-61 host=babelbms-1a2b web=1`: the home network the board joins. `state`: `off`, `joining`, `joined`, `wrong-password`, `not-found` or `failed` (`reason=no-address`: the network gave no address); `ip` and `rssi` (dBm) once joined; `retry`: seconds until the next attempt, while the board waits for it; `host`: its name there, with `.local` behind it; `web`: the setup page is served there. Also sent on every change of state |
+//! | `WIFI on=1 ssid=Home pass=secret123` | change and save any of those and join at once → `WIFI ..`. Empty `pass`: an open network, also when a new `ssid` comes without one. Empty `ssid`: forget the network. `web=0`: no setup page on it. The password is never sent back |
+//! | `WIFISCAN` | look for WiFi networks: one `NET ssid=.. rssi=-55 secured=1` each, the strongest first, then `WIFISCAN count=N`. Hidden networks and names that aren't text are left out |
 //!
-//! The same lines travel over the board's WiFi hotspot, one per WebSocket
-//! text message.
+//! The same lines travel over the board's WiFi (its hotspot and the home
+//! network), one per WebSocket text message.
 //!
 //! Errors come back as `ERR msg=..`.
 #![no_std]
@@ -52,7 +55,8 @@ pub use bms_uart::{LinkSettings, Protocol as UartProtocol};
 pub use board_pins::{Pins, PinsUpdate};
 use heapless::String;
 pub use hid_power::{OnBattery, Settings as HidSettings};
-pub use onboard_web::wifi::{Name as WifiName, Pass as WifiPass, WifiSettings};
+pub use onboard_web::home::{HomeSettings, HostName, Network};
+pub use onboard_web::wifi::{HotspotSettings, Name as WifiName, Pass as WifiPass};
 pub use vesc_can::Settings as CanSettings;
 
 /// Longest line either side sends (a `DATA` line with 32 cells fits).
@@ -87,15 +91,17 @@ pub mod log;
 mod reply;
 
 pub use codec::{DisplayAddr, decode, kind_str, parse_addr, parse_kind};
-pub use command::{CanUpdate, Command, HidUpdate, LinkUpdate, RelayUpdate, WifiUpdate};
+pub use command::{
+    CanUpdate, Command, HidUpdate, HotspotUpdate, LinkUpdate, RelayUpdate, WifiUpdate,
+};
 pub use display::{
     DisplayState, DisplayStatus, DisplayUpdate, LayoutAction, LayoutStatus, LayoutUpdate,
 };
 pub use line_reader::LineReader;
 pub use log::{Level, LogLine, LogRing, MsgWriter};
 pub use reply::{
-    CanBus, CanStatus, HidStatus, LinkState, PairError, PinsStatus, RelayStatus, Reply, Status,
-    WifiStatus,
+    CanBus, CanStatus, HidStatus, HotspotStatus, LinkState, PairError, PinsStatus, RelayStatus,
+    Reply, Status, WifiState, WifiStatus,
 };
 
 #[cfg(test)]
@@ -375,32 +381,134 @@ mod tests {
     }
 
     #[test]
-    fn wifi() {
-        roundtrip_cmd(Command::Wifi(WifiUpdate::default()));
-        roundtrip_cmd(Command::Wifi(WifiUpdate {
+    fn hotspot() {
+        roundtrip_cmd(Command::Hotspot(HotspotUpdate::default()));
+        roundtrip_cmd(Command::Hotspot(HotspotUpdate {
             name: Some("Garage pack=1%".try_into().unwrap()),
             pass: Some("my secret pass".try_into().unwrap()),
         }));
         // Empty values: default name, open network.
         assert_eq!(
-            Command::parse("WIFI name= pass="),
-            Ok(Command::Wifi(WifiUpdate {
+            Command::parse("HOTSPOT name= pass="),
+            Ok(Command::Hotspot(HotspotUpdate {
                 name: Some(WifiName::new()),
                 pass: Some(WifiPass::new()),
             }))
         );
-        assert_eq!(Command::parse("WIFI pass=short"), Err(Error::BadArgument));
         assert_eq!(
-            Command::parse(&std::format!("WIFI name={}", "n".repeat(33))),
+            Command::parse("HOTSPOT pass=short"),
             Err(Error::BadArgument)
         );
-        assert_eq!(Command::parse("WIFI name=a%0Ab"), Err(Error::BadArgument));
-        roundtrip_reply(Reply::Wifi(WifiStatus {
+        assert_eq!(
+            Command::parse(&std::format!("HOTSPOT name={}", "n".repeat(33))),
+            Err(Error::BadArgument)
+        );
+        assert_eq!(
+            Command::parse("HOTSPOT name=a%0Ab"),
+            Err(Error::BadArgument)
+        );
+        roundtrip_reply(Reply::Hotspot(HotspotStatus {
             name: "BabelBMS 1A2B".try_into().unwrap(),
             secured: true,
             custom: false,
             on: true,
         }));
+    }
+
+    #[test]
+    fn wifi() {
+        roundtrip_cmd(Command::Wifi(WifiUpdate::default()));
+        roundtrip_cmd(Command::Wifi(WifiUpdate {
+            on: Some(true),
+            ssid: Some("Küche =1%".try_into().unwrap()),
+            pass: Some("my secret pass".try_into().unwrap()),
+            web: Some(false),
+        }));
+        roundtrip_cmd(Command::WifiScan);
+        for bad in [
+            "WIFI on=2",
+            "WIFI web=x",
+            "WIFI pass=short",
+            "WIFI ssid=a%0Ab",
+        ] {
+            assert_eq!(Command::parse(bad), Err(Error::BadArgument), "{bad}");
+        }
+        let joined = WifiStatus {
+            on: true,
+            ssid: "My home".try_into().unwrap(),
+            secured: true,
+            state: WifiState::Joined,
+            ip: Some([192, 168, 1, 23]),
+            rssi: Some(-61),
+            retry_secs: None,
+            host: "babelbms-1a2b".try_into().unwrap(),
+            web: true,
+        };
+        assert_eq!(
+            Reply::Wifi(joined.clone()).to_line().trim_end(),
+            "WIFI on=1 ssid=My%20home secured=1 state=joined ip=192.168.1.23 rssi=-61 host=babelbms-1a2b web=1"
+        );
+        for state in [
+            WifiState::Off,
+            WifiState::Joining,
+            WifiState::Joined,
+            WifiState::WrongPassword,
+            WifiState::NotFound,
+            WifiState::NoAddress,
+            WifiState::Failed,
+        ] {
+            roundtrip_reply(Reply::Wifi(WifiStatus {
+                state,
+                ..joined.clone()
+            }));
+            roundtrip_reply(Reply::Wifi(WifiStatus {
+                state,
+                ssid: WifiName::new(),
+                ip: None,
+                rssi: None,
+                retry_secs: Some(300),
+                ..joined.clone()
+            }));
+        }
+        roundtrip_reply(Reply::Network(Network {
+            ssid: "Café 5".try_into().unwrap(),
+            rssi: -90,
+            secured: false,
+        }));
+        roundtrip_reply(Reply::WifiScanDone { count: 20 });
+        assert_eq!(Reply::parse("NET ssid= rssi=-900 secured=1"), None);
+    }
+
+    #[test]
+    fn wifi_changes() {
+        let u = |line: &str| match Command::parse(line) {
+            Ok(Command::Wifi(u)) => u,
+            other => panic!("{line}: {other:?}"),
+        };
+        let none = HomeSettings::default();
+        // On needs a network.
+        assert_eq!(u("WIFI on=1").apply(&none), None);
+        assert_eq!(u("WIFI on=1 ssid=").apply(&none), None);
+        let home = u("WIFI on=1 ssid=Home pass=12345678").apply(&none).unwrap();
+        assert!(home.on && home.web && home.secured());
+        // Off and on again keeps the network and its password.
+        let off = u("WIFI on=0").apply(&home).unwrap();
+        assert!(!off.on);
+        assert_eq!(u("WIFI on=1").apply(&off), Some(home.clone()));
+        assert_eq!(u("WIFI ssid=Home").apply(&home), Some(home.clone()));
+        // Another network never gets this one's password.
+        let other = u("WIFI ssid=Shed").apply(&home).unwrap();
+        assert_eq!((other.ssid.as_str(), other.secured()), ("Shed", false));
+        // Forgetting keeps nothing but the choice about the setup page.
+        let quiet = u("WIFI web=0").apply(&home).unwrap();
+        assert!(quiet.on && !quiet.web);
+        assert_eq!(
+            u("WIFI ssid=").apply(&quiet),
+            Some(HomeSettings {
+                web: false,
+                ..HomeSettings::default()
+            })
+        );
     }
 
     #[test]

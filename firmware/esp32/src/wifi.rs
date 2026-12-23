@@ -1,4 +1,4 @@
-//! The WiFi hotspot for the on-board web UI.
+//! The WiFi hotspot for the on-board web UI. `net.rs` runs its radio.
 //!
 //! Three quick resets in a row (`onboard_web::boots`) start an open access
 //! point named `BabelBMS-1A2B` (the last bytes of its MAC address) at
@@ -13,30 +13,33 @@
 //!
 //! With no device joined for [`IDLE_OFF`], the hotspot switches itself off.
 //!
-//! The setup app can rename it and give it a WPA2 password (`WIFI` command,
+//! The setup app can rename it and give it a WPA2 password (`HOTSPOT`
+//! command,
 //! `onboard_web::wifi`); that applies from the next time it starts.
 
 use core::net::{Ipv4Addr, SocketAddrV4};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::log::{info, warn};
-use bms_console::{Reply, WifiStatus, WifiUpdate};
+use bms_console::{HotspotStatus, HotspotUpdate, Reply};
 use embassy_executor::Spawner;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
-use embassy_net::{Ipv4Cidr, Runner, Stack, StackResources, StaticConfigV4};
+use embassy_net::{Ipv4Cidr, Stack, StackResources, StaticConfigV4};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer};
 use esp_radio::wifi::AuthenticationMethodConfig;
-use esp_radio::wifi::ap::{AccessPointConfig, EventInfo};
-use esp_radio::wifi::{Config, ControllerConfig, Interface, WifiController};
-use onboard_web::wifi::WifiSettings;
+use esp_radio::wifi::Interface;
+use esp_radio::wifi::ap::AccessPointConfig;
+#[cfg(feature = "esp32c3")]
+use esp_wifi_sys_esp32c3::include as sys;
+#[cfg(feature = "esp32s3")]
+use esp_wifi_sys_esp32s3::include as sys;
+use onboard_web::wifi::HotspotSettings;
 use static_cell::StaticCell;
 
-use crate::console;
 use crate::storage::STORAGE;
-
-use crate::web;
+use crate::{console, net, web};
 
 /// The board's address on its own network.
 pub const ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 4, 1);
@@ -53,11 +56,13 @@ const IDLE_OFF: Duration = Duration::from_secs(10 * 60);
 const SOCKETS: usize = 2 + web::TASKS + 1;
 
 static ON: AtomicBool = AtomicBool::new(false);
-/// `WIFI` commands from the console, handled by [`settings_task`].
-static UPDATES: Channel<CriticalSectionRawMutex, WifiUpdate, 2> = Channel::new();
+/// Devices on the hotspot now.
+static DEVICES: AtomicU8 = AtomicU8::new(0);
+/// `HOTSPOT` commands from the console, handled by [`settings_task`].
+static UPDATES: Channel<CriticalSectionRawMutex, HotspotUpdate, 2> = Channel::new();
 
-/// The access point's MAC address (the default name comes from it).
-fn mac() -> [u8; 6] {
+/// The access point's MAC address (the names on both networks come from it).
+pub fn mac() -> [u8; 6] {
     let mac =
         esp_hal::efuse::interface_mac_address(esp_hal::efuse::InterfaceMacAddress::AccessPoint);
     let mut out = [0u8; 6];
@@ -65,19 +70,19 @@ fn mac() -> [u8; 6] {
     out
 }
 
-/// Queues a `WIFI` command; `Err` when the queue is full.
-pub fn command(update: WifiUpdate) -> Result<(), ()> {
+/// Queues a `HOTSPOT` command; `Err` when the queue is full.
+pub fn command(update: HotspotUpdate) -> Result<(), ()> {
     UPDATES.try_send(update).map_err(|_| ())
 }
 
-async fn load() -> WifiSettings {
+async fn load() -> HotspotSettings {
     match STORAGE.lock().await.as_mut() {
-        Some(s) => s.load_wifi(),
-        None => WifiSettings::default(),
+        Some(s) => s.load_hotspot(),
+        None => HotspotSettings::default(),
     }
 }
 
-/// Answers and applies `WIFI` commands (read the settings, change and save them).
+/// Answers and applies `HOTSPOT` commands (read the settings, change and save them).
 #[embassy_executor::task]
 pub async fn settings_task() {
     loop {
@@ -91,7 +96,7 @@ pub async fn settings_task() {
                 s.pass = p;
             }
             let saved = match STORAGE.lock().await.as_mut() {
-                Some(st) => st.save_wifi(&s),
+                Some(st) => st.save_hotspot(&s),
                 None => false,
             };
             if !saved {
@@ -99,7 +104,7 @@ pub async fn settings_task() {
                 continue;
             }
         }
-        console::reply(Reply::Wifi(WifiStatus {
+        console::reply(Reply::Hotspot(HotspotStatus {
             name: s.name_or_default(mac()),
             secured: s.secured(),
             custom: !s.name.is_empty(),
@@ -113,11 +118,22 @@ pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
-/// Starts the hotspot and its servers.
-pub async fn start(spawner: &Spawner, wifi: esp_hal::peripherals::WIFI<'static>) {
-    let device = Interface::access_point();
+/// The radio started or stopped the hotspot.
+pub fn set_on(on: bool) {
+    ON.store(on, Ordering::Relaxed);
+    web::choose_network();
+}
+
+/// How many devices are on the hotspot.
+pub fn devices() -> u8 {
+    DEVICES.load(Ordering::Relaxed)
+}
+
+/// Starts the hotspot's servers. Returns how the radio is to run it
+/// (`net.rs`) and its network.
+pub async fn start(spawner: &Spawner) -> (AccessPointConfig, Stack<'static>) {
     let settings = load().await;
-    let ssid = settings.name_or_default(device.mac_address());
+    let ssid = settings.name_or_default(mac());
     let auth = match settings.pass.as_str().try_into() {
         Ok(p) if settings.secured() => AuthenticationMethodConfig::Wpa2Personal(p),
         _ => AuthenticationMethodConfig::Open,
@@ -127,20 +143,12 @@ pub async fn start(spawner: &Spawner, wifi: esp_hal::peripherals::WIFI<'static>)
         .with_authentication(auth)
         // Few devices set the board up at once; fewer also saves RAM.
         .with_max_connections(4);
-    let controller = match WifiController::new(
-        wifi,
-        ControllerConfig::default().with_initial_config(Config::AccessPoint(ap)),
-    ) {
-        Ok(c) => c,
-        Err(e) => return warn!("WiFi start failed: {:?}", e),
-    };
     info!(
-        "hotspot {} ({}) up, setup page at {}",
+        "hotspot {} ({}), setup page at {}",
         ssid.as_str(),
         if settings.secured() { "WPA2" } else { "open" },
         URL
     );
-    ON.store(true, Ordering::Relaxed);
 
     let config = embassy_net::Config::ipv4_static(StaticConfigV4 {
         address: Ipv4Cidr::new(ADDRESS, 24),
@@ -148,61 +156,59 @@ pub async fn start(spawner: &Spawner, wifi: esp_hal::peripherals::WIFI<'static>)
         dns_servers: Default::default(),
     });
     static RESOURCES: StaticCell<StackResources<SOCKETS>> = StaticCell::new();
-    let seed = u64::from(esp_hal::rng::Rng::new().random()) << 32
-        | u64::from(esp_hal::rng::Rng::new().random());
-    let (stack, runner) =
-        embassy_net::new(device, config, RESOURCES.init(StackResources::new()), seed);
-
-    spawner.spawn(net_task(runner).unwrap_or_else(crate::spawn_failed));
-    spawner.spawn(ap_task(controller).unwrap_or_else(crate::spawn_failed));
+    let (stack, runner) = embassy_net::new(
+        Interface::access_point(),
+        config,
+        RESOURCES.init(StackResources::new()),
+        net::seed(),
+    );
+    spawner.spawn(net::stack_task(runner).unwrap_or_else(crate::spawn_failed));
+    spawner.spawn(devices_task().unwrap_or_else(crate::spawn_failed));
     spawner.spawn(dhcp_task(stack).unwrap_or_else(crate::spawn_failed));
     spawner.spawn(dns_task(stack).unwrap_or_else(crate::spawn_failed));
-    web::start(spawner, stack);
+    (ap, stack)
 }
 
-#[embassy_executor::task]
-async fn net_task(mut runner: Runner<'static, Interface>) -> ! {
-    runner.run().await
+/// Devices on the hotspot, as the driver counts them. Its events can't be
+/// used for this: joining the home network keeps the controller busy, and
+/// what happens meanwhile would be missed.
+fn count_devices() -> u8 {
+    let mut list = core::mem::MaybeUninit::<sys::wifi_sta_list_t>::zeroed();
+    // SAFETY: the driver only writes the list it is given, whose fields are
+    // all plain numbers; with the hotspot off it returns an error.
+    let list = unsafe {
+        if sys::esp_wifi_ap_get_sta_list(list.as_mut_ptr()) != 0 {
+            return 0;
+        }
+        list.assume_init()
+    };
+    u8::try_from(list.num).unwrap_or(0)
 }
 
 /// Tracks devices joining and leaving; switches the hotspot off when idle.
 #[embassy_executor::task]
-async fn ap_task(controller: WifiController<'static>) {
-    let mut joined: u8 = 0;
+async fn devices_task() {
+    let mut used = Instant::now();
     loop {
-        let event = controller.wait_for_access_point_connected_event_async();
-        let event = if joined == 0 {
-            match with_timeout(IDLE_OFF, event).await {
-                Ok(e) => e,
-                Err(_) => {
-                    info!(
-                        "hotspot: nobody joined for {} min, switching off",
-                        IDLE_OFF.as_secs() / 60
-                    );
-                    break;
-                }
-            }
-        } else {
-            event.await
-        };
-        match event {
-            Ok(EventInfo::Connected(_)) => {
-                joined = joined.saturating_add(1);
-                info!("hotspot: device joined ({})", joined);
-            }
-            Ok(EventInfo::Disconnected(_)) => {
-                joined = joined.saturating_sub(1);
-                info!("hotspot: device left ({})", joined);
-            }
-            Err(e) => {
-                warn!("hotspot event: {:?}", e);
-                Timer::after_secs(1).await;
-            }
+        Timer::after_millis(500).await;
+        let before = devices();
+        let now = if on() { count_devices() } else { 0 };
+        if now != before {
+            info!("hotspot: {} devices joined", now);
+            DEVICES.store(now, Ordering::Relaxed);
+            web::choose_network();
+        }
+        if now > 0 {
+            used = Instant::now();
+        } else if used.elapsed() >= IDLE_OFF {
+            break;
         }
     }
-    ON.store(false, Ordering::Relaxed);
-    // Dropping the controller stops the WiFi radio.
-    drop(controller);
+    info!(
+        "hotspot: nobody joined for {} min, switching off",
+        IDLE_OFF.as_secs() / 60
+    );
+    net::hotspot_off().await;
 }
 
 /// Hands out addresses, and names the board as DNS server and portal.
