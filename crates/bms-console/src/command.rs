@@ -6,6 +6,7 @@ use bms_ble::{Addr, BmsKind, Pin};
 use bms_core::FetUpdate;
 use bms_display::Block;
 
+use crate::alarms::AlarmsUpdate;
 use crate::codec::{
     DisplayAddr, arg, decode, encode_into, kind_str, line, parse_addr, parse_bool, parse_kind, word,
 };
@@ -60,6 +61,9 @@ pub enum Command {
     /// `PINS` alone reads which pins the features use; with arguments it
     /// changes them. A feature without pins is off.
     Pins(PinsUpdate),
+    /// `ALARMS` alone reads the alarms; with arguments it changes, silences
+    /// or tests them.
+    Alarms(AlarmsUpdate),
 }
 
 /// Changes to the Bluetooth passthrough settings; `None` keeps a setting
@@ -393,6 +397,7 @@ impl Command {
                 }
             }
             "PINS" => Self::Pins(PinsUpdate::parse(|k| arg(l, k)).ok_or(Error::BadArgument)?),
+            "ALARMS" => Self::Alarms(AlarmsUpdate::parse(l).ok_or(Error::BadArgument)?),
             _ => return Err(Error::UnknownCommand),
         })
     }
@@ -515,6 +520,10 @@ impl Command {
             Self::SetBlock(n, b) => write_block(w, *n, b),
             Self::Pins(u) => {
                 w.write_str("PINS")?;
+                u.write(w)
+            }
+            Self::Alarms(u) => {
+                w.write_str("ALARMS")?;
                 u.write(w)
             }
             Self::Link(u) => {

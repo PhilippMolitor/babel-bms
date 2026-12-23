@@ -14,6 +14,7 @@ license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 
 [workspace.dependencies]
+bms-alarms = { path = "crates/bms-alarms" }
 bms-ant = { path = "crates/bms-ant" }
 bms-ble = { path = "crates/bms-ble" }
 bms-core = { path = "crates/bms-core" }

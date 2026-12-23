@@ -44,6 +44,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+bms-alarms = { path = "../../crates/bms-alarms", features = ["defmt"] }
 bms-ant = { path = "../../crates/bms-ant", features = ["defmt"] }
 bms-ble = { path = "../../crates/bms-ble", features = ["defmt"] }
 bms-console = { path = "../../crates/bms-console", features = ["defmt"] }

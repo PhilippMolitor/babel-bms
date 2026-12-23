@@ -7,6 +7,7 @@ use bms_core::{BatteryState, DeciCelsius};
 use bms_display::Block;
 use heapless::Vec;
 
+use crate::alarms::AlarmsStatus;
 use crate::codec::{
     DisplayAddr, arg, args, decode, encode_into, kind_str, line, parse_addr, parse_bool,
     parse_kind, word,
@@ -257,6 +258,7 @@ pub enum Reply {
     /// Block `n` of the layout.
     Block(u8, Block),
     Pins(PinsStatus),
+    Alarms(AlarmsStatus),
     /// A firmware log line (after `LOG on=1`).
     Log(LogLine),
     Ok,
@@ -395,6 +397,10 @@ impl Reply {
                 p.pins.write(w)?;
                 write!(w, " restart={}", p.restart as u8)
             }
+            Self::Alarms(s) => {
+                w.write_str("ALARMS")?;
+                s.write(w)
+            }
             Self::Log(l) => {
                 write!(w, "LOG t={} lvl={} msg=", l.ms, l.level.as_str())?;
                 encode_into(w, &l.msg)
@@ -494,6 +500,7 @@ impl Reply {
                 pins: PinsUpdate::parse(|k| arg(l, k))?.apply(Pins::default()),
                 restart: parse_bool(arg(l, "restart")?)?,
             }),
+            "ALARMS" => Self::Alarms(AlarmsStatus::parse(l)?),
             "LINK" => Self::Link(LinkSettings {
                 wired: parse_via(arg(l, "via")?)?,
                 protocol: UartProtocol::parse(arg(l, "proto")?)?,
