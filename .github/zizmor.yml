@@ -2,7 +2,8 @@
 rules:
   cache-poisoning:
     ignore:
-      # Release builds restore caches, but only ci.yml on main writes the ones a tag can read.
+      # Release builds restore the tools and the Xtensa toolchain from caches, but only
+      # workflows on main write the ones a tag can read.
       - release.yml
   dependabot-cooldown:
     config:

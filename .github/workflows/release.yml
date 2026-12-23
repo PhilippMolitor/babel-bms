@@ -1,5 +1,6 @@
 # Push a tag like v0.2.0 (or v0.2.0-rc1 for a pre-release) to build every
 # board's image, publish them on a GitHub Release and refresh the web app.
+# The tag must sit on a commit of main that passed the gate (ci.yml).
 name: release
 
 on:
@@ -12,9 +13,30 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # A tag can point at any commit: build only one that is on main and passed
+  # the gate there. Waits when the gate is still running.
+  checked:
+    name: Check the commit passed the gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read # the gate's result for this commit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the gate on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/require-ci.sh
+
   # The web app for the board's `web` partition, built once for every board.
+  # No build cache in this workflow: nothing saves one a tag could read
+  # (rust-cache keys are per job), and a release is better built from scratch.
   web:
     name: Build the on-board web app
+    needs: checked
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -27,12 +49,6 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: true
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            . -> target
-            tools/web -> target
-          save-if: false
       # The site's address, for the on-board page's release list: the
       # PAGES_URL variable, else what Pages reports (custom domain included).
       - name: Find the setup site's address
@@ -62,6 +78,7 @@ jobs:
   # xtask test checks it.
   firmware:
     name: Build ${{ matrix.board }}
+    needs: checked
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -76,16 +93,22 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: true
+      # The Xtensa toolchain as the gate on main saved it (ci.yml, same key);
+      # installing it takes about 100 s per board. Read only: this workflow
+      # saves nothing.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: esp
+        with:
+          path: |
+            ~/.rustup/toolchains/esp
+            ~/.espressif
+            ~/export-esp.sh
+          key: esp-toolchain-${{ runner.os }}-${{ hashFiles('xtask/src/firmware.rs', 'mise.lock') }}
       - name: cargo xtask setup
+        if: steps.esp.outputs.cache-hit != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: cargo xtask setup
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            . -> target
-            firmware/esp32 -> target
-          save-if: false
       - name: Build the image
         env:
           # Reported to the web app, which compares it with the releases.
@@ -116,9 +139,6 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: true
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: parts
