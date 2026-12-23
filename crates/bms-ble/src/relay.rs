@@ -1,8 +1,9 @@
-//! Bluetooth passthrough ("relay"): the board, connected to the BMS as a
-//! client, also advertises a stand-in with the BMS's own service and
-//! characteristics, so a phone app keeps working while the board holds the
-//! BMS's only Bluetooth connection. The app's writes go to the BMS and the
-//! BMS's notifications come back to the app.
+//! Phone app passthrough ("relay"): while the board reads the BMS, it also
+//! advertises a stand-in with the BMS's own service and characteristics, so
+//! a phone app keeps working while the board holds the BMS's only Bluetooth
+//! connection. The app's writes go to the BMS and the BMS's answers come
+//! back to the app. A JBD BMS on the wired UART gets a stand-in as well
+//! (`bms_uart::app`): its protocol is the same there.
 //!
 //! This module holds what can be tested on the host: the settings saved in
 //! flash, the advertisement, and which traffic crosses in each direction.
@@ -67,6 +68,16 @@ pub fn address(mac: [u8; 6], kind: BmsKind) -> [u8; 6] {
     // leave the remaining bits neither all ones nor all zeros.
     a[0] = 0xC0 | (LAYOUT & 0x07) << 3 | (kind as u8 & 0x07);
     a
+}
+
+/// Answers the PIN handshake of an app that connected to the stand-in of a
+/// board with Bluetooth address `mac`; `None` for a BMS without PINs.
+///
+/// The app encrypts its PIN with the address it connected to, which is the
+/// stand-in's own ([`address`]), not the board's.
+pub fn gate(kind: BmsKind, mac: [u8; 6], pin: Option<[u8; PIN_LEN]>) -> Option<auth::Server> {
+    kind.uses_pin()
+        .then(|| auth::Server::new(address(mac, kind), pin))
 }
 
 /// Where the stand-in's PIN comes from, as the setup app shows it.
@@ -359,6 +370,26 @@ mod tests {
         assert!(!to_app(BmsKind::Jbd, true, &auth));
         assert!(to_app(BmsKind::Jk, false, &data));
         assert!(to_app(BmsKind::Ant, false, &auth));
+    }
+
+    #[test]
+    fn an_app_unlocks_with_the_address_it_connected_to() {
+        use auth::{Outcome, Step, Unlock, Verdict};
+        let mut server = gate(BmsKind::Jbd, MAC, Some(*b"246810")).unwrap();
+        let (mut app, mut out) = Unlock::start(address(MAC, BmsKind::Jbd), *b"246810");
+        let outcome = loop {
+            let Verdict::Answer(a) = server.on_write(&out, 0x5C) else {
+                panic!("not answered");
+            };
+            match app.on_reply(auth::parse(&a).unwrap()) {
+                Step::Send(f) => out = f,
+                Step::Done(o) => break o,
+                Step::Ignore => panic!("answer ignored"),
+            }
+        };
+        assert_eq!(outcome, Outcome::Unlocked);
+        assert!(server.is_open());
+        assert!(gate(BmsKind::Jk, MAC, None).is_none());
     }
 
     #[test]

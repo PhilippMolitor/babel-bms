@@ -1,13 +1,18 @@
-//! Bluetooth passthrough: a stand-in for the BMS that phone apps connect to.
+//! Phone app passthrough: a stand-in for the BMS that phone apps connect to.
 //!
-//! A BMS takes one Bluetooth connection, and the board holds it. So while
-//! the board is connected to the BMS over Bluetooth, it also advertises
-//! the BMS's own service and characteristics under its own name. An app
-//! that connects there talks to the BMS through the board: its writes go
-//! to the BMS ([`TO_BMS`], sent by the session in `session.rs`), and every
-//! notification from the BMS goes back to it ([`from_bms`]). The board
-//! keeps polling meanwhile, holding its own requests back briefly after
-//! each one from the app ([`quiet`]) so answers don't cross.
+//! A BMS takes one Bluetooth connection, and the board holds it; a BMS on
+//! the wired UART may have no Bluetooth at all. So while the board reads
+//! the BMS, it also advertises the BMS's own service and characteristics
+//! under its own name. An app that connects there talks to the BMS through
+//! the board: its writes go to the BMS ([`TO_BMS`]), and the BMS's answers
+//! go back to it ([`from_bms`]).
+//!
+//! Over Bluetooth the session in `session.rs` sends the writes, and the app
+//! gets every notification. The board keeps polling meanwhile, holding its
+//! own requests back briefly after each one from the app ([`quiet`]) so
+//! answers don't cross. Over the wire (JBD only: its UART protocol is the
+//! one its app speaks) `uart.rs` sends each request between two polls, and
+//! the app gets only the answers to its own.
 //!
 //! A JBD module can ask apps for a PIN; the stand-in asks for its own (set
 //! in the setup app, by default the one that unlocks the BMS) and answers
@@ -46,7 +51,8 @@ use crate::storage::STORAGE;
 pub type Packet = Vec<u8, 244>;
 
 /// The BMS link as the relay needs it: set while a Bluetooth session to
-/// the BMS runs (not while it is only being tried during pairing).
+/// the BMS runs (not while it is only being tried during pairing), or while
+/// a wired JBD answers.
 #[derive(Clone)]
 struct BmsLink {
     kind: BmsKind,
@@ -58,7 +64,7 @@ static LINK: Watch<CriticalSectionRawMutex, Option<BmsLink>, 1> = Watch::new();
 static UPDATES: Channel<CriticalSectionRawMutex, RelayUpdate, 2> = Channel::new();
 /// Writes from the app, for the session to send to the BMS.
 pub static TO_BMS: Channel<CriticalSectionRawMutex, Packet, 4> = Channel::new();
-/// Notifications from the BMS, for the app.
+/// The BMS's notifications or answers, for the app.
 static TO_APP: Channel<CriticalSectionRawMutex, Packet, 8> = Channel::new();
 /// An app is connected and may see the BMS's data (JBD: gave its PIN).
 static APP_OPEN: AtomicBool = AtomicBool::new(false);
@@ -81,7 +87,7 @@ fn now_ms() -> u32 {
     Instant::now().as_millis() as u32
 }
 
-/// Marks a running session to the BMS; the stand-in advertises while one
+/// Marks a running link to the BMS; the stand-in advertises while one
 /// is alive and drops its app when it ends.
 pub struct LinkUp;
 
@@ -99,14 +105,17 @@ impl Drop for LinkUp {
     }
 }
 
-/// Passes a BMS notification on to the app, if one is listening and may
-/// see it. Never blocks the session: a full queue drops the notification.
+/// Passes a BMS notification or answer on to the app, if one is listening
+/// and may see it. Never blocks the link: a full queue drops the data.
 pub fn from_bms(kind: BmsKind, data: &[u8]) {
     if !APP_OPEN.load(Ordering::Relaxed) || !relay::to_app(kind, true, data) {
         return;
     }
-    if let Ok(p) = Packet::from_slice(data) {
-        let _ = TO_APP.try_send(p);
+    // Only a wired answer can be longer than one packet.
+    for chunk in data.chunks(Packet::new().capacity()) {
+        if let Ok(p) = Packet::from_slice(chunk) {
+            let _ = TO_APP.try_send(p);
+        }
     }
 }
 
@@ -166,7 +175,7 @@ async fn own_address(stack: &'static BleStack) -> [u8; 6] {
 }
 
 /// Runs the stand-in forever: answers `RELAY`, and advertises while it is
-/// on and a Bluetooth session to the BMS runs.
+/// on and a link to the BMS is up.
 pub async fn run(stack: &'static BleStack) -> ! {
     let mac = own_address(stack).await;
     let mut settings = match STORAGE.lock().await.as_mut() {
@@ -348,7 +357,7 @@ async fn serve(
         info!("relay: app connected");
 
         // Only JBD modules have a PIN handshake to answer.
-        let mut gate = (kind == BmsKind::Jbd).then(|| Server::new(mac, pin));
+        let mut gate = relay::gate(kind, mac, pin);
         APP_OPEN.store(gate.as_ref().is_none_or(Server::is_open), Ordering::Relaxed);
         TO_APP.clear();
         let events = app_events(&conn, &notify, write_handle, &mut gate);

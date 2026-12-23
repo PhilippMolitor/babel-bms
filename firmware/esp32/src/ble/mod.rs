@@ -19,8 +19,9 @@
 //! pairing (the one given in the app), then the JBD factory PINs. The PIN
 //! that works is saved with the pairing.
 //!
-//! While a Bluetooth session to the BMS runs, the board also stands in for
-//! the BMS towards phone apps (`relay`), passing their traffic through.
+//! While the board reads the BMS over Bluetooth, or a JBD over the wire, it
+//! also stands in for the BMS towards phone apps (`relay`), passing their
+//! traffic through.
 //!
 //! The protocol parsing lives in the host-tested crates `bms-jbd`, `bms-jk`,
 //! `bms-daly`, `bms-ant` and `bms-ble`; these modules only move bytes.

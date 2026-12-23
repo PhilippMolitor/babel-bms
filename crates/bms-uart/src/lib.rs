@@ -6,6 +6,7 @@
 //!   sends [`Poller::request`], feeds what comes back to [`Poller::push`]
 //!   until it says the request is answered (or a timeout passes, then
 //!   [`Poller::timed_out`]), and reads the result from [`Poller::finish`].
+//! - [`app`]: a phone app's own requests, sent to the BMS between polls.
 //!
 //! Both protocols run at [`BAUD`] 8N1.
 //!
@@ -15,6 +16,8 @@
 //! protection: the link must go through a digital isolator (see
 //! `docs/wiring.md`).
 #![no_std]
+
+pub mod app;
 
 use bms_core::{BatteryState, FetUpdate, MAX_CELLS};
 use bms_daly::a5::{self, DataId};
