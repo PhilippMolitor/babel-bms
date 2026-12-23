@@ -46,6 +46,7 @@ bms-ble = { path = "../../crates/bms-ble", features = ["defmt"] }
 bms-console = { path = "../../crates/bms-console", features = ["defmt"] }
 bms-core = { path = "../../crates/bms-core", features = ["defmt"] }
 bms-daly = { path = "../../crates/bms-daly", features = ["defmt"] }
+bms-display = { path = "../../crates/bms-display", features = ["defmt"] }
 bms-jbd = { path = "../../crates/bms-jbd", features = ["defmt"] }
 bms-jk = { path = "../../crates/bms-jk", features = ["defmt"] }
 bms-uart = { path = "../../crates/bms-uart", features = ["defmt"] }

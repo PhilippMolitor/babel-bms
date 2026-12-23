@@ -2,8 +2,8 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, DisplayAddr, HidStatus, HidUpdate, LinkSettings, LinkUpdate,
-    LogLine, RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
+    CanStatus, CanUpdate, Command, DisplayAddr, DisplayUpdate, HidStatus, HidUpdate, LinkSettings,
+    LinkUpdate, LogLine, RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -11,6 +11,7 @@ use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 
 use crate::board::{BOARD, js_err, make_link, send};
+use crate::screen::Screen;
 use crate::usb;
 use crate::view::{kind_label, pair_error};
 
@@ -67,6 +68,8 @@ pub(crate) struct Ui {
     pub(crate) hid: RwSignal<Option<HidStatus>>,
     /// The Bluetooth passthrough; `None` from firmware without it.
     pub(crate) relay: RwSignal<Option<RelayStatus>>,
+    /// The board's display and its layout.
+    pub(crate) screen: Screen,
     pub(crate) error: RwSignal<String>,
     /// Protocol lines and installer output, for the log tab's messages
     /// (without `LOG` lines).
@@ -115,6 +118,7 @@ impl Ui {
                 logs,
                 hid,
                 relay,
+                display,
             } => {
                 // Boards without the USB battery (ESP32-C3) answer `HID`
                 // with an error; don't ask them.
@@ -123,6 +127,9 @@ impl Ui {
                 }
                 if relay {
                     send(Command::Relay(RelayUpdate::default()));
+                }
+                if display {
+                    send(Command::Display(DisplayUpdate::default()));
                 }
                 if logs {
                     // The board sends the lines it kept first: start afresh.
@@ -165,9 +172,13 @@ impl Ui {
             Reply::Link(l) => self.link.set(Some(l)),
             Reply::Hid(h) => self.hid.set(Some(h)),
             Reply::Relay(r) => self.relay.set(Some(r)),
+            Reply::Display(d) => self.screen.on_display(d),
+            Reply::Layout(l) => self.screen.on_layout(&l),
+            Reply::Block(n, b) => self.screen.on_block(n, b),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
+                self.screen.on_error();
                 self.error.set(format!("The board says: {m}"));
             }
         }
@@ -188,6 +199,7 @@ impl Ui {
             ui.link.set(None);
             ui.hid.set(None);
             ui.relay.set(None);
+            ui.screen.clear();
             ui.scanning.set(false);
         });
         let board = make_link(

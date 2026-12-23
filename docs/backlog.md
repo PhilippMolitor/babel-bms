@@ -16,6 +16,10 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 
 - **CTL-1 Balancer switch for JBD, ANT and Daly (M).** The setup app's balancing switch shows only for JK, the one BMS here that reports its balancer switch and takes a plain write for it (register `0x1F`, state in the settings frame). JBD keeps it in the function configuration register (`0x2D`), written only in factory mode, which some firmware answers by dropping the FETs. ANT's "balancer" write (`0x000D`/`0x000E`) reads back only as balancing being active, so the app couldn't tell the switch from the balancer being idle. Daly's protocols here have no known balancer write. Each needs captures from a real BMS first.
 
+## Display
+
+- **DISP-1 Pins for the display (S).** `firmware/esp32/src/display.rs` drives SPI and I²C displays, but its `pins()` returns nothing: which pin does what comes from the setup app's pin settings, which are designed separately. Fill it from them.
+
 ## Computer (USB HID)
 
 - **HID-2 Accessory battery on macOS (M).** macOS types a HID power device whose top-level usage is `0x84:0x06` Peripheral Device as an accessory battery, not a UPS: no "on UPS power" alert, and no UPS shutdown either (which Macs with their own battery skip anyway). Windows' `hidbatt` only takes the UPS collection, so this would be a second descriptor behind a setting. Check how macOS shows it before offering it.

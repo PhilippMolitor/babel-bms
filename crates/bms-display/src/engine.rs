@@ -94,6 +94,11 @@ impl Engine {
         self.changed();
     }
 
+    /// Has the whole screen drawn again, for a display that lost its picture.
+    pub fn redraw(&mut self) {
+        self.all_dirty = true;
+    }
+
     pub fn set_theme(&mut self, theme: Theme) {
         self.layout.theme = theme;
         self.changed();

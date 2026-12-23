@@ -4,9 +4,10 @@
 //! Reads a JBD, JK, Daly or ANT BMS over Bluetooth (or a JBD or older Daly
 //! BMS over a wired, isolated UART: `uart.rs`) and
 //! - presents it to the computer as a USB HID Power Device (battery; the
-//!   ESP32-S3 only, the ESP32-C3 has no USB device controller), and
+//!   ESP32-S3 only, the ESP32-C3 has no USB device controller),
 //! - emulates a VESC BMS on the CAN bus for VESC motor controllers
-//!   (TWAI + SN65HVD230 transceiver, `can.rs`).
+//!   (TWAI + SN65HVD230 transceiver, `can.rs`), and
+//! - shows it on a small OLED or LCD, if one is set up (`display.rs`).
 //!
 //! Plug and play: on first start the board scans for BMSes, picks the
 //! closest one it recognises, checks that it answers, and remembers it in flash. Later
@@ -47,6 +48,7 @@ mod board;
 mod boot;
 mod can;
 mod console;
+mod display;
 mod fet;
 #[cfg(feature = "esp32s3")]
 mod hid;
@@ -158,6 +160,13 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(ble::ble_task(controller).unwrap_or_else(spawn_failed));
     spawner.spawn(uart::uart_task(p.UART1, p.GPIO6, p.GPIO7).unwrap_or_else(spawn_failed));
     spawner.spawn(can::can_task(p.TWAI0, p.GPIO4, p.GPIO5).unwrap_or_else(spawn_failed));
+    let wires = display::Peripherals {
+        spi: p.SPI2,
+        dma: p.DMA_CH0,
+        i2c: p.I2C0,
+        ledc: p.LEDC,
+    };
+    spawner.spawn(display::display_task(wires).unwrap_or_else(spawn_failed));
     spawner.spawn(boot_counter_task(hotspot).unwrap_or_else(spawn_failed));
     spawner.spawn(wifi::settings_task().unwrap_or_else(spawn_failed));
     if hotspot {

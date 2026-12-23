@@ -371,6 +371,10 @@ impl App {
             | Command::Link(_)
             | Command::Hid(_)
             | Command::Fet(_)
+            | Command::Display(_)
+            | Command::Layout(_)
+            | Command::ReadBlock(_)
+            | Command::SetBlock(..)
             | Command::Relay(_) => {}
         }
     }

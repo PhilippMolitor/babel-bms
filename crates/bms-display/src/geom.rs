@@ -71,6 +71,16 @@ impl Rect {
         )
     }
 
+    /// Cut into strips of at most `rows` rows, from the top.
+    pub fn bands(self, rows: i32) -> impl Iterator<Item = Rect> {
+        let mut rest = self;
+        core::iter::from_fn(move || {
+            let (band, below) = rest.split_top(rows.max(1));
+            rest = below;
+            (!band.is_empty()).then_some(band)
+        })
+    }
+
     /// Splits off the left `w` pixels: `(left, rest)`.
     pub fn split_left(&self, w: i32) -> (Rect, Rect) {
         let w = w.clamp(0, self.w.max(0));
@@ -82,5 +92,23 @@ impl Rect {
                 ..*self
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bands_cover_every_row_once() {
+        let mut y = 5;
+        for b in Rect::new(3, 5, 10, 33).bands(14) {
+            assert_eq!((b.x, b.y, b.w), (3, y, 10));
+            y = b.bottom();
+        }
+        assert_eq!(y, 38);
+        assert_eq!(Rect::new(0, 0, 0, 9).bands(4).count(), 0);
+        // A buffer smaller than a row still ends.
+        assert_eq!(Rect::new(0, 0, 9, 3).bands(0).count(), 3);
     }
 }

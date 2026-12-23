@@ -1,5 +1,5 @@
 //! The settings under the battery panel, one tab each: the BMS link, the
-//! battery the computer sees, the VESC link, the hotspot, firmware and the
+//! battery the computer sees, the VESC link, the display, the hotspot, firmware and the
 //! log (the firmware's own log and the raw board messages).
 //!
 //! Every panel stays mounted and hidden tabs are only `hidden`, so a draft
@@ -10,6 +10,7 @@ use wasm_bindgen::JsCast;
 
 use crate::can::CanPanel;
 use crate::computer::ComputerPanel;
+use crate::display::DisplayPanel;
 use crate::firmware::{Firmware, Index};
 use crate::link::LinkPanel;
 use crate::logs::LogPanel;
@@ -23,16 +24,18 @@ pub(crate) enum Tab {
     Bms,
     Computer,
     Vesc,
+    Display,
     Wifi,
     Firmware,
     Log,
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [
+    const ALL: [Tab; 7] = [
         Tab::Bms,
         Tab::Computer,
         Tab::Vesc,
+        Tab::Display,
         Tab::Wifi,
         Tab::Firmware,
         Tab::Log,
@@ -43,6 +46,7 @@ impl Tab {
             Tab::Bms => "BMS",
             Tab::Computer => "Computer",
             Tab::Vesc => "VESC",
+            Tab::Display => "Display",
             Tab::Wifi => "WiFi",
             Tab::Firmware => "Firmware",
             Tab::Log => "Log",
@@ -54,6 +58,7 @@ impl Tab {
             Tab::Bms => "link",
             Tab::Computer => "laptop",
             Tab::Vesc => "bus",
+            Tab::Display => "screen",
             Tab::Wifi => "wifi",
             Tab::Firmware => "download",
             Tab::Log => "terminal",
@@ -65,6 +70,7 @@ impl Tab {
             Tab::Bms => "bms",
             Tab::Computer => "computer",
             Tab::Vesc => "vesc",
+            Tab::Display => "display",
             Tab::Wifi => "wifi",
             Tab::Firmware => "firmware",
             Tab::Log => "log",
@@ -73,16 +79,18 @@ impl Tab {
 }
 
 /// The tabs there is something to show in. Board settings need a board;
-/// the computer tab a board that has the battery setting (it answered `HID`);
+/// the computer and display tabs a board that has those settings (it answered
+/// `HID` or `DISP`);
 /// firmware is always there, since installing it is how an old or silent
 /// board gets fixed; the log shows with a board or once there are lines
 /// (and stays after a disconnect: the last lines may say why).
-pub(crate) fn tabs(connected: bool, hid: bool, log: bool) -> Vec<Tab> {
+pub(crate) fn tabs(connected: bool, hid: bool, display: bool, log: bool) -> Vec<Tab> {
     Tab::ALL
         .into_iter()
         .filter(|t| match t {
             Tab::Bms | Tab::Vesc | Tab::Wifi => connected,
             Tab::Computer => connected && hid,
+            Tab::Display => connected && display,
             Tab::Firmware => true,
             Tab::Log => log,
         })
@@ -129,7 +137,8 @@ pub(crate) fn Settings(
     let connected = move || matches!(ui.conn.get(), Conn::Connected { .. });
     let log = move || connected() || !ui.logs.with(Vec::is_empty) || !ui.log.with(Vec::is_empty);
     let hid = move || ui.hid.with(Option::is_some);
-    let list = Memo::new(move |_| tabs(connected(), hid(), log()));
+    let display = move || ui.screen.status.with(Option::is_some);
+    let list = Memo::new(move |_| tabs(connected(), hid(), display(), log()));
     let active = Memo::new(move |_| list.with(|l| shown(picked.get(), l)));
 
     let keydown = move |ev: leptos::ev::KeyboardEvent| {
@@ -194,6 +203,7 @@ pub(crate) fn Settings(
                 }.into_any())}
                 {panel(Tab::Computer, view! { <ComputerPanel ui=ui /> }.into_any())}
                 {panel(Tab::Vesc, view! { <CanPanel ui=ui /> }.into_any())}
+                {panel(Tab::Display, view! { <DisplayPanel ui=ui /> }.into_any())}
                 {panel(Tab::Wifi, view! { <crate::onboard::Hotspot ui=ui /> }.into_any())}
             </Show>
             {panel(Tab::Firmware, view! {
@@ -216,32 +226,35 @@ mod tests {
 
     #[test]
     fn offers_board_tabs_only_with_a_board() {
-        assert_eq!(tabs(false, false, false), [Tab::Firmware]);
-        assert_eq!(tabs(false, true, true), [Tab::Firmware, Tab::Log]);
+        assert_eq!(tabs(false, false, false, false), [Tab::Firmware]);
+        assert_eq!(tabs(false, true, true, true), [Tab::Firmware, Tab::Log]);
         assert_eq!(
-            tabs(true, true, false),
+            tabs(true, true, false, false),
             [Tab::Bms, Tab::Computer, Tab::Vesc, Tab::Wifi, Tab::Firmware]
         );
-        assert_eq!(tabs(true, true, true), Tab::ALL);
+        assert_eq!(tabs(true, true, true, true), Tab::ALL);
     }
 
     #[test]
     fn hides_the_computer_tab_without_the_setting() {
         // Older firmware, or a board without a USB battery.
-        assert!(!tabs(true, false, true).contains(&Tab::Computer));
+        assert!(!tabs(true, false, true, true).contains(&Tab::Computer));
     }
 
     #[test]
     fn falls_back_to_the_first_tab_when_the_picked_one_goes() {
-        assert_eq!(shown(Tab::Vesc, &tabs(true, true, false)), Tab::Vesc);
+        assert_eq!(shown(Tab::Vesc, &tabs(true, true, false, false)), Tab::Vesc);
         // The board went away while its VESC tab was open.
-        assert_eq!(shown(Tab::Vesc, &tabs(false, false, true)), Tab::Firmware);
+        assert_eq!(
+            shown(Tab::Vesc, &tabs(false, false, false, true)),
+            Tab::Firmware
+        );
         assert_eq!(shown(Tab::Log, &[]), Tab::Firmware);
     }
 
     #[test]
     fn arrow_keys_wrap_around() {
-        let t = tabs(true, true, true);
+        let t = tabs(true, true, true, true);
         assert_eq!(step(&t, Tab::Bms, "ArrowRight"), Some(Tab::Computer));
         assert_eq!(step(&t, Tab::Log, "ArrowRight"), Some(Tab::Bms));
         assert_eq!(step(&t, Tab::Bms, "ArrowLeft"), Some(Tab::Log));

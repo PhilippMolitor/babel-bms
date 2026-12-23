@@ -78,6 +78,7 @@ pub(crate) fn state_tone(s: LinkState) -> Tone {
 pub(crate) fn icon(name: &'static str) -> impl IntoView {
     let d = match name {
         "laptop" => "M4 5h16a1 1 0 0 1 1 1v10H3V6a1 1 0 0 1 1-1zM1 20h22",
+        "screen" => "M3 5h18v12H3zM8 21h8M12 17v4",
         "plug" => "M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8z",
         "bluetooth" => "m7 7 10 10-5 5V2l5 5L7 17",
         "battery" => {

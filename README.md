@@ -3,6 +3,7 @@
 BabelBMS turns a small ESP32-S3 or ESP32-C3 board into a translator for your battery's BMS. It reads the BMS over Bluetooth (or, for JBD and older Daly boards, over a wired and isolated UART) and passes what it learns on:
 
 - **To your computer.** Plug the board in over USB and Windows shows the pack as a system battery, macOS and Linux (after a one-time UPower setup) as a UPS, with percentage, charging state, low-battery warnings and automatic shutdown. You choose when the computer is told it runs on the pack, or switch the battery off.
+- **To a small display.** A monochrome OLED or a color LCD on the board shows charge, voltage, current, graphs and more, in a layout you arrange in the setup app.
 - **To a VESC motor controller.** Wire it to the CAN bus and the VESC sees a VESC BMS, with cell voltages, current, temperatures and charge, and can limit current by them.
 
 There is nothing to configure by hand. The board finds your BMS, pairs once and remembers it. Cell count, capacity and temperature sensors come from the BMS itself.
@@ -21,6 +22,7 @@ There is nothing to configure by hand. The board finds your BMS, pairs once and 
   - **Daly** smart BMS with its Bluetooth module,
   - **ANT** BMS from 2021 on (shows up as `ANT-BLE…`).
 - Or, without Bluetooth: a **JBD** or older **Daly** BMS on its UART port, wired through a **digital isolator** (ADuM1201 or similar). The BMS's UART ground is the pack's B−: a direct wire defeats its protection when the computer runs from the same pack. See [wiring](docs/wiring.md#wired-uart-to-the-bms-optional).
+- For a display (optional): a small OLED or color LCD, see [the list](docs/wiring.md#display-optional).
 - For a VESC: an **SN65HVD230** CAN transceiver board. See [wiring](docs/wiring.md).
 
 ## Get started
@@ -41,6 +43,7 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 - watch live data: charge, voltage, current, every cell and every temperature,
 - switch charging and discharging off and on (JBD, JK, Daly and ANT, over Bluetooth or UART). Discharging off cuts the pack's output, the computer's power too if the pack runs it, so the app asks first,
 - switch the BMS's balancing off and on (JK),
+- choose a display and arrange what it shows: drag numbers, bars, gauges and graphs around on a pixel-exact preview, and set their size, colors, decimals, smoothing and update rate,
 - set up VESC CAN (node ID, speed, update rate) and see whether the VESC answers,
 - update the firmware. Your settings are kept.
 

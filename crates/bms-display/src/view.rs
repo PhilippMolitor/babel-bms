@@ -110,6 +110,8 @@ impl View<'_> {
     /// The block's color for its present value.
     pub fn color(&self) -> Rgb {
         match self.value {
+            // Its stops are cell voltages, its number is their spread.
+            Some(_) if self.block.kind == Kind::Cells => self.palette.ink(self.block.ink),
             Some(v) => self.color_of(v),
             None => self.palette.dim,
         }
@@ -121,6 +123,9 @@ impl View<'_> {
         let Some(v) = self.level() else {
             return Ink::Dim;
         };
+        if b.kind == Kind::Cells {
+            return b.ink;
+        }
         let passed = b.stops.iter().take_while(|s| s.from <= v);
         passed.last().map_or(b.ink, |s| s.ink)
     }
@@ -304,6 +309,36 @@ mod tests {
         let c = colors(true, [0, 20_000, 35_000, 90_000]);
         assert_eq!([c[0], c[1], c[3]], [p.bad, p.warn, p.good]);
         assert!(c[2] != p.warn && c[2] != p.good);
+    }
+
+    /// A cell block's stops are cell voltages: its spread must not be
+    /// measured by them.
+    #[test]
+    fn cell_stops_dont_color_the_spread() {
+        let block = Block {
+            kind: Kind::Cells,
+            stops: [Stop {
+                from: 3_500,
+                ink: Ink::Bad,
+            }]
+            .into_iter()
+            .collect(),
+            ..Block::default()
+        };
+        let theme = Theme::default();
+        let palette = theme.palette();
+        let v = View {
+            block: &block,
+            rect: Rect::default(),
+            value: Some(8_000),
+            state: None,
+            history: None,
+            theme: &theme,
+            palette: &palette,
+        };
+        assert_eq!(v.ink(), Ink::Text);
+        assert_eq!(v.color(), palette.text);
+        assert_eq!(v.color_of(3_600), palette.bad);
     }
 
     #[test]

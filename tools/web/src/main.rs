@@ -17,11 +17,15 @@
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
 //! `settings` (the tabs under the battery panel), `usb` (the USB IDs the
 //! port picker lists), and one per panel: `live`,
-//! `link`, `pairing`, `can`, `firmware`, `onboard`, `logs` (the log tab).
+//! `link`, `pairing`, `can`, `firmware`, `onboard`, `logs` (the log tab),
+//! `display` (with `editor`, the layout editor, and `screen`, which keeps the
+//! layout in step with the board).
 
 mod board;
 mod can;
 mod computer;
+mod display;
+mod editor;
 mod fets;
 mod firmware;
 mod link;
@@ -30,6 +34,7 @@ mod logs;
 mod onboard;
 mod pairing;
 mod relay;
+mod screen;
 mod settings;
 mod state;
 mod usb;
@@ -41,6 +46,7 @@ use leptos::task::spawn_local;
 use crate::board::{BOARD, fetch_bytes, onboard_info, serial_available};
 use crate::firmware::{Index, index_url};
 use crate::live::LiveData;
+use crate::screen::Screen;
 use crate::settings::Settings;
 use crate::state::{Conn, PairUi, Ui};
 use crate::view::{github_mark, icon, logo};
@@ -67,6 +73,7 @@ fn App() -> impl IntoView {
         link: RwSignal::new(None),
         hid: RwSignal::new(None),
         relay: RwSignal::new(None),
+        screen: Screen::new(),
         restarting: RwSignal::new(false),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),
