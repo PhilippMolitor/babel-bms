@@ -153,6 +153,25 @@ pub(crate) fn Settings(
     poll_can(ui);
     let active = Memo::new(move |_| list.with(|l| shown(picked.get(), l)));
 
+    // With many tabs the row scrolls sideways: the one shown stays in view.
+    Effect::new(move || {
+        let id = format!("tab-{}", active.get().id());
+        let (Some(tab), Some(row)) = (
+            document()
+                .get_element_by_id(&id)
+                .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()),
+            document().query_selector(".tabs").ok().flatten(),
+        ) else {
+            return;
+        };
+        let (left, right) = (tab.offset_left(), tab.offset_left() + tab.offset_width());
+        if left < row.scroll_left() {
+            row.set_scroll_left(left);
+        } else if right > row.scroll_left() + row.client_width() {
+            row.set_scroll_left(right - row.client_width());
+        }
+    });
+
     let keydown = move |ev: leptos::ev::KeyboardEvent| {
         let Some(to) = list.with(|l| step(l, active.get_untracked(), &ev.key())) else {
             return;

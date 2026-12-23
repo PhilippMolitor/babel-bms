@@ -6,7 +6,7 @@ use bms_ble::relay::{MAX_NAME, PinSource, valid_name, valid_pin};
 use bms_console::{Command, LinkSettings, RelayStatus, RelayUpdate, UartProtocol};
 use leptos::prelude::*;
 
-use crate::setup::{Actions, Ctx, Info};
+use crate::setup::{Actions, Ctx, Info, Power};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
 
@@ -81,7 +81,26 @@ pub(crate) fn relay_info(ui: Ui) -> Info {
             };
             Info::On(tone, describe(&r, kind))
         }
-        _ => Info::Off("Lets the app reach the BMS through the board.".into()),
+        _ => Info::Off("Lets the BMS's own phone app reach it through the board.".into()),
+    }
+}
+
+pub(crate) fn relay_power(ctx: Ctx) -> Power {
+    let ui = ctx.ui;
+    let set = move |enabled: bool| {
+        let update = RelayUpdate {
+            enabled: Some(enabled),
+            ..Default::default()
+        };
+        ctx.flip(ui.change(Command::Relay(update), move |ui| {
+            ui.relay
+                .with_untracked(|r| r.as_ref().is_some_and(|r| r.enabled == enabled))
+        }));
+    };
+    Power {
+        first: Signal::stored(None),
+        on: Callback::new(move |()| set(true)),
+        off: Callback::new(move |()| set(false)),
     }
 }
 
@@ -98,6 +117,11 @@ pub(crate) fn RelayForm(ctx: Ctx) -> impl IntoView {
     let wired = move || ui.link.with(|l| l.is_some_and(|l| l.wired));
     let own_pin = move || ui.relay.get().is_some_and(|r| r.pin == PinSource::Own);
     let problem = move || check(name.get().trim(), pin.get().trim());
+    let changed = move || {
+        let board = ui.relay.get().filter(|r| r.custom);
+        let board = board.map(|r| r.name.to_string()).unwrap_or_default();
+        name.get().trim() != board || !pin.get().trim().is_empty()
+    };
 
     let update = move |u: RelayUpdate| {
         let before = ui.answers.get_untracked();
@@ -112,7 +136,7 @@ pub(crate) fn RelayForm(ctx: Ctx) -> impl IntoView {
             return;
         }
         update(RelayUpdate {
-            enabled: Some(true),
+            enabled: None,
             name: n.as_str().try_into().ok(),
             pin: if p.is_empty() {
                 None
@@ -120,12 +144,6 @@ pub(crate) fn RelayForm(ctx: Ctx) -> impl IntoView {
                 p.as_str().try_into().ok()
             },
         });
-    };
-    let turn_off = move |()| {
-        update(RelayUpdate {
-            enabled: Some(false),
-            ..Default::default()
-        })
     };
     let clear_pin = move |_| {
         update(RelayUpdate {
@@ -185,8 +203,8 @@ pub(crate) fn RelayForm(ctx: Ctx) -> impl IntoView {
             ctx=ctx
             on=on
             ready=Signal::derive(move || problem().is_none())
+            changed=Signal::derive(changed)
             save=save
-            off=turn_off
         />
     }
 }

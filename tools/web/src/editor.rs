@@ -77,7 +77,10 @@ fn block_label(b: &Block) -> String {
     } else {
         ""
     };
-    format!("{} {what}", kind_label(b.kind)).trim_end().into()
+    match what {
+        "" => kind_label(b.kind).into(),
+        what => format!("{}: {what}", kind_label(b.kind)),
+    }
 }
 
 /// The metric a block's colors and scale go by.
@@ -473,7 +476,7 @@ pub(crate) fn Editor(ui: Ui) -> impl IntoView {
             .with(|l| l.as_ref().map_or(0, |l| l.blocks.len()))
     });
 
-    let tool = move |action: LayoutAction, label: &'static str, disabled: Signal<bool>| {
+    let load = move |action: LayoutAction, label: &'static str, disabled: Signal<bool>| {
         view! {
             <button
                 class="btn quiet"
@@ -487,48 +490,53 @@ pub(crate) fn Editor(ui: Ui) -> impl IntoView {
     let full = move || count.get() >= MAX_BLOCKS;
 
     view! {
-        <div class="osd-bar">
-            <div class="segmented" role="group" aria-label="Values in the preview">
-                <button class="segment" type="button" aria-pressed=move || (!live.get()).to_string() on:click=move |_| live.set(false)>"Sample ride"</button>
-                <button class="segment" type="button" aria-pressed=move || live.get().to_string() on:click=move |_| live.set(true)>"Your BMS"</button>
+        // One tool, top to bottom: what to add, the picture, what to keep.
+        <div class="osd-editor">
+            <div class="osd-bar">
+                <div class="osd-tools" role="group" aria-label="Add a block">
+                    <span class="osd-caption">"Add"</span>
+                    {Kind::ALL.map(|k| view! {
+                        <button
+                            class="btn"
+                            type="button"
+                            disabled=full
+                            aria-label=format!("Add: {}", kind_label(k))
+                            on:click=move |_| picked.add(|l, grid| Some(new_block(k, l, grid)))
+                        >{icon(kind_icon(k))}{kind_label(k)}</button>
+                    }).collect_view()}
+                </div>
+                <div class="osd-tools">
+                    {icon_button("undo", "Undo", Signal::derive(move || picked.past.with(|p| p.undo.is_empty())), move || picked.step(true))}
+                    {icon_button("redo", "Redo", Signal::derive(move || picked.past.with(|p| p.redo.is_empty())), move || picked.step(false))}
+                </div>
             </div>
-            <div class="osd-tools">
-                {icon_button("undo", "Undo", Signal::derive(move || picked.past.with(|p| p.undo.is_empty())), move || picked.step(true))}
-                {icon_button("redo", "Redo", Signal::derive(move || picked.past.with(|p| p.redo.is_empty())), move || picked.step(false))}
-            </div>
-        </div>
-        <div class="osd-add" role="group" aria-label="Add a block">
-            <span class="osd-caption">{icon("plus")}"Add"</span>
-            {Kind::ALL.map(|k| view! {
-                <button
-                    class="btn"
-                    type="button"
-                    disabled=full
-                    aria-label=format!("Add: {}", kind_label(k))
-                    on:click=move |_| picked.add(|l, grid| Some(new_block(k, l, grid)))
-                >{icon(kind_icon(k))}{kind_label(k)}</button>
-            }).collect_view()}
             {move || full().then(|| view! {
-                <p class="hint">{format!("This layout has {MAX_BLOCKS} blocks, the most it can have. Delete one to add another.")}</p>
+                <p class="status warn">{icon("info")}<span>{format!("This layout has {MAX_BLOCKS} blocks, the most it can have. Delete one to add another.")}</span></p>
             })}
-        </div>
-
-        <Preview ui=ui picked=picked live=live count=count />
-        <BlockTools picked=picked />
-        {move || Some(picked.note.get()).filter(|n| !n.is_empty()).map(|n| view! {
-            <p class="status warn">{icon("alert")}{n}</p>
-        })}
-
-        <div class="actions">
-            <button
-                class="btn primary"
-                type="button"
-                disabled=move || saved.get()
-                on:click=move |_| screen.save()
-            >"Save layout"</button>
-            {tool(LayoutAction::Revert, "Back to the saved layout", saved)}
-            {tool(LayoutAction::Default, "Use the default layout", Signal::derive(|| false))}
-            {move || (!saved.get()).then(|| view! { <span class="unsaved">"Not saved yet: a restart brings the old layout back"</span> })}
+            <Preview ui=ui picked=picked live=live count=count />
+            {move || Some(picked.note.get()).filter(|n| !n.is_empty()).map(|n| view! {
+                <p class="status warn">{icon("alert")}<span>{n}</span></p>
+            })}
+            <div class="osd-bar">
+                <div class="osd-tools">
+                    <span class="osd-caption">"Values"</span>
+                    <div class="segmented" role="group" aria-label="Values in the preview">
+                        <button class="segment" type="button" aria-pressed=move || (!live.get()).to_string() on:click=move |_| live.set(false)>"Sample ride"</button>
+                        <button class="segment" type="button" aria-pressed=move || live.get().to_string() on:click=move |_| live.set(true)>"Your BMS"</button>
+                    </div>
+                </div>
+                <div class="osd-tools">
+                    {move || (!saved.get()).then(|| view! { <span class="unsaved">"Not saved yet. A restart brings the old layout back."</span> })}
+                    {load(LayoutAction::Default, "Start from the default", Signal::derive(|| false))}
+                    {load(LayoutAction::Revert, "Discard changes", saved)}
+                    <button
+                        class="btn primary"
+                        type="button"
+                        disabled=move || saved.get()
+                        on:click=move |_| screen.save()
+                    >"Save"</button>
+                </div>
+            </div>
         </div>
 
         <div class="osd-settings">
@@ -552,11 +560,9 @@ fn icon_button(
     .into_any()
 }
 
-/// What can be done with the block picked. Always there, so that it is found
-/// before a block is picked and nothing jumps when one is.
+/// Moving and sizing the picked block without dragging it.
 #[component]
 fn BlockTools(picked: Picked) -> impl IntoView {
-    let none = Memo::new(move |_| picked.get(|_| ()).is_none());
     let nudge = move |name, label, grow, dx, dy| {
         let stuck = Signal::derive(move || !picked.can_nudge(grow, dx, dy));
         icon_button(name, label, stuck, move || picked.nudge(grow, dx, dy))
@@ -565,10 +571,7 @@ fn BlockTools(picked: Picked) -> impl IntoView {
         view! { <output class="num">{move || picked.get(get).map_or("–".into(), |v| v.to_string())}</output> }
     };
     view! {
-        <div class="osd-block-tools" role="group" aria-label="The picked block">
-            <p class="osd-name" aria-live="polite">
-                {move || picked.get(block_label).unwrap_or_else(|| "Pick a block above to change it".into())}
-            </p>
+        <div class="osd-place" role="group" aria-label="Place on the grid">
             <div class="osd-tools">
                 <span class="osd-caption">"Move"</span>
                 {nudge("left", "Move left", false, -1, 0)}
@@ -588,17 +591,10 @@ fn BlockTools(picked: Picked) -> impl IntoView {
                 {size(|b| b.h)}
                 {nudge("plus", "Taller", true, 0, 1)}
             </div>
-            <div class="osd-tools">
-                <button class="btn" type="button" disabled=move || none.get()
-                    on:click=move |_| picked.duplicate()>{icon("copy")}"Duplicate"</button>
-                <button class="btn osd-delete" type="button" disabled=move || none.get()
-                    on:click=move |_| picked.remove()>{icon("trash")}"Delete"</button>
-            </div>
         </div>
     }
 }
 
-/// The display with its blocks to grab.
 #[component]
 fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> impl IntoView {
     let screen = ui.screen;
@@ -783,7 +779,8 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
     };
 
     view! {
-        <div class="osd" style=frame_style on:pointerdown=move |_| picked.at.set(None)>
+        <div class="osd-stage" on:pointerdown=move |_| picked.at.set(None)>
+        <div class="osd" style=frame_style>
             <canvas
                 node_ref=canvas
                 class:round=round
@@ -819,7 +816,7 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
                 </div>
             </For>
         </div>
-        <p class="hint osd-hint">"Drag a block to move it, or its corner to resize it. The buttons below do the same."</p>
+        </div>
     }
 }
 
@@ -838,18 +835,30 @@ fn Inspector(picked: Picked) -> impl IntoView {
             })
         })
     };
+    let none = Memo::new(move |_| picked.at.get().is_none());
     view! {
         <div class="osd-group">
             <h3>"Block"</h3>
-            <label class="field">
-                <span class="sr-only">"Which block"</span>
-                <select on:change=move |ev| picked.at.set(event_target_value(&ev).parse().ok())>
-                    <option value="" selected=move || picked.at.get().is_none()>"Pick a block to change it"</option>
+            <div class="osd-pick">
+                <select aria-label="Which block" on:change=move |ev| picked.at.set(event_target_value(&ev).parse().ok())>
+                    <option value="" selected=move || none.get()>"None picked"</option>
                     {move || blocks().into_iter().map(|(i, name)| view! {
                         <option value=i.to_string() selected=move || picked.at.get() == Some(i)>{format!("{}. {name}", i + 1)}</option>
                     }).collect_view()}
                 </select>
-            </label>
+                <button class="btn" type="button" disabled=move || none.get()
+                    on:click=move |_| picked.duplicate()>{icon("copy")}"Duplicate"</button>
+                <button class="btn osd-delete" type="button" disabled=move || none.get()
+                    on:click=move |_| picked.remove()>{icon("trash")}"Delete"</button>
+            </div>
+            <Show
+                when=move || !none.get()
+                fallback=|| view! {
+                    <p class="hint">"Pick a block in the picture or in the list to change it. Drag it to move it, or its corner to resize it."</p>
+                }
+            >
+                <BlockTools picked=picked />
+            </Show>
             {move || shape.get().map(|(kind, metric, stops, ranged)| {
                 fields(picked, kind, metric, stops, ranged, color.get())
             })}
@@ -1338,27 +1347,11 @@ fn fields(
             }
         });
 
-    let cell = |get: fn(&mut Block) -> &mut u8| {
-        move |b: &mut Block, s: &str| match s.parse() {
-            Ok(v) => {
-                *get(b) = v;
-                true
-            }
-            Err(_) => false,
-        }
-    };
     view! {
         <div class="fields">{main}</div>
         <div class="osd-switches">{switches}</div>
         {scale}
         {colors}
-        <h4>"Place on the grid"</h4>
-        <div class="fields osd-place">
-            {number(picked, "Column", "", "1", |b| b.x.to_string(), cell(|b| &mut b.x))}
-            {number(picked, "Row", "", "1", |b| b.y.to_string(), cell(|b| &mut b.y))}
-            {number(picked, "Width", "", "1", |b| b.w.to_string(), cell(|b| &mut b.w))}
-            {number(picked, "Height", "", "1", |b| b.h.to_string(), cell(|b| &mut b.h))}
-        </div>
     }
     .into_any()
 }

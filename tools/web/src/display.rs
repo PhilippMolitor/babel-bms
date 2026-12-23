@@ -10,7 +10,7 @@ use crate::editor::Editor;
 use crate::number::typed_up_to;
 use crate::pinmap::Draft;
 use crate::screen::state_text;
-use crate::setup::{Actions, Ctx, Info, RESTARTS, Slots, pin_list};
+use crate::setup::{Actions, Ctx, Info, Power, RESTARTS, Slots, pin_list};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
 
@@ -41,6 +41,16 @@ pub(crate) fn display_info(ui: Ui) -> Info {
     let state = ui.screen.status.with(|s| s.as_ref().map(|s| s.state));
     let (tone, title, _) = state_text(state.unwrap_or(DisplayState::Off));
     Info::On(tone, format!("{title}, {}", panel.name))
+}
+
+pub(crate) fn display_power(ctx: Ctx) -> Power {
+    // A display on the board is known, with its pins: nothing to choose.
+    let first = ctx.board.built_in(Feature::Display).is_none();
+    Power {
+        first: Signal::stored(first.then_some("Choose your display and its pins")),
+        on: Callback::new(move |()| ctx.flip(ctx.save_pins())),
+        ..Power::pins(ctx, Feature::Display, "")
+    }
 }
 
 /// The two halves of the tab.
@@ -159,25 +169,27 @@ pub(crate) fn DisplayForm(ctx: Ctx, views: Views) -> impl IntoView {
             })}
             <Slots ctx=ctx />
         })}
-        <Actions
-            ctx=ctx
-            on=on
-            // Once a built-in display is on, only the picture is left to set.
-            saves=!built_in
-            ready=Signal::derive(move || panel.get().is_some() && ctx.pins_ready())
-            save=move |()| ctx.run(ctx.save_pins())
-            off=move |()| ctx.turn_off(Feature::Display)
-            note=Signal::derive(move || if ctx.pins_changed() || !on.get() { RESTARTS } else { "" })
-        />
-        {move || panel.get().map(|p| view! {
-            <h3>"Picture"</h3>
-            <p class="hint">"Changes here show on the display at once."</p>
-            <PanelFields ui=ui board=ctx.board panel=p />
+        // A display on the board has nothing to save: its switch is all of it.
+        {(!built_in).then(|| view! {
+            <Actions
+                ctx=ctx
+                on=on
+                changed=Signal::derive(move || ctx.pins_changed())
+                ready=Signal::derive(move || panel.get().is_some() && ctx.pins_ready())
+                save=move |()| ctx.run(ctx.save_pins())
+                note=RESTARTS
+            />
+        })}
+        {move || panel.get().filter(|_| on.get()).map(|p| view! {
+            <section class="part">
+                <h3>"Picture"</h3>
+                <p class="hint">"Changes here show on the display at once."</p>
+                <PanelFields ui=ui board=ctx.board panel=p />
+            </section>
         })}
         </div>
         <div class="half" hidden=move || !views.layout()>
         {move || panel.get().map(|_| view! {
-            <p class="hint">"This is what the display shows, pixel by pixel. Move the blocks around, and pick one to change it."</p>
             <div class="osd-box">
                 <Show
                     when=move || read.get()
