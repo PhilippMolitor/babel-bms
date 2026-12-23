@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 description = "no_std codec for the ANT BMS BLE protocol (7E A1 frames, 2021 and later boards)"
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]

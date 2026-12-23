@@ -72,3 +72,9 @@ The warning level (default 20 %) and the shutdown level (default 5 %) are set th
 - [Development](docs/development.md): building, flashing from a terminal, the code layout and releases
 - [Plan](docs/PLAN.md): protocol research and how each OS shows the battery
 - [Backlog](docs/backlog.md): what is still to do
+
+## License
+
+BabelBMS is free for any noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): use it, change it and share it, for hobby projects, study, research, or in schools, charities and public institutions. Commercial use, such as selling boards with this firmware on them, is not allowed.
+
+The source is open to everyone, but because of that limit this is "source available" rather than open source as the OSI defines it. The vendored libraries in `firmware/esp32/vendor` and `tools/web/vendor` keep their own licenses.

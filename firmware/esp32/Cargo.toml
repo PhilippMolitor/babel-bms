@@ -3,6 +3,7 @@ name = "babel-bms"
 version = "0.1.0"
 edition = "2024"
 description = "BabelBMS firmware for the ESP32-S3 and ESP32-C3: any BMS as a USB battery and a VESC BMS on CAN"
+license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 
 [features]

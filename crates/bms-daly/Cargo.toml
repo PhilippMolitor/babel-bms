@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 description = "no_std codecs for Daly BMSes: the smart BMS BLE protocol (Modbus style) and the older A5 UART protocol"
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]
