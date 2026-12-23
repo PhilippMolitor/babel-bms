@@ -16,7 +16,7 @@
 //! told it runs on the pack; [`Reporter`] applies them to each reading.
 //!
 //! OS-specific behaviour still needs validation on real hosts; see
-//! `docs/PLAN.md`.
+//! `docs/research.md`.
 #![no_std]
 
 pub mod descriptor;

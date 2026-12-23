@@ -1,10 +1,12 @@
-//! BLE discovery and pairing logic for plug-and-play BMS support.
+//! Bluetooth scan and pairing logic: which advertisements look like a
+//! supported BMS, and the rules a link to one follows.
 //!
 //! Nothing here touches a radio: the firmware feeds raw advertising data in
 //! and gets decisions out, so the logic is tested on the host.
 //!
 //! - [`Candidates`] collects advertisements (and scan responses) during a
-//!   discovery scan and ranks the devices that look like a supported BMS.
+//!   scan the setup app asked for and ranks the devices that look like a
+//!   supported BMS. The board never pairs by itself.
 //! - [`link`] holds the rules a live connection follows: when to give up
 //!   on a silent BMS and which PINs to try.
 //! - [`relay`] holds the Bluetooth passthrough's rules: the stand-in a
