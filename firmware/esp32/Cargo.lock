@@ -68,6 +68,7 @@ dependencies = [
  "bms-display",
  "bms-jbd",
  "bms-jk",
+ "bms-switches",
  "bms-uart",
  "board-pins",
  "bt-hci",
@@ -247,6 +248,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-switches"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "defmt 1.2.0",
+]
+
+[[package]]
 name = "bms-uart"
 version = "0.1.0"
 dependencies = [
@@ -262,6 +271,7 @@ name = "board-pins"
 version = "0.1.0"
 dependencies = [
  "bms-display",
+ "bms-switches",
  "defmt 1.2.0",
  "status-light",
 ]

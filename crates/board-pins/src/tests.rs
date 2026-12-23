@@ -24,6 +24,15 @@ fn wires(w: Wiring, pins: &[u8]) -> Wires {
     Wires::new(w, slots).unwrap()
 }
 
+const BUTTON: Contact = Contact::new(Kind::Momentary, Pull::Up);
+
+/// Every wiring of a switch or button.
+fn contacts() -> impl Iterator<Item = Wiring> {
+    Function::ALL
+        .into_iter()
+        .flat_map(|f| Contact::all().map(move |c| Wiring::Contact(f, c)))
+}
+
 /// A board with CAN, the UART and the log on.
 fn in_use(b: &Board) -> Pins {
     Pins::default()
@@ -198,7 +207,7 @@ fn required_wires_need_a_pin() {
 #[test]
 fn lines_and_bytes_roundtrip() {
     for b in BOARDS {
-        for w in WIRINGS {
+        for w in WIRINGS.into_iter().chain(contacts()) {
             let one = Wires::new(w, w.suggest(b, &Pins::default())).unwrap();
             let mut p = Pins::default().with(one);
             p.light = false;
@@ -231,6 +240,13 @@ fn refuses_erased_damaged_and_half_records() {
     b[5] = NONE;
     b[Pins::LEN - 1] = checksum(&b[..Pins::LEN - 1]);
     assert_eq!(Pins::from_bytes(&b), None);
+    // A button without a pin, a pin without a button, and an unknown kind.
+    for (contact, pin) in [(2, NONE), (NONE, 1), (4, 1)] {
+        let mut b = good;
+        b[SWITCHES][..2].copy_from_slice(&[contact, pin]);
+        b[Pins::LEN - 1] = checksum(&b[..Pins::LEN - 1]);
+        assert_eq!(Pins::from_bytes(&b), None, "{contact} {pin}");
+    }
 }
 
 #[test]
@@ -250,6 +266,10 @@ fn malformed_values_are_refused() {
         ("can", "4,5,6,7,8,9,10,11"),
         ("display", "12,11,9"),
         ("display", "uart:1,2"),
+        ("charge", "1"),
+        ("charge", "button-up"),
+        ("discharge", "button-up:1,2"),
+        ("balancer", "lever-up:1"),
         ("light", "2"),
     ] {
         assert_eq!(parse(k, v), None, "{k}={v}");
@@ -272,10 +292,50 @@ fn restarts_only_when_pins_must_change_hands() {
         .without(Feature::Can)
         .with(wires(Wiring::Uart, &[4, 6]));
     assert!(reused.needs_restart(&running));
+    // A switch is watched until the restart, or it would go on switching.
+    let button = running.with(wires(Wiring::Contact(Function::Charge, BUTTON), &[1]));
+    assert!(button.needs_restart(&running));
+    assert!(running.needs_restart(&button));
     let mut dark = running;
     dark.light = false;
     assert!(!dark.needs_restart(&running));
     assert!(running.needs_restart(&dark));
+}
+
+#[test]
+fn each_function_has_a_switch_of_its_own() {
+    let mut p = Pins::default();
+    for (f, pin) in Function::ALL.into_iter().zip([1, 2, 3]) {
+        p = p.with(wires(Wiring::Contact(f, BUTTON), &[pin]));
+    }
+    assert_eq!(p.check(s3()), Ok(()));
+    assert_eq!(reread(p), p);
+    assert_eq!(Pins::from_bytes(&p.to_bytes()), Some(p));
+    let other = Contact::new(Kind::Latching, Pull::Down);
+    let p = p.with(wires(Wiring::Contact(Function::Charge, other), &[13]));
+    let off = PinsUpdate::off(Feature::Switch(Function::Discharge)).apply(p);
+    assert_eq!(
+        off.switches().collect::<Vec<_>>(),
+        [
+            (Function::Charge, other, 13),
+            (Function::Balancer, BUTTON, 3)
+        ]
+    );
+    let shared = p.with(wires(Wiring::Contact(Function::Discharge, BUTTON), &[13]));
+    assert_eq!(shared.check(s3()), Err(PinError::Twice(13)));
+}
+
+#[test]
+fn a_switch_keeps_off_the_other_features_usual_pins() {
+    let w = Wiring::Contact(Function::Charge, BUTTON);
+    for b in [s3(), board("esp32s3-devkitc").unwrap()] {
+        let mut p = Pins::default();
+        p = p.with(Wires::new(w, w.suggest(b, &p)).unwrap());
+        let can = Wiring::Can.suggest(b, &p);
+        assert_eq!(can, Wiring::Can.suggest(b, &Pins::default()), "{}", b.name);
+        let spi = Wiring::Spi.suggest(b, &p);
+        assert_eq!(spi, Wiring::Spi.suggest(b, &Pins::default()), "{}", b.name);
+    }
 }
 
 #[test]

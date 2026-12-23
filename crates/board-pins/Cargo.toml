@@ -16,6 +16,8 @@ example = []
 [dependencies]
 # What a built-in display is.
 bms-display.workspace = true
+# What a switch or button on a pin is.
+bms-switches.workspace = true
 defmt = { workspace = true, optional = true }
 # What kind of light a board has.
 status-light.workspace = true

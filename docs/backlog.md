@@ -10,7 +10,7 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 
 ## BMS controls
 
-- **CTL-1 Balancer switch for JBD, ANT and Daly (M).** The setup app's balancing switch shows only for JK, the one BMS here that reports its balancer switch and takes a plain write for it (register `0x1F`, state in the settings frame). JBD keeps it in the function configuration register (`0x2D`), written only in factory mode, which some firmware answers by dropping the FETs. ANT's "balancer" write (`0x000D`/`0x000E`) reads back only as balancing being active, so the app couldn't tell the switch from the balancer being idle. Daly's protocols here have no known balancer write. Each needs captures from a real BMS first.
+- **CTL-1 Balancer switch for JBD, ANT and Daly (M).** The setup app's balancing switch shows only for JK, and a switch or button for balancing on a pin works only with it, the one BMS here that reports its balancer switch and takes a plain write for it (register `0x1F`, state in the settings frame). JBD keeps it in the function configuration register (`0x2D`), written only in factory mode, which some firmware answers by dropping the FETs. ANT's "balancer" write (`0x000D`/`0x000E`) reads back only as balancing being active, so the app couldn't tell the switch from the balancer being idle. Daly's protocols here have no known balancer write. Each needs captures from a real BMS first.
 
 ## Computer (USB HID)
 

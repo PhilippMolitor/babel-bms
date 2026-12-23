@@ -2,7 +2,7 @@
 //! which pin.
 //!
 //! One firmware image per board serves every wiring: features that need pins
-//! (CAN, the wired UART, a display, the debug log) start switched off, and
+//! (CAN, the wired UART, a display, switches and buttons, the debug log) start switched off, and
 //! giving one its pins in the setup app switches it on.
 //!
 //! - [`Board`]: the pins a board brings out, and what each may be used for.
@@ -10,7 +10,8 @@
 //!   as [`BuiltIn`]s: their pins, the levels they need held ([`Hold`]) and
 //!   the display's settings are fixed.
 //! - [`Wiring`]: what a feature needs, as a list of [`Role`]s. A display
-//!   comes in two wirings, SPI and I²C.
+//!   comes in two wirings, SPI and I²C, and a switch or button
+//!   in one per kind of [`Contact`].
 //! - [`Pins`]: the pins every feature has, as saved in flash and sent over
 //!   the setup protocol (`PINS`). [`Pins::check`] refuses a pin used twice,
 //!   pins the board needs itself, and other pins for a built-in part.
@@ -20,6 +21,7 @@ mod board;
 
 use core::fmt::{self, Write};
 
+pub use bms_switches::{Contact, Function, Kind, Pull};
 #[cfg(any(test, feature = "example"))]
 pub use board::EXAMPLE;
 pub use board::{
@@ -40,6 +42,8 @@ pub enum Feature {
     Log,
     /// The light on the board. Its pin is fixed.
     Light,
+    /// A switch or button that switches something at the BMS.
+    Switch(Function),
 }
 
 impl Feature {
@@ -51,6 +55,9 @@ impl Feature {
             Self::Display => "Display",
             Self::Log => "Log",
             Self::Light => "Light",
+            Self::Switch(Function::Charge) => "Charge",
+            Self::Switch(Function::Discharge) => "Discharge",
+            Self::Switch(Function::Balancer) => "Balance",
         }
     }
 }
@@ -102,17 +109,19 @@ const I2C: &[Role] = &[
     optional("Reset", "Optional"),
 ];
 const LOG: &[Role] = &[role("TX", "To a serial adapter's RX, 115200 baud")];
+const TO_GND: &[Role] = &[role("Switch", "To one side of it; the other side to GND")];
+const TO_3V3: &[Role] = &[role("Switch", "To one side of it; the other side to 3V3")];
 
 /// A set of wires a feature can be connected with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[repr(u8)]
 pub enum Wiring {
-    Can = 1,
-    Uart = 2,
-    Spi = 3,
-    I2c = 4,
-    Log = 5,
+    Can,
+    Uart,
+    Spi,
+    I2c,
+    Log,
+    Contact(Function, Contact),
 }
 
 impl Wiring {
@@ -123,6 +132,10 @@ impl Wiring {
             Self::Spi => SPI,
             Self::I2c => I2C,
             Self::Log => LOG,
+            Self::Contact(_, c) => match c.pull {
+                Pull::Up => TO_GND,
+                Pull::Down => TO_3V3,
+            },
         }
     }
 
@@ -132,7 +145,26 @@ impl Wiring {
             Self::Uart => Feature::Uart,
             Self::Spi | Self::I2c => Feature::Display,
             Self::Log => Feature::Log,
+            Self::Contact(f, _) => Feature::Switch(f),
         }
+    }
+
+    /// The pins it gets on `board` when nothing else has them.
+    fn usual(self, board: &Board) -> Slots {
+        let mut usual: Slots = [None; MAX_ROLES];
+        let from: &[Option<u8>] = match self {
+            // The pins every board used before they could be chosen.
+            Self::Can => &[Some(4), Some(5)],
+            Self::Uart => &[Some(6), Some(7)],
+            Self::Spi => &board.spi,
+            Self::I2c => &board.i2c,
+            Self::Log => &[Some(board.log)],
+            Self::Contact(..) => &[],
+        };
+        for (to, from) in usual.iter_mut().zip(from) {
+            *to = *from;
+        }
+        usual
     }
 
     /// Pins for this wiring on `board`: those of the part built into it, or
@@ -144,18 +176,12 @@ impl Wiring {
         if let Some(w) = part.filter(|w| w.wiring == self) {
             return w.slots;
         }
-        let mut usual: Slots = [None; MAX_ROLES];
-        let from: &[Option<u8>] = match self {
-            // The pins every board used before they could be chosen.
-            Self::Can => &[Some(4), Some(5)],
-            Self::Uart => &[Some(6), Some(7)],
-            Self::Spi => &board.spi,
-            Self::I2c => &board.i2c,
-            Self::Log => &[Some(board.log)],
+        let usual = self.usual(board);
+        let wanted = |g: &u8| {
+            [Self::Can, Self::Uart, Self::Spi, Self::I2c]
+                .into_iter()
+                .any(|w| w.usual(board).contains(&Some(*g)))
         };
-        for (to, from) in usual.iter_mut().zip(from) {
-            *to = *from;
-        }
         let others = pins.without(self.feature());
         let taken = |g: u8| others.owner(board, g).is_some();
         let mut out: Slots = [None; MAX_ROLES];
@@ -168,10 +194,15 @@ impl Wiring {
                     return None;
                 }
                 let free = |g: &u8| board.rule(*g) == Some(Rule::Free) && !used(*g, &out);
-                // Not another wire's usual pin, unless nothing else is left.
+                // Not another feature's or wire's usual pin, unless nothing
+                // else is left.
                 board
                     .gpios()
-                    .find(|g| free(g) && !usual.contains(&Some(*g)))
+                    .find(|g| free(g) && !wanted(g))
+                    .or_else(|| {
+                        let mut free = board.gpios().filter(free);
+                        free.find(|g| !usual.contains(&Some(*g)))
+                    })
                     .or_else(|| board.gpios().find(free))
             });
             if let Some(slot) = out.get_mut(i) {
@@ -314,6 +345,8 @@ pub struct Pins {
     uart: Option<Wires>,
     display: Option<Wires>,
     log: Option<Wires>,
+    /// In the order of [`Function::ALL`].
+    switches: [Option<Wires>; 3],
     /// The light on the board shows the state of the link.
     pub light: bool,
 }
@@ -327,12 +360,21 @@ impl Default for Pins {
             uart: None,
             display: None,
             log: None,
+            switches: [None; 3],
             light: true,
         }
     }
 }
 
-const FEATURES: [Feature; 4] = [Feature::Can, Feature::Uart, Feature::Display, Feature::Log];
+const FEATURES: [Feature; 7] = [
+    Feature::Can,
+    Feature::Uart,
+    Feature::Display,
+    Feature::Log,
+    Feature::Switch(Function::Charge),
+    Feature::Switch(Function::Discharge),
+    Feature::Switch(Function::Balancer),
+];
 
 impl Pins {
     /// Bytes in flash (a multiple of 4: flash writes whole words).
@@ -345,6 +387,7 @@ impl Pins {
             Feature::Uart => self.uart,
             Feature::Display => self.display,
             Feature::Log => self.log,
+            Feature::Switch(f) => self.switches.get(f as usize).copied().flatten(),
             Feature::Light => None,
         }
     }
@@ -355,6 +398,7 @@ impl Pins {
             Feature::Uart => Some(&mut self.uart),
             Feature::Display => Some(&mut self.display),
             Feature::Log => Some(&mut self.log),
+            Feature::Switch(f) => self.switches.get_mut(f as usize),
             Feature::Light => None,
         }
     }
@@ -390,6 +434,17 @@ impl Pins {
     /// The debug log's TX.
     pub fn log(&self) -> Option<u8> {
         self.log?.slots[0]
+    }
+
+    /// The switches and buttons: what each does, how it is wired, its pin.
+    pub fn switches(&self) -> impl Iterator<Item = (Function, Contact, u8)> {
+        self.switches
+            .into_iter()
+            .flatten()
+            .filter_map(|w| match (w.wiring, w.slots) {
+                (Wiring::Contact(f, c), [Some(pin), ..]) => Some((f, c, pin)),
+                _ => None,
+            })
     }
 
     pub fn display(&self) -> Option<DisplayPins> {
@@ -458,13 +513,16 @@ impl Pins {
 
     /// Whether going from the pins taken at start-up to these needs a
     /// restart. Pins are handed out once, at start-up. CAN, the UART and
-    /// the light can stop without one; the display and the log can't.
+    /// the light can stop without one; the display, the log and the switches
+    /// can't.
     pub fn needs_restart(&self, running: &Pins) -> bool {
         (self.light && !running.light)
             || FEATURES
                 .into_iter()
                 .any(|f| match (self.get(f), running.get(f)) {
-                    (None, Some(_)) => matches!(f, Feature::Display | Feature::Log),
+                    (None, Some(_)) => {
+                        matches!(f, Feature::Display | Feature::Log | Feature::Switch(_))
+                    }
                     (new, old) => new != old,
                 })
     }
@@ -485,7 +543,11 @@ impl Pins {
         b[..3].copy_from_slice(&Self::MAGIC);
         b[3] = self.light as u8;
         let display = self.display.map_or([NONE; 7], |d| {
-            let mut out = [d.wiring as u8; 7];
+            let mut out = [if d.wiring == Wiring::I2c {
+                I2C_BYTE
+            } else {
+                SPI_BYTE
+            }; 7];
             for (o, p) in out[1..].iter_mut().zip(d.slots) {
                 *o = p.unwrap_or(NONE);
             }
@@ -497,6 +559,16 @@ impl Pins {
         b[6..8].copy_from_slice(&two(uart));
         b[8..15].copy_from_slice(&display);
         b[15] = self.log().unwrap_or(NONE);
+        for (to, w) in b[SWITCHES]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(self.switches)
+        {
+            if let Some((Wiring::Contact(_, c), Some(pin))) = w.map(|w| (w.wiring, w.slots[0])) {
+                to.copy_from_slice(&[c.to_byte(), pin]);
+            }
+        }
         let crc = checksum(&b[..Self::LEN - 1]);
         b[Self::LEN - 1] = crc;
         b
@@ -528,15 +600,25 @@ impl Pins {
         };
         let display = match b[8] {
             NONE => None,
-            d if d == Wiring::Spi as u8 => wires(Wiring::Spi, &b[9..15])?,
-            d if d == Wiring::I2c as u8 => wires(Wiring::I2c, &b[9..15])?,
+            SPI_BYTE => wires(Wiring::Spi, &b[9..15])?,
+            I2C_BYTE => wires(Wiring::I2c, &b[9..15])?,
             _ => return None,
         };
+        let mut switches = [None; 3];
+        let (saved, _) = b[SWITCHES].as_chunks::<2>();
+        for ((f, s), saved) in Function::ALL.into_iter().zip(&mut switches).zip(saved) {
+            *s = match saved {
+                [NONE, NONE] => None,
+                [_, NONE] => return None,
+                [kind, pin] => wires(Wiring::Contact(f, Contact::from_byte(*kind)?), &[*pin])?,
+            };
+        }
         Some(Self {
             can: wires(Wiring::Can, &b[4..6])?,
             uart: wires(Wiring::Uart, &b[6..8])?,
             display,
             log: wires(Wiring::Log, &b[15..16])?,
+            switches,
             light: b[3] == 1,
         })
     }
@@ -544,6 +626,11 @@ impl Pins {
 
 /// "No pin" in flash: also what erased flash reads as.
 const NONE: u8 = 0xFF;
+/// How a display is wired, in flash.
+const SPI_BYTE: u8 = 3;
+const I2C_BYTE: u8 = 4;
+/// Where the switches are in flash: a contact and its pin for each.
+const SWITCHES: core::ops::Range<usize> = 16..22;
 
 fn checksum(b: &[u8]) -> u8 {
     b.iter().fold(0x3Du8, |a, &x| a.rotate_left(1) ^ x)
@@ -556,6 +643,9 @@ fn key(f: Feature) -> &'static str {
         Feature::Display => "display",
         Feature::Log => "log",
         Feature::Light => "light",
+        Feature::Switch(Function::Charge) => "charge",
+        Feature::Switch(Function::Discharge) => "discharge",
+        Feature::Switch(Function::Balancer) => "balancer",
     }
 }
 
@@ -567,6 +657,7 @@ fn write_change(w: &mut impl Write, f: Feature, wires: Option<Wires>) -> fmt::Re
             match x.wiring {
                 Wiring::Spi => w.write_str("spi:")?,
                 Wiring::I2c => w.write_str("i2c:")?,
+                Wiring::Contact(_, c) => write!(w, "{}:", c.as_str())?,
                 _ => {}
             }
             x.write(w)
@@ -574,7 +665,7 @@ fn write_change(w: &mut impl Write, f: Feature, wires: Option<Wires>) -> fmt::Re
     }
 }
 
-/// `off`, `4,5`, `spi:12,11,9,10,8,13` or `i2c:8,9,-`.
+/// `off`, `4,5`, `spi:12,11,9,10,8,13`, `i2c:8,9,-` or `button-up:1`.
 fn parse_wires(f: Feature, s: &str) -> Option<Option<Wires>> {
     if s == "off" {
         return Some(None);
@@ -588,6 +679,10 @@ fn parse_wires(f: Feature, s: &str) -> Option<Option<Wires>> {
             ("i2c", p) => (Wiring::I2c, p),
             _ => return None,
         },
+        Feature::Switch(f) => {
+            let (contact, pin) = s.split_once(':')?;
+            (Wiring::Contact(f, Contact::parse(contact)?), pin)
+        }
         Feature::Light => return None,
     };
     Wires::parse(wiring, pins).map(Some)
@@ -602,6 +697,8 @@ pub struct PinsUpdate {
     uart: Option<Option<Wires>>,
     display: Option<Option<Wires>>,
     log: Option<Option<Wires>>,
+    /// In the order of [`Function::ALL`].
+    switches: [Option<Option<Wires>>; 3],
     light: Option<bool>,
 }
 
@@ -638,6 +735,7 @@ impl PinsUpdate {
             Feature::Uart => Some(&mut self.uart),
             Feature::Display => Some(&mut self.display),
             Feature::Log => Some(&mut self.log),
+            Feature::Switch(f) => self.switches.get_mut(f as usize),
             Feature::Light => None,
         }
     }
@@ -648,11 +746,16 @@ impl PinsUpdate {
 
     /// `pins` with these changes.
     pub fn apply(&self, pins: Pins) -> Pins {
+        let mut switches = pins.switches;
+        for (to, change) in switches.iter_mut().zip(self.switches) {
+            *to = change.unwrap_or(*to);
+        }
         Pins {
             can: self.can.unwrap_or(pins.can),
             uart: self.uart.unwrap_or(pins.uart),
             display: self.display.unwrap_or(pins.display),
             log: self.log.unwrap_or(pins.log),
+            switches,
             light: self.light.unwrap_or(pins.light),
         }
     }
@@ -677,12 +780,17 @@ impl PinsUpdate {
 
     /// The changes as ` key=value` pairs, each with a space in front.
     pub fn write(&self, w: &mut impl Write) -> fmt::Result {
-        for (f, change) in [
+        let switches = Function::ALL.map(Feature::Switch);
+        let wired = [
             (Feature::Can, self.can),
             (Feature::Uart, self.uart),
             (Feature::Display, self.display),
             (Feature::Log, self.log),
-        ] {
+        ];
+        for (f, change) in wired
+            .into_iter()
+            .chain(switches.into_iter().zip(self.switches))
+        {
             if let Some(c) = change {
                 w.write_char(' ')?;
                 write_change(w, f, c)?;

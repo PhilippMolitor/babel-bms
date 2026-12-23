@@ -147,6 +147,7 @@ fn wire_label(f: Feature, wire: &str) -> String {
                 wire.into()
             }
         }
+        Feature::Switch(_) => f.name().into(),
         _ => format!("{} {wire}", f.name()),
     }
 }
@@ -186,7 +187,7 @@ fn about(board: &Board, pins: &Pins, draft: Option<&Draft>, gpio: u8) -> (String
         Look::Reserved => format!("GPIO{gpio} can't be used"),
         Look::Free | Look::Care => format!("GPIO{gpio} is free"),
     };
-    const CAN_DO: &str = "Can do CAN, UART, SPI and I²C.";
+    const CAN_DO: &str = "Can do CAN, UART, SPI, I²C and a switch or button.";
     let text = match board.rule(gpio) {
         Some(Rule::Care(why)) => format!("{why} {CAN_DO}"),
         Some(Rule::Reserved(why)) => why.into(),

@@ -51,6 +51,7 @@ mod screen;
 mod settings;
 mod setup;
 mod state;
+mod switches;
 mod usb;
 mod view;
 

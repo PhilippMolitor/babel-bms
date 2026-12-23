@@ -1,0 +1,22 @@
+[package]
+name = "bms-switches"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std logic of the switches and buttons on the board's pins that switch the BMS"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt"]
+
+[dependencies]
+bms-core.workspace = true
+defmt = { workspace = true, optional = true }
+
+[dev-dependencies]
+bms-core = { workspace = true, features = ["garbage"] }
+
+[lints]
+workspace = true

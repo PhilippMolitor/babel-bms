@@ -21,6 +21,7 @@ bms-daly = { path = "crates/bms-daly" }
 bms-display = { path = "crates/bms-display" }
 bms-jbd = { path = "crates/bms-jbd" }
 bms-jk = { path = "crates/bms-jk" }
+bms-switches = { path = "crates/bms-switches" }
 bms-uart = { path = "crates/bms-uart" }
 board-pins = { path = "crates/board-pins" }
 checked-bytes = { path = "crates/checked-bytes" }

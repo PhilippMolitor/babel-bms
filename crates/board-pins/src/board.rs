@@ -168,6 +168,7 @@ impl BuiltIn {
             Feature::Display => "display",
             Feature::Log => "log port",
             Feature::Light => "light",
+            Feature::Switch(_) => "switch",
         }
     }
 }

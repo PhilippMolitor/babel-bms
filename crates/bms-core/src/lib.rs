@@ -216,6 +216,16 @@ impl FetUpdate {
         self.charge.is_some() || self.discharge.is_some()
     }
 
+    /// This update and a later one as one request.
+    #[must_use]
+    pub fn then(self, later: Self) -> Self {
+        Self {
+            charge: later.charge.or(self.charge),
+            discharge: later.discharge.or(self.discharge),
+            balancer: later.balancer.or(self.balancer),
+        }
+    }
+
     /// Both FETs after this update, from their states `(charge, discharge)`
     /// before it. For a BMS that sets both in one write.
     pub fn resolve(&self, before: (bool, bool)) -> (bool, bool) {
@@ -317,6 +327,28 @@ mod tests {
         };
         assert!(!bal.is_empty() && !bal.has_fets());
         assert_eq!(bal.resolve((true, false)), (true, false));
+    }
+
+    #[test]
+    fn fet_updates_add_up_and_the_later_one_wins() {
+        let first = FetUpdate {
+            charge: Some(false),
+            discharge: Some(false),
+            balancer: None,
+        };
+        let later = FetUpdate {
+            discharge: Some(true),
+            balancer: Some(true),
+            ..FetUpdate::default()
+        };
+        assert_eq!(
+            first.then(later),
+            FetUpdate {
+                charge: Some(false),
+                discharge: Some(true),
+                balancer: Some(true),
+            }
+        );
     }
 
     #[test]

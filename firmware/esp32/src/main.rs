@@ -10,6 +10,8 @@
 //!   (TWAI + SN65HVD230 transceiver, `can.rs`), and
 //! - shows it on a small OLED or LCD, if one is set up (`display.rs`).
 //!
+//! Switches and buttons on its pins can switch the BMS (`switches.rs`).
+//!
 //! A new board does nothing until it is set up: every feature is switched on
 //! in the setup app, and so is pairing with a BMS. The board remembers both
 //! in flash. Holding BOOT for 3 s forgets the BMS.
@@ -54,6 +56,7 @@ mod link;
 mod log;
 mod pins;
 mod storage;
+mod switches;
 mod uart;
 #[cfg(feature = "esp32c3")]
 mod uart_log;
@@ -172,6 +175,7 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(ble::ble_task(controller).unwrap_or_else(spawn_failed));
     spawner.spawn(uart::uart_task(p.UART1, pair(wiring.uart())).unwrap_or_else(spawn_failed));
     spawner.spawn(can::can_task(p.TWAI0, pair(wiring.can())).unwrap_or_else(spawn_failed));
+    spawner.spawn(switches::switches_task(wiring).unwrap_or_else(spawn_failed));
     let wires = display::Peripherals {
         spi: p.SPI2,
         dma: p.DMA_CH0,
