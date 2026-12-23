@@ -111,9 +111,18 @@ impl Protocol {
     pub const fn default_node_id(self) -> u8 {
         match self {
             Self::Vesc | Self::Inverter => 10,
-            // ArduPilot itself is node 10, PX4 node 1, and what they hand
-            // out starts at 125.
-            Self::DroneCan => 50,
+            Self::DroneCan => Settings::AUTO_NODE_ID,
+        }
+    }
+
+    /// How often the board sends the battery in a second, unless set
+    /// otherwise, and at most. An inverter's rate is fixed.
+    pub const fn rates_hz(self) -> (u8, u8) {
+        match self {
+            Self::Vesc | Self::Inverter => (10, 50),
+            // Its definition asks for 0.2 to 1 Hz. With 32 cells, 10 Hz
+            // already fill a fifth of the slowest bus.
+            Self::DroneCan => (1, 10),
         }
     }
 
@@ -178,12 +187,15 @@ pub struct Settings {
     pub enabled: bool,
     pub protocol: Protocol,
     /// Our node ID, for a protocol that has them; must differ from every
-    /// other device's on the bus.
+    /// other device's on the bus. For DroneCAN also [`Self::AUTO_NODE_ID`].
     pub node_id: u8,
     /// Bus bitrate in kbit/s, one of [`BITRATES_KBPS`].
     pub kbps: u16,
-    /// VESC telemetry rounds per second, 1..=50.
+    /// Rounds per second for a VESC or an autopilot, up to
+    /// [`Protocol::rates_hz`].
     pub rate_hz: u8,
+    /// For an autopilot: which of the vehicle's batteries this is.
+    pub battery: u8,
     /// For an inverter.
     pub limits: Limits,
 }
@@ -200,7 +212,8 @@ impl Settings {
         protocol: Protocol::Vesc,
         node_id: Protocol::Vesc.default_node_id(),
         kbps: Protocol::Vesc.default_kbps(),
-        rate_hz: 10,
+        rate_hz: Protocol::Vesc.rates_hz().0,
+        battery: 0,
         limits: Limits {
             charge_dv: 0,
             discharge_dv: 0,
@@ -208,17 +221,26 @@ impl Settings {
             discharge_da: 0,
         },
     };
-    pub const MAX_RATE_HZ: u8 = 50;
+    /// The autopilot gives the board its node ID.
+    pub const AUTO_NODE_ID: u8 = 0;
     /// Size of the flash record.
-    pub const LEN: usize = 17;
+    pub const LEN: usize = 18;
     const MAGIC: [u8; 2] = *b"CB";
+
+    /// The board asks the autopilot for its node ID.
+    pub fn has_auto_node_id(&self) -> bool {
+        self.protocol == Protocol::DroneCan && self.node_id == Self::AUTO_NODE_ID
+    }
 
     /// True if every field is in range, and an inverter that is switched on
     /// has its limits.
     pub fn is_valid(&self) -> bool {
-        (self.protocol.node_ids()).is_none_or(|(min, max)| (min..=max).contains(&self.node_id))
+        let id_fits = self.has_auto_node_id()
+            || (self.protocol.node_ids())
+                .is_none_or(|(min, max)| (min..=max).contains(&self.node_id));
+        id_fits
             && BITRATES_KBPS.contains(&self.kbps)
-            && (1..=Self::MAX_RATE_HZ).contains(&self.rate_hz)
+            && (1..=self.protocol.rates_hz().1).contains(&self.rate_hz)
             && self.limits.in_range()
             && (!self.enabled || self.protocol != Protocol::Inverter || self.limits.is_complete())
     }
@@ -248,6 +270,7 @@ impl Settings {
             ca1,
             da0,
             da1,
+            self.battery,
             0,
         ];
         let [data @ .., sum] = &mut b;
@@ -260,17 +283,18 @@ impl Settings {
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
         let b: &[u8; Self::LEN] = b.first_chunk()?;
         let [data @ .., sum] = b;
-        let [m0, m1, on, protocol, node_id, k0, k1, rate_hz, limits @ ..] = data;
+        let [m0, m1, on, protocol, node_id, k0, k1, rate_hz, rest @ ..] = data;
         if [*m0, *m1] != Self::MAGIC || *sum != checksum(data) {
             return None;
         }
-        let [cv0, cv1, dv0, dv1, ca0, ca1, da0, da1] = *limits;
+        let [cv0, cv1, dv0, dv1, ca0, ca1, da0, da1, battery] = *rest;
         let s = Self {
             enabled: *on != 0,
             protocol: Protocol::ALL.into_iter().find(|p| *p as u8 == *protocol)?,
             node_id: *node_id,
             kbps: u16::from_le_bytes([*k0, *k1]),
             rate_hz: *rate_hz,
+            battery,
             limits: Limits {
                 charge_dv: u16::from_le_bytes([cv0, cv1]),
                 discharge_dv: u16::from_le_bytes([dv0, dv1]),
@@ -304,6 +328,7 @@ mod tests {
             kbps: 250,
             rate_hz: 20,
             protocol: Protocol::Inverter,
+            battery: 3,
             limits: LIMITS,
             ..Settings::default()
         };
@@ -317,6 +342,7 @@ mod tests {
         let with = |protocol, node_id| Settings {
             protocol,
             node_id,
+            rate_hz: 10,
             ..s
         };
         assert!(with(Protocol::Vesc, 0).is_valid());
@@ -325,7 +351,15 @@ mod tests {
         assert!(with(Protocol::Inverter, 255).is_valid());
         assert!(with(Protocol::DroneCan, 125).is_valid());
         assert!(!with(Protocol::DroneCan, 126).is_valid());
-        assert!(!with(Protocol::DroneCan, 0).is_valid());
+        // Given by the autopilot. A VESC's node 0 is just a node.
+        assert!(with(Protocol::DroneCan, 0).has_auto_node_id());
+        assert!(with(Protocol::DroneCan, 0).is_valid());
+        assert!(!with(Protocol::Vesc, 0).has_auto_node_id());
+        let faster = Settings {
+            rate_hz: 11,
+            ..with(Protocol::DroneCan, 0)
+        };
+        assert!(!faster.is_valid());
         assert!(!Settings { rate_hz: 0, ..s }.is_valid());
     }
 

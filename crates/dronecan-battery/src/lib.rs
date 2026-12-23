@@ -12,7 +12,8 @@
 //! - the answer to `uavcan.protocol.GetNodeInfo`, which autopilots and
 //!   configuration tools ask every node.
 //!
-//! The node ID is a fixed one from the settings, not a dynamic allocation.
+//! The node ID comes from the autopilot (`allocation`), or is a fixed one from
+//! the settings.
 //!
 //! While the BMS data is stale, only the node status goes out, with a
 //! warning in it: the autopilot sees the battery fail instead of old values.
@@ -22,9 +23,10 @@ use bms_core::BatteryState;
 use can_bus::{Frame, Id};
 use heapless::Vec;
 
-/// How often [`Node::round`] wants to be sent. A node may stay silent for no
-/// longer than this.
-pub const PERIOD_MS: u32 = 1000;
+mod allocation;
+
+use allocation::{Allocation, UNIQUE_ID_LEN};
+
 /// Most frames in one round: 32 cells take 12, the battery 5, the status 1.
 pub const MAX_FRAMES: usize = 18;
 
@@ -213,63 +215,155 @@ pub fn device(frame: &Frame) -> Option<u8> {
     }
 }
 
+/// How the battery shows up on the bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Config {
+    /// `None`: ask the autopilot for one.
+    pub node_id: Option<u8>,
+    /// Tells the batteries of one vehicle apart.
+    pub battery: u8,
+    /// How often the battery's values go out in a second.
+    pub rate_hz: u8,
+}
+
+/// What a frame from the bus leads to.
+#[derive(Debug, Clone, Default)]
+pub struct Received {
+    pub reply: Vec<Frame, MAX_FRAMES>,
+    /// Another node uses our ID, and it is a fixed one.
+    pub conflict: bool,
+}
+
 /// The emulated battery on the bus.
 #[derive(Debug, Clone)]
 pub struct Node {
-    node_id: u8,
-    unique_id: [u8; 16],
-    /// Counts rounds; a receiver sees by it that a transfer is new.
-    transfer_id: u8,
+    config: Config,
+    /// `None` until the autopilot gave one.
+    node_id: Option<u8>,
+    allocation: Allocation,
+    unique_id: [u8; UNIQUE_ID_LEN],
+    /// When the next round is due.
+    due_ms: u64,
+    /// Rounds left until the status goes out again.
+    until_status: u8,
+    /// Count the transfers of the status and of the battery; a receiver
+    /// sees by them that a transfer is new.
+    status_transfer: u8,
+    battery_transfer: u8,
     warning: bool,
 }
 
 impl Node {
-    /// `mac` tells this board from others with the same node ID.
-    pub fn new(node_id: u8, mac: [u8; 6]) -> Self {
-        let mut unique_id = [0; 16];
+    /// `mac` is what the autopilot knows this board by, `seed` a random
+    /// number.
+    pub fn new(config: Config, mac: [u8; 6], seed: u32, now_ms: u64) -> Self {
+        let mut unique_id = [0; UNIQUE_ID_LEN];
         for (dst, src) in unique_id.iter_mut().zip(mac) {
             *dst = src;
         }
         Self {
-            node_id,
+            config,
+            node_id: config.node_id,
+            allocation: Allocation::new(unique_id, seed, now_ms),
             unique_id,
-            transfer_id: 0,
+            due_ms: now_ms,
+            until_status: 0,
+            status_transfer: 0,
+            battery_transfer: 0,
             // Until the first reading.
             warning: true,
         }
     }
 
-    /// What goes out each [`PERIOD_MS`]: the node's status and, while there
+    /// The node ID in use, once there is one.
+    pub fn node_id(&self) -> Option<u8> {
+        self.node_id
+    }
+
+    /// When [`Self::poll`] has something to send next. Receiving a frame can
+    /// change it.
+    pub fn due_ms(&self) -> u64 {
+        match self.node_id {
+            Some(_) => self.due_ms,
+            None => self.allocation.due_ms(),
+        }
+    }
+
+    /// What to send now, `now_ms` after the board started: a request for a
+    /// node ID, or with one the node's status each second and, while there
     /// is a fresh `state`, the battery.
-    pub fn round(&mut self, state: Option<&BatteryState>, uptime_s: u32) -> Vec<Frame, MAX_FRAMES> {
-        self.warning = state.is_none_or(|s| s.faults.any());
+    pub fn poll(&mut self, state: Option<&BatteryState>, now_ms: u64) -> Vec<Frame, MAX_FRAMES> {
+        let Some(node_id) = self.node_id else {
+            return self.allocation.poll(now_ms).into_iter().collect();
+        };
         let mut out = Vec::new();
-        self.broadcast(&mut out, &NODE_STATUS, &self.status(uptime_s));
+        if now_ms < self.due_ms {
+            return out;
+        }
+        let rate = self.config.rate_hz.max(1);
+        let period = 1000 / u64::from(rate);
+        // After a pause, go on from now instead of catching up.
+        self.due_ms = (self.due_ms.saturating_add(period)).max(now_ms);
+        self.warning = state.is_none_or(|s| s.faults.any());
+        // A node may stay silent for a second at most, so this counts rounds
+        // and doesn't wait for a time that may fall between two.
+        if self.until_status == 0 {
+            self.until_status = rate;
+            let id = self.status_transfer;
+            broadcast(&mut out, node_id, &NODE_STATUS, id, &self.status(now_ms));
+            self.status_transfer = (id + 1) % 32;
+        }
+        self.until_status -= 1;
         if let Some(state) = state {
+            let (id, battery) = (self.battery_transfer, self.config.battery);
             // The definition wants the cells before the battery.
             if !state.cell_mv.is_empty() {
-                self.broadcast(&mut out, &BATTERY_INFO_AUX, &battery_info_aux(state));
+                let aux = battery_info_aux(state, battery);
+                broadcast(&mut out, node_id, &BATTERY_INFO_AUX, id, &aux);
             }
-            self.broadcast(&mut out, &BATTERY_INFO, &battery_info(state));
+            let info = battery_info(state, battery);
+            broadcast(&mut out, node_id, &BATTERY_INFO, id, &info);
+            self.battery_transfer = (id + 1) % 32;
         }
-        self.transfer_id = (self.transfer_id + 1) % 32;
         out
     }
 
-    /// The answer to a received frame, if it needs one: who this node is.
-    pub fn reply(&self, rx: &Frame, uptime_s: u32) -> Vec<Frame, MAX_FRAMES> {
+    /// Takes a frame from the bus.
+    pub fn receive(&mut self, rx: &Frame, now_ms: u64) -> Received {
+        let mut received = Received::default();
+        let Some(node_id) = self.node_id else {
+            self.node_id = self.allocation.receive(rx, now_ms);
+            self.due_ms = now_ms;
+            self.until_status = 0;
+            return received;
+        };
+        if source(rx) == Some(node_id) {
+            if self.config.node_id.is_some() {
+                received.conflict = true;
+            } else {
+                // Taken after all: ask for another one.
+                self.node_id = None;
+                self.allocation.start_over(now_ms);
+            }
+            return received;
+        }
+        received.reply = self.info(node_id, rx, now_ms);
+        received
+    }
+
+    /// The answer to a request for who this node is; empty for other frames.
+    fn info(&self, node_id: u8, rx: &Frame, now_ms: u64) -> Vec<Frame, MAX_FRAMES> {
         let mut out = Vec::new();
         let (Id::Extended(id), Some(from), Some(&tail)) = (rx.id, source(rx), rx.data().last())
         else {
             return out;
         };
-        let asked =
-            SERVICE | REQUEST | (GET_NODE_INFO.id as u32) << 16 | (self.node_id as u32) << 8;
+        let asked = SERVICE | REQUEST | (GET_NODE_INFO.id as u32) << 16 | (node_id as u32) << 8;
         // The request has no payload: one frame of one byte.
         if id & 0x00FF_FF80 != asked || rx.data().len() != 1 || tail & 0xE0 != 0xC0 {
             return out;
         }
-        let mut p = self.status(uptime_s);
+        let mut p = self.status(now_ms);
         // Software version, flags, commit and checksum: zero is "unknown".
         p.bytes(&[0; 15]);
         // Hardware version, also unknown.
@@ -283,20 +377,15 @@ impl Node {
             | (GET_NODE_INFO.id as u32) << 16
             | (from as u32) << 8
             | SERVICE
-            | self.node_id as u32;
+            | node_id as u32;
         transfer(&mut out, id, &GET_NODE_INFO, tail, &p.bytes);
         out
     }
 
-    fn broadcast(&self, out: &mut Vec<Frame, MAX_FRAMES>, data_type: &DataType, p: &Payload) {
-        let id = PRIORITY << 24 | (data_type.id as u32) << 8 | self.node_id as u32;
-        transfer(out, id, data_type, self.transfer_id, &p.bytes);
-    }
-
     /// `NodeStatus`: health OK or WARNING, mode OPERATIONAL.
-    fn status(&self, uptime_s: u32) -> Payload {
+    fn status(&self, now_ms: u64) -> Payload {
         let mut p = Payload::default();
-        p.u32(uptime_s);
+        p.u32((now_ms / 1000) as u32);
         p.bits(self.warning as u8, 2);
         p.bits(0, 6);
         p.u16(0);
@@ -304,12 +393,23 @@ impl Node {
     }
 }
 
+fn broadcast(
+    out: &mut Vec<Frame, MAX_FRAMES>,
+    node_id: u8,
+    data_type: &DataType,
+    transfer_id: u8,
+    p: &Payload,
+) {
+    let id = PRIORITY << 24 | (data_type.id as u32) << 8 | node_id as u32;
+    transfer(out, id, data_type, transfer_id, &p.bytes);
+}
+
 /// Pack volts, for what the definitions want in watt hours.
 fn volts(state: &BatteryState) -> f32 {
     state.voltage_mv as f32 / 1000.0
 }
 
-fn battery_info(state: &BatteryState) -> Payload {
+fn battery_info(state: &BatteryState, battery: u8) -> Payload {
     let f = &state.faults;
     // No capacity, no energy: a BMS that hasn't reported it says 0.
     let wh = |mah: u32| (state.full_charge_mah > 0).then(|| mah as f32 / 1000.0 * volts(state));
@@ -350,14 +450,14 @@ fn battery_info(state: &BatteryState) -> Payload {
     p.bits(health, 7);
     p.bits(state.soc_percent.min(100), 7);
     p.bits(CHARGE_ERROR, 7);
-    // Battery 0, no instance.
-    p.bits(0, 8);
+    p.bits(battery, 8);
+    // No instance of the model.
     p.u32(0);
     p.bytes(MODEL_NAME);
     p
 }
 
-fn battery_info_aux(state: &BatteryState) -> Payload {
+fn battery_info_aux(state: &BatteryState, battery: u8) -> Payload {
     let mut p = Payload::default();
     // The time isn't known.
     p.bytes(&[0; 7]);
@@ -374,9 +474,9 @@ fn battery_info_aux(state: &BatteryState) -> Payload {
     // ArduPilot does with it. The energies above come from the voltage right
     // now, so with the same one here it gets the BMS's amp hours back.
     p.f16(Some(volts(state)));
-    // Not about to power off, battery 0.
+    // Not about to power off.
     p.bits(0, 1);
-    p.bits(0, 8);
+    p.bits(battery, 8);
     p
 }
 

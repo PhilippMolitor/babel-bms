@@ -9,6 +9,10 @@ use crate::setup::{Actions, Ctx, Info, Power, RESTARTS, Slots, pin_list};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
 
+/// The fixed node ID suggested for a drone. ArduPilot itself is node 10, PX4
+/// node 1, and what they hand out starts at 125.
+const DRONE_NODE_ID: u8 = 50;
+
 pub(crate) fn bus_state(b: CanBus) -> (Tone, &'static str, &'static str) {
     match b {
         CanBus::Off => (Tone::Muted, "Off", "BMS data isn't sent on CAN."),
@@ -16,6 +20,11 @@ pub(crate) fn bus_state(b: CanBus) -> (Tone, &'static str, &'static str) {
             Tone::Busy,
             "Waiting",
             "Sending starts once the BMS delivers data.",
+        ),
+        CanBus::NoId => (
+            Tone::Busy,
+            "Waiting for a node ID",
+            "The autopilot has to give the board a node ID. ArduPilot does so by itself, PX4 with UAVCAN_ENABLE set to 2 or more. If yours doesn't, switch the automatic node ID off.",
         ),
         CanBus::Ok => (Tone::Good, "Sending", "The bus acknowledges every frame."),
         CanBus::NoAck => (
@@ -49,8 +58,11 @@ pub(crate) fn can_info(ui: Ui) -> Info {
         );
     }
     let (tone, title, _) = bus_state(c.bus);
+    let node = (c.given_id.filter(|_| c.bus == CanBus::Ok))
+        .map(|id| format!(" as node {id}"))
+        .unwrap_or_default();
     let heard = heard(&c);
-    Info::On(tone, format!("{title}{heard} ({pins})"))
+    Info::On(tone, format!("{title}{node}{heard} ({pins})"))
 }
 
 /// What answers on the bus, for the line under the tab's name.
@@ -139,7 +151,7 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
             draft.set(CanSettings { enabled: true, ..s });
         }
     });
-    let (id_ok, rate_ok) = (RwSignal::new(true), RwSignal::new(true));
+    let [id_ok, rate_ok, battery_ok] = [(); 3].map(|()| RwSignal::new(true));
     let edit = move |f: &dyn Fn(&mut CanSettings)| draft.update(|d| f(d));
     let save = move |()| {
         let d = draft.get_untracked();
@@ -149,6 +161,7 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
             node_id: Some(d.node_id),
             kbps: Some(d.kbps),
             rate_hz: Some(d.rate_hz),
+            battery: Some(d.battery),
             charge_dv: Some(d.limits.charge_dv),
             discharge_dv: Some(d.limits.discharge_dv),
             charge_da: Some(d.limits.charge_da),
@@ -157,6 +170,7 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
         ctx.run(start(ctx, update, move |s| s == d));
     };
     let protocol = Memo::new(move |_| draft.get().protocol);
+    let auto_id = Memo::new(move |_| draft.get().has_auto_node_id());
     let limits = Memo::new(move |_| draft.get().limits);
     let missing = move || {
         (protocol.get() == CanProtocol::Inverter)
@@ -195,6 +209,9 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                             s.protocol = p;
                             s.kbps = p.default_kbps();
                             s.node_id = p.default_node_id();
+                            s.rate_hz = p.rates_hz().0;
+                            // The fields for the old one are gone.
+                            [id_ok, rate_ok, battery_ok].iter().for_each(|ok| ok.set(true));
                         }
                     })>
                     {protocol_name(p)}
@@ -202,7 +219,7 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
             }).collect_view()}
         </div>
         <Show when=move || protocol.get() == CanProtocol::DroneCan>
-            <p class="hint segmented-hint">"The autopilot sees a DroneCAN smart battery. In ArduPilot, set BATT_MONITOR to 8."</p>
+            <p class="hint segmented-hint">"The autopilot sees a DroneCAN smart battery. In ArduPilot, set BATT_MONITOR to 8. With several packs, BATT_SERIAL_NUM picks one by its battery number."</p>
         </Show>
         <Show when=move || protocol.get() == CanProtocol::Inverter>
             <p class="hint segmented-hint">"The inverter sees a Pylontech battery. Set its battery type to Pylontech or lithium over CAN."</p>
@@ -260,7 +277,22 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                     CanProtocol::DroneCan => "DroneCAN uses 1000",
                 }}</small>
             </label>
-            {move || protocol.get().node_ids().map(|(min, max)| view! {
+            <Show when=move || protocol.get() == CanProtocol::DroneCan>
+                <div class="field">
+                    <span>"Automatic node ID"</span>
+                    <label class="check">
+                        <input type="checkbox" class="switch"
+                            prop:checked=move || auto_id.get()
+                            on:change=move |ev| {
+                                let auto = event_target_checked(&ev);
+                                id_ok.set(true);
+                                edit(&|s| s.node_id = if auto { CanSettings::AUTO_NODE_ID } else { DRONE_NODE_ID });
+                            } />
+                        "The autopilot chooses"
+                    </label>
+                </div>
+            </Show>
+            {move || protocol.get().node_ids().filter(|_| !auto_id.get()).map(|(min, max)| view! {
                 <NumberField
                     label="Node ID"
                     hint=format!("{min} to {max}, unique on the bus")
@@ -271,17 +303,35 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                     valid=id_ok
                 />
             })}
-            <Show when=move || protocol.get() == CanProtocol::Vesc>
-            <NumberField
-                label="Updates per second"
-                hint=format!("1 to {}", CanSettings::MAX_RATE_HZ)
-                min=1
-                max=CanSettings::MAX_RATE_HZ
-                value=Signal::derive(move || draft.get().rate_hz)
-                set=move |hz| edit(&|s| s.rate_hz = hz)
-                valid=rate_ok
-            />
+            <Show when=move || protocol.get() == CanProtocol::DroneCan>
+                <NumberField
+                    label="Battery number"
+                    hint="0 for the first pack. Give each pack its own.".to_string()
+                    min=0
+                    max=255
+                    value=Signal::derive(move || draft.get().battery)
+                    set=move |n| edit(&|s| s.battery = n)
+                    valid=battery_ok
+                />
             </Show>
+            {move || {
+                let p = protocol.get();
+                let max = p.rates_hz().1;
+                (p != CanProtocol::Inverter).then(|| view! {
+                    <NumberField
+                        label="Updates per second"
+                        hint=match p {
+                            CanProtocol::DroneCan => format!("1 to {max}. The BMS is read about once a second, so more only repeats values."),
+                            _ => format!("1 to {max}"),
+                        }
+                        min=1
+                        max=max
+                        value=Signal::derive(move || draft.get().rate_hz)
+                        set=move |hz| edit(&|s| s.rate_hz = hz)
+                        valid=rate_ok
+                    />
+                })
+            }}
         </div>
         <Actions
             ctx=ctx
@@ -290,7 +340,7 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
             ready=Signal::derive(move || ctx.pins_ready() && match protocol.get() {
                 CanProtocol::Vesc => id_ok.get() && rate_ok.get(),
                 CanProtocol::Inverter => missing().is_none(),
-                CanProtocol::DroneCan => id_ok.get(),
+                CanProtocol::DroneCan => id_ok.get() && rate_ok.get() && battery_ok.get(),
             })
             save=save
             note=Signal::derive(move || if ctx.pins_changed() || !on.get() { RESTARTS } else { "" })
