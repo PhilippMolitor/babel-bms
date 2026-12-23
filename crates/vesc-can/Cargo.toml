@@ -9,10 +9,11 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-defmt = ["dep:defmt", "bms-core/defmt", "heapless/defmt"]
+defmt = ["dep:defmt", "bms-core/defmt", "can-bus/defmt", "heapless/defmt"]
 
 [dependencies]
 bms-core.workspace = true
+can-bus.workspace = true
 defmt = { workspace = true, optional = true }
 heapless.workspace = true
 

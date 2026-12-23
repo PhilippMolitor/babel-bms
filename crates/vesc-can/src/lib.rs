@@ -19,14 +19,8 @@
 #![no_std]
 
 use bms_core::BatteryState;
+use can_bus::{Frame, Id};
 use heapless::Vec;
-
-/// Default CAN bitrate of VESC controllers.
-pub const DEFAULT_BITRATE: u32 = 500_000;
-/// Default node ID for the emulated BMS.
-pub const DEFAULT_NODE_ID: u8 = 10;
-/// How often to send telemetry by default.
-pub const DEFAULT_RATE_HZ: u8 = 10;
 
 /// VESC CAN packet IDs (`CAN_PACKET_ID` in `datatypes.h`) this crate uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,40 +52,28 @@ impl PacketId {
 /// `HW_TYPE_VESC_BMS`, sent in reply to a ping.
 pub const HW_TYPE_VESC_BMS: u8 = 1;
 
-/// A classic CAN frame with an extended (29-bit) ID.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct Frame {
-    pub id: u32,
-    len: u8,
-    data: [u8; 8],
+/// The VESC packet ID of a frame (bits 8..16 of its ID), if it is one.
+pub const fn packet(frame: &Frame) -> Option<u8> {
+    match frame.id {
+        Id::Extended(id) => Some((id >> 8) as u8),
+        Id::Standard(_) => None,
+    }
 }
 
-impl Frame {
-    /// A frame with the first eight bytes of `data`.
-    pub fn new(id: u32, data: &[u8]) -> Self {
-        let mut d = [0; 8];
-        let mut len = 0;
-        for (dst, &src) in d.iter_mut().zip(data) {
-            *dst = src;
-            len += 1;
-        }
-        Self { id, len, data: d }
+/// The node ID in a frame (bits 0..8 of its ID): the sender's, or for a
+/// ping the receiver's. `None` if it isn't a VESC frame.
+pub const fn node(frame: &Frame) -> Option<u8> {
+    match frame.id {
+        Id::Extended(id) => Some(id as u8),
+        Id::Standard(_) => None,
     }
+}
 
-    pub fn data(&self) -> &[u8] {
-        self.data.get(..self.len as usize).unwrap_or(&self.data)
-    }
-
-    /// The VESC packet ID (bits 8..16 of the ID).
-    pub const fn packet(&self) -> u8 {
-        (self.id >> 8) as u8
-    }
-
-    /// The sender's node ID (bits 0..8 of the ID).
-    pub const fn node(&self) -> u8 {
-        self.id as u8
-    }
+/// The node ID of the VESC controller that sent this frame, if it is one of
+/// a controller's status packets (`CAN_PACKET_STATUS` to `STATUS_6`).
+pub fn controller(frame: &Frame) -> Option<u8> {
+    let status = matches!(packet(frame)?, 9 | 14 | 15 | 16 | 27 | 58);
+    if status { node(frame) } else { None }
 }
 
 /// Builds frame payloads the way VESC's `buffer_append_*` do. A frame holds
@@ -122,7 +104,7 @@ impl Buf {
         self.i16(sat_i16(v * scale));
     }
     fn frame(&self, packet: PacketId, node: u8) -> Frame {
-        Frame::new(packet.can_id(node), &self.0)
+        Frame::extended(packet.can_id(node), &self.0)
     }
 }
 
@@ -197,14 +179,6 @@ pub const MAX_FRAMES: usize = 24;
 pub struct Telemetry {
     /// Our node ID on the CAN bus; must differ from every controller's.
     pub node_id: u8,
-}
-
-impl Default for Telemetry {
-    fn default() -> Self {
-        Self {
-            node_id: DEFAULT_NODE_ID,
-        }
-    }
 }
 
 impl Telemetry {
@@ -293,7 +267,7 @@ impl Telemetry {
             let t_max = state.max_temperature().map_or(0, |t| {
                 (t.0 / 10).clamp(i8::MIN as i16, i8::MAX as i16) as i8
             });
-            let charge_allowed = state.charge_fet_on && !charge_fault(state);
+            let charge_allowed = state.can_charge();
             let stat = state.is_charging() as u8
                 | (state.balancing as u8) << 1
                 | (charge_allowed as u8) << 2
@@ -326,9 +300,9 @@ impl Telemetry {
     /// The reply to a received frame, if it needs one: a ping addressed to
     /// us gets a pong saying we are a VESC BMS.
     pub fn reply(&self, rx: &Frame) -> Option<Frame> {
-        if rx.packet() == PacketId::Ping as u8 && rx.node() == self.node_id {
+        if packet(rx) == Some(PacketId::Ping as u8) && node(rx) == Some(self.node_id) {
             let sender = *rx.data().first()?;
-            return Some(Frame::new(
+            return Some(Frame::extended(
                 PacketId::Pong.can_id(sender),
                 &[self.node_id, HW_TYPE_VESC_BMS],
             ));
@@ -337,122 +311,6 @@ impl Telemetry {
     }
 }
 
-fn charge_fault(s: &BatteryState) -> bool {
-    let f = &s.faults;
-    f.cell_overvoltage
-        || f.pack_overvoltage
-        || f.charge_overtemp
-        || f.charge_undertemp
-        || f.charge_overcurrent
-        || f.short_circuit
-        || f.frontend_error
-}
-
 fn percent_to_255(p: u8) -> u8 {
     (p.min(100) as u16 * 255 / 100) as u8
-}
-
-/// Node IDs taken by other devices, learnt from traffic on the bus, so the
-/// emulated BMS can pick a free one.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SeenNodes([u32; 8]);
-
-impl SeenNodes {
-    pub fn record(&mut self, frame: &Frame) {
-        let n = frame.node();
-        if let Some(word) = self.0.get_mut(n as usize / 32) {
-            *word |= 1 << (n % 32);
-        }
-    }
-
-    pub fn contains(&self, node: u8) -> bool {
-        (self.0.get(node as usize / 32)).is_some_and(|word| word & (1 << (node % 32)) != 0)
-    }
-
-    /// `preferred` if nobody uses it, else the next free ID (wrapping, never
-    /// 255, which is VESC's broadcast ID).
-    pub fn free_id(&self, preferred: u8) -> u8 {
-        (0..255u16)
-            .map(|i| ((preferred as u16 + i) % 255) as u8)
-            .find(|&id| !self.contains(id))
-            .unwrap_or(preferred)
-    }
-}
-
-/// CAN bitrates a VESC can be set to (kbit/s).
-pub const BITRATES_KBPS: [u16; 4] = [125, 250, 500, 1000];
-
-/// User settings of the VESC BMS emulation, kept in flash.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct Settings {
-    /// Send telemetry at all.
-    pub enabled: bool,
-    /// Our node ID; must differ from every VESC on the bus.
-    pub node_id: u8,
-    /// Bus bitrate in kbit/s, one of [`BITRATES_KBPS`].
-    pub kbps: u16,
-    /// Telemetry rounds per second, 1..=50.
-    pub rate_hz: u8,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            node_id: DEFAULT_NODE_ID,
-            kbps: (DEFAULT_BITRATE / 1000) as u16,
-            rate_hz: DEFAULT_RATE_HZ,
-        }
-    }
-}
-
-impl Settings {
-    pub const MAX_RATE_HZ: u8 = 50;
-    /// Size of the flash record.
-    pub const LEN: usize = 8;
-    const MAGIC: [u8; 2] = *b"VC";
-
-    /// True if every field is in range.
-    pub fn is_valid(&self) -> bool {
-        self.node_id < 255
-            && BITRATES_KBPS.contains(&self.kbps)
-            && (1..=Self::MAX_RATE_HZ).contains(&self.rate_hz)
-    }
-
-    pub fn to_bytes(&self) -> [u8; Self::LEN] {
-        let k = self.kbps.to_le_bytes();
-        let mut b = [
-            Self::MAGIC[0],
-            Self::MAGIC[1],
-            self.enabled as u8,
-            self.node_id,
-            k[0],
-            k[1],
-            self.rate_hz,
-            0,
-        ];
-        b[7] = checksum(&b[..7]);
-        b
-    }
-
-    /// Reads a record written by [`Self::to_bytes`]; `None` for erased flash
-    /// or anything invalid.
-    pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        let b: &[u8; Self::LEN] = b.first_chunk()?;
-        if b[..2] != Self::MAGIC || b[7] != checksum(&b[..7]) {
-            return None;
-        }
-        let s = Self {
-            enabled: b[2] != 0,
-            node_id: b[3],
-            kbps: u16::from_le_bytes([b[4], b[5]]),
-            rate_hz: b[6],
-        };
-        s.is_valid().then_some(s)
-    }
-}
-
-fn checksum(b: &[u8]) -> u8 {
-    b.iter().fold(0x5Au8, |a, &x| a.rotate_left(1) ^ x)
 }

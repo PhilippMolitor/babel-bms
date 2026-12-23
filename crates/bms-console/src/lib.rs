@@ -20,8 +20,9 @@
 //! | `WATCH on=1` | send `DATA ..` lines with every reading (`on=0` stops) |
 //! | `LOG on=1` | send the firmware log: the lines kept, then each new one, as `LOG t=<ms since start> lvl=info\|warn\|error msg=..` (`on=0` stops) |
 //! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
-//! | `CAN` | → `CAN ..`: VESC BMS emulation settings and bus state |
-//! | `CAN on=1 id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..` |
+//! | `CAN` | → `CAN ..`: what the CAN bus is for, its settings and its state |
+//! | `CAN on=1 proto=vesc id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..`. `proto`: what is connected, `vesc` or `inverter`; changing it sets its usual bitrate unless `kbps` is given |
+//! | `CAN proto=inverter chgdv=560 disdv=480 chgda=500 disda=1000` | an inverter's limits: charge and discharge voltage and current, in tenths. It can't be switched on without all four |
 //! | `LINK` | → `LINK via=ble\|uart proto=jbd\|daly`: how the board reaches the BMS, and the protocol for UART |
 //! | `LINK via=uart proto=daly` | change and save either; takes effect at once → `LINK ..` (also sent to every link) |
 //! | `HID` | → `HID on=0\|1 when=always\|low\|never warn=20 shut=5 active=0\|1`: the battery the computer sees (`active`: shown since start-up; `on` applies at the next one) |
@@ -50,10 +51,10 @@
 pub use bms_ble::relay::{Name as RelayName, PinSource, RelayPin, RelaySettings};
 pub use bms_uart::{LinkSettings, Protocol as UartProtocol};
 pub use board_pins::{Pins, PinsUpdate};
+pub use can_bus::{Limits as CanLimits, Protocol as CanProtocol, Settings as CanSettings};
 use heapless::String;
 pub use hid_power::{OnBattery, Settings as HidSettings};
 pub use onboard_web::wifi::{Name as WifiName, Pass as WifiPass, WifiSettings};
-pub use vesc_can::Settings as CanSettings;
 
 /// Longest line either side sends (a `DATA` line with 32 cells fits).
 pub const MAX_LINE: usize = 512;
@@ -142,6 +143,11 @@ mod tests {
             node_id: Some(42),
             kbps: Some(250),
             rate_hz: Some(20),
+            protocol: Some(CanProtocol::Inverter),
+            charge_dv: Some(560),
+            discharge_dv: Some(480),
+            charge_da: Some(500),
+            discharge_da: Some(1000),
         }));
         roundtrip_cmd(Command::Can(CanUpdate {
             node_id: Some(3),
@@ -151,6 +157,8 @@ mod tests {
         assert_eq!(Command::parse("CAN id=255"), Err(Error::BadArgument));
         assert_eq!(Command::parse("CAN hz=0"), Err(Error::BadArgument));
         assert_eq!(Command::parse("CAN on=x"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("CAN proto=lin"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("CAN chgda=9999"), Err(Error::BadArgument));
         roundtrip_cmd(Command::Pair {
             kind: BmsKind::Jbd,
             addr: A,
@@ -464,8 +472,29 @@ mod tests {
             settings: CanSettings::default(),
             bus: CanBus::NoAck,
             id_conflict: true,
-            vescs: 2,
+            heard: 2,
         }));
+    }
+
+    #[test]
+    fn an_inverter_starts_only_with_its_limits() {
+        let update = |l| match Command::parse(l) {
+            Ok(Command::Can(u)) => u,
+            other => panic!("{l}: {other:?}"),
+        };
+        let start = update("CAN on=1 proto=inverter");
+        let board = CanSettings {
+            kbps: 250,
+            ..CanSettings::default()
+        };
+        assert_eq!(start.apply(board), None);
+        let limits = update("CAN on=0 chgdv=560 disdv=480 chgda=500 disda=1000");
+        let ready = start.apply(limits.apply(board).unwrap()).unwrap();
+        assert!(ready.enabled);
+        // A new protocol brings its bitrate, the same one keeps the board's.
+        assert_eq!(ready.kbps, 500);
+        let slow = CanSettings { kbps: 250, ..ready };
+        assert_eq!(start.apply(slow), Some(slow));
     }
 
     #[test]

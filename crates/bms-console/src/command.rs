@@ -11,8 +11,8 @@ use crate::codec::{
 };
 use crate::display::{DisplayUpdate, LayoutUpdate, parse_block, write_block};
 use crate::{
-    CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery, PinsUpdate, RelayName,
-    RelayPin, RelaySettings, UartProtocol, WifiName, WifiPass,
+    CanLimits, CanProtocol, CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery,
+    PinsUpdate, RelayName, RelayPin, RelaySettings, UartProtocol, WifiName, WifiPass,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,9 +174,16 @@ impl WifiUpdate {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CanUpdate {
     pub enabled: Option<bool>,
+    /// Also sets the protocol's usual bitrate, unless `kbps` says another.
+    pub protocol: Option<CanProtocol>,
     pub node_id: Option<u8>,
     pub kbps: Option<u16>,
     pub rate_hz: Option<u8>,
+    /// Tenths of a volt or an amp, as in [`CanLimits`].
+    pub charge_dv: Option<u16>,
+    pub discharge_dv: Option<u16>,
+    pub charge_da: Option<u16>,
+    pub discharge_da: Option<u16>,
 }
 
 impl CanUpdate {
@@ -186,11 +193,23 @@ impl CanUpdate {
 
     /// `settings` with these changes, if the result is valid.
     pub fn apply(&self, settings: CanSettings) -> Option<CanSettings> {
+        let kbps = match self.protocol {
+            Some(p) if p != settings.protocol => p.default_kbps(),
+            _ => settings.kbps,
+        };
+        let limits = settings.limits;
         let s = CanSettings {
             enabled: self.enabled.unwrap_or(settings.enabled),
+            protocol: self.protocol.unwrap_or(settings.protocol),
             node_id: self.node_id.unwrap_or(settings.node_id),
-            kbps: self.kbps.unwrap_or(settings.kbps),
+            kbps: self.kbps.unwrap_or(kbps),
             rate_hz: self.rate_hz.unwrap_or(settings.rate_hz),
+            limits: CanLimits {
+                charge_dv: self.charge_dv.unwrap_or(limits.charge_dv),
+                discharge_dv: self.discharge_dv.unwrap_or(limits.discharge_dv),
+                charge_da: self.charge_da.unwrap_or(limits.charge_da),
+                discharge_da: self.discharge_da.unwrap_or(limits.discharge_da),
+            },
         };
         s.is_valid().then_some(s)
     }
@@ -253,11 +272,24 @@ impl Command {
                     enabled: arg(l, "on")
                         .map(|v| parse_bool(v).ok_or(Error::BadArgument))
                         .transpose()?,
+                    protocol: arg(l, "proto")
+                        .map(|v| CanProtocol::parse(v).ok_or(Error::BadArgument))
+                        .transpose()?,
                     node_id: num(l, "id")?,
                     kbps: num(l, "kbps")?,
                     rate_hz: num(l, "hz")?,
+                    charge_dv: num(l, "chgdv")?,
+                    discharge_dv: num(l, "disdv")?,
+                    charge_da: num(l, "chgda")?,
+                    discharge_da: num(l, "disda")?,
                 };
-                if u.apply(CanSettings::default()).is_none() {
+                // Each number by itself. Whether they are enough to switch
+                // it on depends on what the board has saved.
+                let off = CanUpdate {
+                    enabled: Some(false),
+                    ..u
+                };
+                if off.apply(CanSettings::default()).is_none() {
                     return Err(Error::BadArgument);
                 }
                 Self::Can(u)
@@ -398,8 +430,19 @@ impl Command {
                 if let Some(v) = u.kbps {
                     write!(w, " kbps={v}")?;
                 }
-                if let Some(v) = u.rate_hz {
-                    write!(w, " hz={v}")?;
+                if let Some(v) = u.protocol {
+                    write!(w, " proto={}", v.as_str())?;
+                }
+                for (key, value) in [
+                    ("hz", u.rate_hz.map(u16::from)),
+                    ("chgdv", u.charge_dv),
+                    ("disdv", u.discharge_dv),
+                    ("chgda", u.charge_da),
+                    ("disda", u.discharge_da),
+                ] {
+                    if let Some(v) = value {
+                        write!(w, " {key}={v}")?;
+                    }
                 }
                 Ok(())
             }

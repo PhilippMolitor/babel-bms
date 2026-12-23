@@ -1,13 +1,16 @@
-//! VESC BMS emulation on the CAN bus (TWAI + SN65HVD230 transceiver).
+//! The CAN bus (TWAI + SN65HVD230 transceiver).
 //!
-//! Every `1 / rate_hz` seconds the latest BMS reading goes out as the
-//! telemetry of a VESC BMS (`vesc-can`). A VESC motor controller set to
-//! *BMS type: VESC* then limits current on cell temperature, SoC and cell
-//! voltages and shows the pack in VESC Tool, as with a real VESC BMS.
+//! The latest BMS reading goes out in the frames of the protocol chosen in
+//! the setup app, one at a time:
 //!
-//! Without fresh BMS data nothing is sent: the controller drops the BMS after
-//! two seconds and runs as if none was attached, exactly like when a real
-//! VESC BMS is unplugged.
+//! - VESC (`vesc-can`): the telemetry of a VESC BMS. A controller set to
+//!   *BMS type: VESC* limits current on it and shows the pack in VESC Tool.
+//! - Inverter (`inverter-can`): a Pylontech battery. The inverter charges
+//!   and discharges within the limits entered in the setup app.
+//!
+//! Without fresh BMS data nothing is sent, as if the battery was unplugged:
+//! a VESC drops the BMS after two seconds and runs as if none was attached,
+//! and an inverter reports the battery lost.
 //!
 //! CAN runs once it has pins (`pins.rs`) and is switched on. Settings come
 //! from flash and can be changed from the setup app (`CAN`
@@ -17,7 +20,9 @@ use core::cell::RefCell;
 
 use crate::log::{info, warn};
 use bms_console::{CanBus, CanStatus, CanUpdate, Reply};
-use embassy_futures::select::{Either3, select3};
+use bms_core::BatteryState;
+use can_bus::{Frame, Id, Limits, Protocol, SeenNodes, Settings};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -26,9 +31,10 @@ use esp_hal::Async;
 use esp_hal::gpio::AnyPin;
 use esp_hal::peripherals::TWAI0;
 use esp_hal::twai::{
-    BaudRate, EspTwaiError, EspTwaiFrame, ExtendedId, Id, Twai, TwaiConfiguration, TwaiMode,
+    self, BaudRate, EspTwaiError, EspTwaiFrame, ExtendedId, StandardId, Twai, TwaiConfiguration,
+    TwaiMode, TwaiTx,
 };
-use vesc_can::{Counters, Frame, PacketId, SeenNodes, Settings, Telemetry};
+use vesc_can::{Counters, PacketId, Telemetry};
 
 use crate::console;
 use crate::storage::STORAGE;
@@ -43,13 +49,11 @@ static STATUS: Mutex<CriticalSectionRawMutex, RefCell<CanStatus>> =
     Mutex::new(RefCell::new(CanStatus {
         settings: Settings {
             enabled: false,
-            node_id: vesc_can::DEFAULT_NODE_ID,
-            kbps: 500,
-            rate_hz: vesc_can::DEFAULT_RATE_HZ,
+            ..Settings::DEFAULT
         },
         bus: CanBus::Off,
         id_conflict: false,
-        vescs: 0,
+        heard: 0,
     }));
 static UPDATE: Signal<CriticalSectionRawMutex, CanUpdate> = Signal::new();
 
@@ -80,19 +84,112 @@ fn baud(kbps: u16) -> BaudRate {
 }
 
 fn to_esp(f: &Frame) -> Option<EspTwaiFrame> {
-    EspTwaiFrame::new(ExtendedId::new(f.id)?, f.data())
-}
-
-fn from_esp(f: &EspTwaiFrame) -> Option<Frame> {
-    match f.identifier() {
-        Id::Extended(id) => Some(Frame::new(id.as_raw(), f.data())),
-        Id::Standard(_) => None,
+    match f.id {
+        Id::Standard(id) => EspTwaiFrame::new(StandardId::new(id)?, f.data()),
+        Id::Extended(id) => EspTwaiFrame::new(ExtendedId::new(id)?, f.data()),
     }
 }
 
-/// VESC controller status packets: a node sending one is a VESC.
-fn is_vesc_status(p: u8) -> bool {
-    matches!(p, 9 | 14 | 15 | 16 | 27 | 58)
+fn from_esp(f: &EspTwaiFrame) -> Frame {
+    match f.identifier() {
+        twai::Id::Extended(id) => Frame::extended(id.as_raw(), f.data()),
+        twai::Id::Standard(id) => Frame::standard(id.as_raw(), f.data()),
+    }
+}
+
+/// What the running protocol makes of a frame from the bus.
+#[derive(Default)]
+struct Received {
+    /// A device this protocol talks to sent it, by its node ID.
+    device: Option<u8>,
+    /// Somebody else uses our node ID.
+    conflict: bool,
+    reply: Option<Frame>,
+}
+
+/// The protocol the bus runs, with what it keeps between rounds.
+enum Output {
+    Vesc {
+        telemetry: Telemetry,
+        counters: Counters,
+    },
+    Inverter(Limits),
+}
+
+impl Output {
+    fn new(settings: &Settings) -> Self {
+        match settings.protocol {
+            Protocol::Vesc => Self::Vesc {
+                telemetry: Telemetry {
+                    node_id: settings.node_id,
+                },
+                counters: Counters::default(),
+            },
+            Protocol::Inverter => Self::Inverter(settings.limits),
+        }
+    }
+
+    /// The time between two rounds.
+    fn period(&self, settings: &Settings) -> Duration {
+        match self {
+            Self::Vesc { .. } => Duration::from_hz(settings.rate_hz.max(1) as u64),
+            Self::Inverter(_) => Duration::from_millis(inverter_can::PERIOD_MS as u64),
+        }
+    }
+
+    /// Sends one round for `state`, `dt_ms` after the last one.
+    async fn send(
+        &mut self,
+        tx: &mut TwaiTx<'_, Async>,
+        state: &BatteryState,
+        dt_ms: u32,
+    ) -> CanBus {
+        match self {
+            Self::Vesc {
+                telemetry,
+                counters,
+            } => {
+                counters.update(state, dt_ms);
+                transmit(tx, &telemetry.frames(state, counters)).await
+            }
+            Self::Inverter(limits) => {
+                let frames = inverter_can::frames(state, limits);
+                if frames.is_empty() {
+                    return CanBus::Waiting;
+                }
+                transmit(tx, &frames).await
+            }
+        }
+    }
+
+    fn receive(&self, frame: &Frame) -> Received {
+        match self {
+            Self::Vesc { telemetry, .. } => Received {
+                device: vesc_can::controller(frame),
+                // A ping carries the ID of the node it is for.
+                conflict: vesc_can::node(frame) == Some(telemetry.node_id)
+                    && vesc_can::packet(frame) != Some(PacketId::Ping as u8),
+                reply: telemetry.reply(frame),
+            },
+            // No node IDs here: one inverter, counted as node 0.
+            Self::Inverter(_) => Received {
+                device: inverter_can::is_inverter(frame).then_some(0),
+                ..Received::default()
+            },
+        }
+    }
+}
+
+/// Sends `frames` in order, up to the first that fails.
+async fn transmit(tx: &mut TwaiTx<'_, Async>, frames: &[Frame]) -> CanBus {
+    for frame in frames.iter().filter_map(to_esp) {
+        match tx.transmit_async(&frame).await {
+            Ok(()) => {}
+            Err(EspTwaiError::BusOff) => return CanBus::BusOff,
+            Err(_) => return CanBus::NoAck,
+        }
+    }
+    CanBus::Ok
 }
 
 #[embassy_executor::task]
@@ -113,18 +210,17 @@ pub async fn can_task(
                 CanBus::Off
             };
             s.id_conflict = false;
-            s.vescs = 0;
+            s.heard = 0;
         });
         info!(
-            "CAN: {} id {} at {} kbit/s, {} Hz",
+            "CAN: {} for {} at {} kbit/s",
             match (settings.enabled, wires.is_some()) {
                 (true, true) => "on",
                 (true, false) => "off, no pins chosen,",
                 (false, _) => "off",
             },
-            settings.node_id,
-            settings.kbps,
-            settings.rate_hz
+            settings.protocol.as_str(),
+            settings.kbps
         );
         let update = if settings.enabled
             && let Some((tx, rx)) = &mut wires
@@ -156,16 +252,12 @@ pub async fn can_task(
     }
 }
 
-/// Sends telemetry and answers pings until the settings change.
+/// Sends the battery's data and answers the bus until the settings change.
 async fn run(can: &mut Twai<'_, Async>, settings: Settings) -> CanUpdate {
-    let telemetry = Telemetry {
-        node_id: settings.node_id,
-    };
-    let mut counters = Counters::default();
-    let mut seen = SeenNodes::default();
-    let mut vescs = SeenNodes::default();
+    let mut output = Output::new(&settings);
+    let mut devices = SeenNodes::default();
     let mut conflict_at: Option<Instant> = None;
-    let mut ticker = Ticker::every(Duration::from_hz(settings.rate_hz.max(1) as u64));
+    let mut ticker = Ticker::every(output.period(&settings));
     let mut last = Instant::now();
 
     loop {
@@ -180,27 +272,23 @@ async fn run(can: &mut Twai<'_, Async>, settings: Settings) -> CanUpdate {
         let (rx, tx) = can.split_mut();
         match select3(rx.receive_async(), ticker.next(), UPDATE.wait()).await {
             Either3::First(Ok(f)) => {
-                let Some(f) = from_esp(&f) else { continue };
-                seen.record(&f);
-                if is_vesc_status(f.packet()) && !vescs.contains(f.node()) {
-                    vescs.record(&f);
-                    let n = (0..=255u8).filter(|&i| vescs.contains(i)).count() as u8;
-                    set_status(|s| s.vescs = n);
-                    info!("CAN: VESC {} on the bus", f.node());
+                let received = output.receive(&from_esp(&f));
+                if let Some(node) = received.device
+                    && !devices.contains(node)
+                {
+                    devices.record(node);
+                    set_status(|s| s.heard = devices.count());
+                    info!("CAN: {} {} on the bus", settings.protocol.as_str(), node);
                 }
-                if f.node() == settings.node_id && f.packet() != PacketId::Ping as u8 {
+                if received.conflict {
                     if conflict_at.is_none() {
-                        warn!(
-                            "CAN: another node uses our ID {}; free: {}",
-                            settings.node_id,
-                            seen.free_id(settings.node_id)
-                        );
+                        warn!("CAN: another node uses our ID {}", settings.node_id);
                     }
                     conflict_at = Some(Instant::now());
                     set_status(|s| s.id_conflict = true);
                 }
-                if let Some(reply) = telemetry.reply(&f).as_ref().and_then(to_esp) {
-                    let _ = tx.transmit_async(&reply).await;
+                if let Some(reply) = &received.reply {
+                    transmit(tx, core::slice::from_ref(reply)).await;
                 }
             }
             Either3::First(Err(_)) => {}
@@ -212,30 +300,11 @@ async fn run(can: &mut Twai<'_, Async>, settings: Settings) -> CanUpdate {
                     conflict_at = None;
                     set_status(|s| s.id_conflict = false);
                 }
-                let Some(state) = crate::current_within(FRESH) else {
-                    set_status(|s| s.bus = CanBus::Waiting);
-                    continue;
+                let bus = match crate::current_within(FRESH) {
+                    Some(state) => output.send(tx, &state, dt).await,
+                    None => CanBus::Waiting,
                 };
-                counters.update(&state, dt);
-                let mut result = CanBus::Ok;
-                for frame in telemetry
-                    .frames(&state, &counters)
-                    .iter()
-                    .filter_map(to_esp)
-                {
-                    match tx.transmit_async(&frame).await {
-                        Ok(()) => {}
-                        Err(EspTwaiError::BusOff) => {
-                            result = CanBus::BusOff;
-                            break;
-                        }
-                        Err(_) => {
-                            result = CanBus::NoAck;
-                            break;
-                        }
-                    }
-                }
-                set_status(|s| s.bus = result);
+                set_status(|s| s.bus = bus);
             }
             Either3::Third(u) => return u,
         }
@@ -243,8 +312,8 @@ async fn run(can: &mut Twai<'_, Async>, settings: Settings) -> CanUpdate {
 }
 
 async fn wait_or_update(d: Duration) -> Option<CanUpdate> {
-    match embassy_futures::select::select(Timer::after(d), UPDATE.wait()).await {
-        embassy_futures::select::Either::First(()) => None,
-        embassy_futures::select::Either::Second(u) => Some(u),
+    match select(Timer::after(d), UPDATE.wait()).await {
+        Either::First(()) => None,
+        Either::Second(u) => Some(u),
     }
 }

@@ -1,5 +1,5 @@
 //! The setup tabs: where the data comes from (BMS), a tab for each thing it
-//! goes to (computer, VESC, display), and the board itself. Every feature is
+//! goes to (computer, CAN bus, display), and the board itself. Every feature is
 //! off until switched on here.
 //!
 //! A feature with a tab of its own shows its settings right away; the BMS
@@ -69,7 +69,7 @@ impl Row {
             Row::Bluetooth => "Bluetooth",
             Row::Uart => "Wired UART",
             Row::Computer => "This computer",
-            Row::Can => "VESC motor controller",
+            Row::Can => "CAN bus",
             Row::Display => "Display",
             Row::PhoneApp => "Phone app",
             Row::Light => "Status light",
@@ -551,7 +551,7 @@ pub(crate) fn poll_can(ui: Ui) {
 pub(crate) fn tab_info(ui: Ui, tab: Tab) -> Option<Info> {
     match tab {
         Tab::Computer => Some(computer_info(ui)),
-        Tab::Vesc => Some(can_info(ui)),
+        Tab::Can => Some(can_info(ui)),
         Tab::Display => Some(display_info(ui)),
         _ => None,
     }
@@ -577,7 +577,7 @@ pub(crate) fn SetupTab(
             }
             .into_any()
         }
-        Tab::Vesc => {
+        Tab::Can => {
             let ctx = Ctx::fixed(ui, board, Row::Can, busy);
             view! {
                 <Page ctx=ctx row=Row::Can info=Signal::derive(move || can_info(ui))>

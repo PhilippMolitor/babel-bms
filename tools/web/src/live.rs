@@ -244,7 +244,7 @@ fn FirstStep(ui: Ui) -> impl IntoView {
                 {move || if all_off(ui) {
                     view! {
                         <h1>"Pair your BMS to get started"</h1>
-                        <p>"Then choose where its data goes: this computer, a VESC or a display."</p>
+                        <p>"Then choose where its data goes: this computer, a VESC, a solar inverter or a display."</p>
                     }
                 } else {
                     view! {

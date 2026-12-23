@@ -18,7 +18,7 @@ use crate::view::icon;
 pub(crate) enum Tab {
     Bms,
     Computer,
-    Vesc,
+    Can,
     Display,
     Board,
     Firmware,
@@ -29,7 +29,7 @@ impl Tab {
     const ALL: [Tab; 7] = [
         Tab::Bms,
         Tab::Computer,
-        Tab::Vesc,
+        Tab::Can,
         Tab::Display,
         Tab::Board,
         Tab::Firmware,
@@ -40,7 +40,7 @@ impl Tab {
         match self {
             Tab::Bms => "BMS",
             Tab::Computer => "Computer",
-            Tab::Vesc => "VESC",
+            Tab::Can => "CAN",
             Tab::Display => "Display",
             Tab::Board => "Board",
             Tab::Firmware => "Firmware",
@@ -52,7 +52,7 @@ impl Tab {
         match self {
             Tab::Bms => "battery",
             Tab::Computer => "laptop",
-            Tab::Vesc => "bus",
+            Tab::Can => "bus",
             Tab::Display => "display",
             Tab::Board => "chip",
             Tab::Firmware => "download",
@@ -64,7 +64,7 @@ impl Tab {
         match self {
             Tab::Bms => "bms",
             Tab::Computer => "computer",
-            Tab::Vesc => "vesc",
+            Tab::Can => "can",
             Tab::Display => "display",
             Tab::Board => "board",
             Tab::Firmware => "firmware",
@@ -94,7 +94,7 @@ pub(crate) fn tabs(offer: Offer, log: bool) -> Vec<Tab> {
     Tab::ALL
         .into_iter()
         .filter(|t| match t {
-            Tab::Bms | Tab::Vesc | Tab::Display => setup,
+            Tab::Bms | Tab::Can | Tab::Display => setup,
             Tab::Computer => offer == Offer::Setup { hid: true },
             Tab::Board => offer != Offer::NoBoard,
             Tab::Firmware => true,
@@ -260,15 +260,15 @@ mod tests {
         let c3 = Offer::Setup { hid: false };
         assert_eq!(
             tabs(c3, false),
-            [Tab::Bms, Tab::Vesc, Tab::Display, Tab::Board, Tab::Firmware]
+            [Tab::Bms, Tab::Can, Tab::Display, Tab::Board, Tab::Firmware]
         );
     }
 
     #[test]
     fn falls_back_to_the_first_tab_when_the_picked_one_goes() {
-        assert_eq!(shown(Tab::Vesc, &tabs(ALL, false)), Tab::Vesc);
+        assert_eq!(shown(Tab::Can, &tabs(ALL, false)), Tab::Can);
         // The board went away.
-        assert_eq!(shown(Tab::Vesc, &tabs(Offer::NoBoard, true)), Tab::Firmware);
+        assert_eq!(shown(Tab::Can, &tabs(Offer::NoBoard, true)), Tab::Firmware);
         // A board the page doesn't know says so first.
         assert_eq!(shown(Tab::Bms, &tabs(Offer::Unknown, true)), Tab::Board);
         assert_eq!(shown(Tab::Log, &[]), Tab::Firmware);

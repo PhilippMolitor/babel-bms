@@ -6,7 +6,7 @@ You choose the pins in the setup app: every feature that needs wires is off unti
 
 | Feature | Pins | Suggested |
 | --- | --- | --- |
-| VESC motor controller (CAN) | TX, RX | GPIO4, GPIO5 |
+| VESC or solar inverter (CAN) | TX, RX | GPIO4, GPIO5 |
 | Wired UART to the BMS | TX, RX | GPIO6, GPIO7 |
 | Switch or button for charging, discharging or balancing | 1 each | any free pin no other feature usually takes |
 | Debug log (defmt, 115200 baud) | TX | GPIO43 (GPIO21 on the C3 SuperMini; on the S3-DevKitC-1, GPIO43 is also its port marked UART). The setup app shows the log without it |
@@ -44,8 +44,17 @@ The ESP32-S3 and ESP32-C3 have a CAN controller (TWAI) but no transceiver. An SN
 
 - The bus needs 120 Ω between CANH and CANL at both ends. Most SN65HVD230 boards have one fitted (often a jumper or a 120 Ω resistor marked `121`); VESCs usually do too. With exactly two devices, keep both.
 - Share GND with the VESC. Without it the transceivers see no common reference.
-- Default bitrate 500 kbit/s and node ID 10 (VESC Tool's default bitrate). Change both in the setup app's **VESC** tab.
+- Default bitrate 500 kbit/s and node ID 10 (VESC Tool's default bitrate). Change both in the setup app's **CAN** tab.
 - In VESC Tool, set the motor's BMS limit mode if the controller should limit current by cell voltage and temperature.
+
+## Solar inverter CAN
+
+The board needs the same transceiver, wired to it the same way, and its CANH and CANL go to the inverter's battery (BMS) port. That is usually an RJ45 socket whose pins differ between makers, so look them up in the inverter's manual. Many ports carry RS485 on other pins of the same socket.
+
+- In the setup app's **CAN** tab, choose **Solar inverter** and enter the four limits. On the inverter, choose a Pylontech battery, or lithium over CAN.
+- The bus runs at 500 kbit/s. It needs 120 Ω at both ends: the inverter usually has its own, and most SN65HVD230 boards do too.
+- Connect the inverter port's CAN ground, if it has one, to the board's GND. If the pack powers the board, check with a meter that this ground carries no voltage against the board's GND first, or use an isolated CAN transceiver.
+- It hasn't been tried on a real inverter yet. Check on its display that voltage, current direction and limits are right before you leave it alone.
 
 ## Wired UART to the BMS (optional)
 

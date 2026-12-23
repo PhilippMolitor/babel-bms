@@ -22,7 +22,9 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
 | `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
 | `crates/hid-power` | HID Power Device report descriptor, reports, and the computer-side settings (when to claim battery power) | `no_std`, host-tested |
-| `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state, CAN settings | `no_std`, host-tested against a port of VESC's decoder |
+| `crates/can-bus` | What every CAN output shares: the frame, the choice of protocol, the CAN settings with an inverter's limits | `no_std`, host-tested |
+| `crates/inverter-can` | The battery state as a Pylontech low voltage battery for solar inverters | `no_std`, host-tested on frames worked out by hand from Pylontech's document |
+| `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state | `no_std`, host-tested against a port of VESC's decoder |
 | `crates/bms-display` | Displays: the layout and its blocks, drawing for OLEDs and LCDs, graphs, default layouts, and the panels with their start-up commands. Drawn on the board and in the setup app's preview | `no_std`, host-tested |
 | `firmware/esp32` | Embassy firmware: BLE central and the passthrough's stand-in peripheral, wired UART poller, USB HID + serial, TWAI, WiFi hotspot + web server | own workspace, `esp` toolchain |
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
@@ -112,9 +114,13 @@ JK support covers the JK02 protocol: firmware 10.x (24S layout) and 11.x or newe
 
 Every feature is off on a new board. `PINS` (`crates/board-pins`, `firmware/esp32/src/pins.rs`) says which pins CAN, the wired UART, the display, the switches and buttons and the debug log use; a feature without pins doesn't run. The board checks each change (no pin twice, none the board needs itself, a built-in part only on its own pins), saves it, and restarts by itself when a running driver would have to move: esp-hal gives each pin away once, at start. Changes that need no restart, such as switching a feature off, apply at once.
 
-## VESC CAN
+## CAN
 
-The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages, current, Ah/Wh counters, balancing, temperatures, SOC/SOH and charge state) and answers pings, so VESC Tool lists it as a BMS. The setup app shows the bus state (sending, no acknowledgement, bus-off), the VESCs heard and node ID conflicts. Details are in `crates/vesc-can/src/lib.rs`.
+The chips have one CAN controller, so the bus runs one protocol at a time (`can_bus::Protocol`), chosen in the setup app. A new one is a crate that turns a `BatteryState` into `can_bus::Frame`s, a variant of `Protocol` and one of `Output` in `firmware/esp32/src/can.rs`.
+
+**VESC.** The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages, current, Ah/Wh counters, balancing, temperatures, SOC/SOH and charge state) and answers pings, so VESC Tool lists it as a BMS. The setup app shows the bus state (sending, no acknowledgement, bus-off), the VESCs heard and node ID conflicts. Details are in `crates/vesc-can/src/lib.rs`.
+
+**Solar inverter.** The board sends the six frames of Pylontech's low voltage protocol once a second and listens for the inverter's `0x305`. The charge and discharge limits come from the user and have no defaults; without them the inverter output can't be switched on. A charge or discharge current limit goes to zero while the BMS's switch for it is open or one of its protections blocks it. Details are in `crates/inverter-can/src/lib.rs`.
 
 ## Display
 
@@ -143,7 +149,7 @@ A new command in the setup protocol needs an answer in `demo/board.rs` too; the 
 
 ## Setup protocol
 
-The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 id=10 kbps=500 hz=10`, `WIFI name=Garage%20pack pass=secret123`, `BOOTLOADER`.
+The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 proto=vesc id=10 kbps=500 hz=10`, `WIFI name=Garage%20pack pass=secret123`, `BOOTLOADER`.
 
 ## Releases
 

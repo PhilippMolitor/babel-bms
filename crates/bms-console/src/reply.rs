@@ -15,8 +15,8 @@ use crate::command::{parse_via, via_str};
 use crate::display::{DisplayStatus, LayoutStatus, parse_block, write_block};
 use crate::log::{Level, LogLine};
 use crate::{
-    CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, PinSource, Pins, PinsUpdate,
-    RelayName, UartProtocol, WifiName,
+    CanLimits, CanProtocol, CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery,
+    PinSource, Pins, PinsUpdate, RelayName, UartProtocol, WifiName,
 };
 
 /// The hotspot's settings and state, as in a `WIFI` line.
@@ -74,7 +74,7 @@ pub struct PinsStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum CanBus {
-    /// Emulation switched off in the settings.
+    /// Switched off in the settings.
     Off,
     /// On, but no BMS data to send yet.
     Waiting,
@@ -111,7 +111,7 @@ impl CanBus {
     }
 }
 
-/// Settings and state of the VESC BMS emulation, as in a `CAN` line.
+/// Settings and state of the CAN bus, as in a `CAN` line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CanStatus {
@@ -119,8 +119,8 @@ pub struct CanStatus {
     pub bus: CanBus,
     /// Another device on the bus sends with our node ID.
     pub id_conflict: bool,
-    /// VESC controllers heard on the bus (node IDs that sent a status).
-    pub vescs: u8,
+    /// Devices of the chosen protocol heard on the bus.
+    pub heard: u8,
 }
 
 /// What the board's link to the BMS is doing.
@@ -331,14 +331,19 @@ impl Reply {
             Self::Data(s) => write_data(w, s),
             Self::Can(c) => write!(
                 w,
-                "CAN on={} id={} kbps={} hz={} bus={} conflict={} vescs={}",
+                "CAN on={} proto={} id={} kbps={} hz={} chgdv={} disdv={} chgda={} disda={} bus={} conflict={} heard={}",
                 c.settings.enabled as u8,
+                c.settings.protocol.as_str(),
                 c.settings.node_id,
                 c.settings.kbps,
                 c.settings.rate_hz,
+                c.settings.limits.charge_dv,
+                c.settings.limits.discharge_dv,
+                c.settings.limits.charge_da,
+                c.settings.limits.discharge_da,
                 c.bus.as_str(),
                 c.id_conflict as u8,
-                c.vescs
+                c.heard
             ),
             Self::Wifi(s) => {
                 w.write_str("WIFI name=")?;
@@ -453,13 +458,20 @@ impl Reply {
             "CAN" => Self::Can(CanStatus {
                 settings: CanSettings {
                     enabled: parse_bool(arg(l, "on")?)?,
+                    protocol: CanProtocol::parse(arg(l, "proto")?)?,
                     node_id: arg(l, "id")?.parse().ok()?,
                     kbps: arg(l, "kbps")?.parse().ok()?,
                     rate_hz: arg(l, "hz")?.parse().ok()?,
+                    limits: CanLimits {
+                        charge_dv: arg(l, "chgdv")?.parse().ok()?,
+                        discharge_dv: arg(l, "disdv")?.parse().ok()?,
+                        charge_da: arg(l, "chgda")?.parse().ok()?,
+                        discharge_da: arg(l, "disda")?.parse().ok()?,
+                    },
                 },
                 bus: CanBus::parse(arg(l, "bus")?)?,
                 id_conflict: parse_bool(arg(l, "conflict")?)?,
-                vescs: arg(l, "vescs")?.parse().ok()?,
+                heard: arg(l, "heard")?.parse().ok()?,
             }),
             "WIFI" => Self::Wifi(WifiStatus {
                 name: decode(arg(l, "name")?)?,

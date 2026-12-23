@@ -46,6 +46,7 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 - **VESC forgets BMS data after 2 s** (`MAX_CAN_AGE_SEC`). Send at 1 Hz or faster; the default is 10 Hz.
 - **VESC current is positive when discharging**, the opposite of `BatteryState::current_ma`. Turn it around after the conversion to `f32`: `-current_ma` overflows for `i32::MIN`, which a JK can send.
 - **Current limits come from `SOC_SOH_TEMP_STAT`.** Without cell voltages the frame is meaningless, so it is not sent until cells are known.
+- **An inverter obeys the limits it is sent.** Charge voltage and currents in `0x351` are orders, not readings. They come from the user only, and a current limit is zero while the BMS blocks that direction.
 
 ## BMS
 
