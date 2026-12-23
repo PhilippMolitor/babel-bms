@@ -162,9 +162,9 @@ pub const PANELS: &[Panel] = &[
         0,
     ),
     Panel {
-        // This panel comes with the ST7789P3, wired without inversion and
-        // with blue first.
-        bgr: true,
+        // This panel comes with the ST7789P3, wired without inversion. Red
+        // comes first, seen on a real one: with blue first, as others set
+        // it, a red accent color showed blue.
         invert: false,
         ..st7789(
             "st7789-284x76",
@@ -778,9 +778,9 @@ mod tests {
             let p = s.panel.unwrap();
             (s.address_mode(p), s.origin(p))
         };
-        assert_eq!(at("st7789-284x76", 1), (MX | MV | BGR, (18, 82)));
-        assert_eq!(at("st7789-284x76", 3), (MY | MV | BGR, (18, 82)));
-        assert_eq!(at("st7789-284x76", 0), (BGR, (82, 18)));
+        assert_eq!(at("st7789-284x76", 1), (MX | MV, (18, 82)));
+        assert_eq!(at("st7789-284x76", 3), (MY | MV, (18, 82)));
+        assert_eq!(at("st7789-284x76", 0), (0, (82, 18)));
         assert_eq!(at("st7789-240x240", 0), (0, (0, 0)));
         assert_eq!(at("st7789-240x240", 2), (MX | MY, (0, 80)));
         assert_eq!(at("st7789-240x240", 3), (MY | MV, (80, 0)));
@@ -869,14 +869,14 @@ mod tests {
     fn overrides_win() {
         let s = PanelSettings {
             offset: Some((5, 7)),
-            bgr: Some(false),
+            bgr: Some(true),
             invert: Some(true),
             mirror: true,
             ..settings("st7789-284x76")
         };
         let p = s.panel.unwrap();
         // Rows and columns swapped, neither mirrored.
-        assert_eq!(s.address_mode(p), MV);
+        assert_eq!(s.address_mode(p), MV | BGR);
         assert_eq!(s.origin(p), (7, 5));
         let mut log = Log::default();
         run(start(&mut log, &s)).unwrap();
