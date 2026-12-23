@@ -29,22 +29,47 @@ pub fn restart_into_download_mode() -> ! {
     // The ROM feeds no watchdog while it waits for the installer.
     crate::watchdog::stop();
     #[cfg(feature = "esp32s3")]
-    {
-        use esp_hal::peripherals::USB_DEVICE;
-        // Back to the internal USB-Serial-JTAG on the internal PHY.
-        LPWR::regs().usb_conf().modify(|_, w| {
-            w.sw_hw_usb_phy_sel().clear_bit();
-            w.sw_usb_phy_sel().clear_bit();
-            w.usb_pad_enable().clear_bit()
-        });
-        USB_DEVICE::regs().conf0().modify(|_, w| {
-            w.phy_sel().clear_bit();
-            w.usb_pad_enable().set_bit()
-        });
-    }
+    hand_usb_to_serial_jtag();
     // Kept across the reset: boot into the ROM's download mode.
     LPWR::regs()
         .option1()
         .modify(|_, w| w.force_download_boot().set_bit());
     esp_hal::system::software_reset()
+}
+
+/// How long the port looks unplugged while it changes hands. A computer
+/// takes far less to notice.
+#[cfg(feature = "esp32s3")]
+const UNPLUGGED_MS: u32 = 50;
+
+/// Gives the USB pins back to the chip's own USB-Serial-JTAG port.
+///
+/// esp-hal switches that port off when it starts: clock stopped, pads and
+/// D+ pull-up off. Its registers keep that through the restart below, and
+/// without the pull-up the ROM's download mode is invisible to the computer
+/// until the board loses power.
+#[cfg(feature = "esp32s3")]
+fn hand_usb_to_serial_jtag() {
+    use esp_hal::peripherals::{SYSTEM, USB_DEVICE};
+    // Its registers ignore writes while the clock is off.
+    SYSTEM::regs()
+        .perip_clk_en1()
+        .modify(|_, w| w.usb_device_clk_en().set_bit());
+    SYSTEM::regs()
+        .perip_rst_en1()
+        .modify(|_, w| w.usb_device_rst().clear_bit());
+    // Nothing drives the pins once the PHY changes over, so the computer
+    // sees BabelBMS unplugged rather than a device that stopped answering.
+    USB_DEVICE::regs().conf0().modify(|_, w| {
+        w.usb_pad_enable().clear_bit();
+        w.dp_pullup().clear_bit()
+    });
+    LPWR::regs().usb_conf().modify(|_, w| {
+        w.sw_hw_usb_phy_sel().clear_bit();
+        w.sw_usb_phy_sel().clear_bit();
+        w.usb_pad_enable().clear_bit()
+    });
+    esp_hal::delay::Delay::new().delay_millis(UNPLUGGED_MS);
+    // Power-on values: internal PHY, pads on, D+ pull-up on.
+    USB_DEVICE::regs().conf0().reset();
 }

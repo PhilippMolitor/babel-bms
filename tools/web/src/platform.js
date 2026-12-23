@@ -247,6 +247,12 @@ function imageChip(bytes) {
   return IMAGE_CHIPS[bytes[12] | (bytes[13] << 8)] ?? null;
 }
 
+// "Update this board" sets a flag that keeps the chip in download mode, and
+// only losing power clears it: a reset alone would come back to download mode.
+// esptool clears it before its reset, esptool-js 0.7.1 doesn't. Bit 0 of
+// RTC_CNTL_OPTION1, per chip.
+const DOWNLOAD_FLAG_REG = { "ESP32-C3": 0x600080f4, "ESP32-S3": 0x6000812c };
+
 // Restarts the board into the firmware just written. esptool-js 0.7.1's
 // "hard_reset" only lowers RTS, which its USB-Serial-JTAG download-mode
 // entry already left low: the chip stayed in download mode until it was
@@ -297,6 +303,7 @@ export async function flashImage(port, bytes, offset, onProgress, onLog) {
       compress: true,
       reportProgress: (_file, written, total) => onProgress(written, total),
     });
+    await loader.writeReg(DOWNLOAD_FLAG_REG[want], 0, 1);
     await restartIntoFirmware(transport);
   } finally {
     try {
