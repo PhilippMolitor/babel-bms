@@ -21,7 +21,8 @@
 //!
 //! While the board reads the BMS over Bluetooth, or a JBD over the wire, it
 //! also stands in for the BMS towards phone apps (`relay`), passing their
-//! traffic through.
+//! traffic through. And it can broadcast the readings for Home Assistant
+//! (`bthome`); the two take turns advertising ([`Air`]).
 //!
 //! The protocol parsing lives in the host-tested crates `bms-jbd`, `bms-jk`,
 //! `bms-daly`, `bms-ant` and `bms-ble`; these modules only move bytes.
@@ -29,6 +30,7 @@
 //! speak one protocol over it.
 
 mod ant;
+pub mod bthome;
 mod daly;
 mod jbd;
 mod jk;
@@ -40,12 +42,14 @@ use core::cell::RefCell;
 use crate::log::{error, info, warn};
 use bms_ble::{Addr, Candidates, Pairing};
 use bms_console::{Command, DisplayAddr, LinkState, PairError, Reply, kind_str};
+use bt_hci::cmd::info::ReadBdAddr;
 use bt_hci::controller::ExternalController;
 use bt_hci::param::{AddrKind, BdAddr, LeAdvEventKind, LeAdvReportsIter};
-use embassy_futures::join::join3;
+use embassy_futures::join::join4;
 use embassy_futures::select::{Either4, select4};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_radio::ble::controller::BleConnector;
@@ -154,6 +158,61 @@ fn show_pairing(p: &Option<Pairing>) {
     });
 }
 
+/// The board's Bluetooth address in display order (as phones show it).
+async fn own_address(stack: &'static BleStack) -> [u8; 6] {
+    match stack.command(ReadBdAddr::new()).await {
+        Ok(a) => {
+            let mut b = [0u8; 6];
+            b.copy_from_slice(a.raw());
+            b.reverse();
+            b
+        }
+        Err(_) => {
+            warn!("could not read the Bluetooth address");
+            [0; 6]
+        }
+    }
+}
+
+/// Whose turn it is to advertise. The stand-in for phone apps (`relay`) and
+/// the broadcast for Home Assistant (`bthome`) take turns: the chip sends two
+/// advertisements at once only through the extended commands, which HCI
+/// doesn't let a host mix with the ones TrouBLE connects and scans with.
+///
+/// The stand-in holds the turn until the broadcast asks for it, for a
+/// fraction of each second.
+struct Air {
+    turn: AsyncMutex<CriticalSectionRawMutex, ()>,
+    wanted: Signal<CriticalSectionRawMutex, ()>,
+}
+
+static AIR: Air = Air {
+    turn: AsyncMutex::new(()),
+    wanted: Signal::new(),
+};
+
+type Turn = AsyncMutexGuard<'static, CriticalSectionRawMutex, ()>;
+
+impl Air {
+    /// Takes the turn once it is free.
+    async fn lock(&'static self) -> Turn {
+        self.turn.lock().await
+    }
+
+    /// Asks whoever has the turn for it, and takes it.
+    async fn request(&'static self) -> Turn {
+        self.wanted.signal(());
+        let turn = self.turn.lock().await;
+        self.wanted.reset();
+        turn
+    }
+
+    /// Waits until somebody asks for the turn.
+    async fn wanted(&self) {
+        self.wanted.wait().await;
+    }
+}
+
 type CentralT = Central<'static, Controller, DefaultPacketPool>;
 
 /// What the BLE task works with between steps.
@@ -217,7 +276,7 @@ pub async fn ble_task(controller: Controller) -> ! {
         }
     };
 
-    join3(runner_loop, app, relay::run(stack)).await;
+    join4(runner_loop, app, relay::run(stack), bthome::run(stack)).await;
     unreachable!()
 }
 
@@ -344,6 +403,7 @@ impl App {
             | Command::Hotspot(_)
             | Command::Wifi(_)
             | Command::WifiScan
+            | Command::Bthome(_)
             | Command::Link(_)
             | Command::Hid(_)
             | Command::Fet(_)

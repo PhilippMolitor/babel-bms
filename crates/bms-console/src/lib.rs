@@ -43,6 +43,8 @@
 //! | `WIFI` | → `WIFI on=1 ssid=Home secured=1 state=joined ip=192.168.1.23 rssi=-61 host=babelbms-1a2b web=1`: the home network the board joins. `state`: `off`, `joining`, `joined`, `wrong-password`, `not-found` or `failed` (`reason=no-address`: the network gave no address); `ip` and `rssi` (dBm) once joined; `retry`: seconds until the next attempt, while the board waits for it; `host`: its name there, with `.local` behind it; `web`: the setup page is served there. Also sent on every change of state |
 //! | `WIFI on=1 ssid=Home pass=secret123` | change and save any of those and join at once → `WIFI ..`. Empty `pass`: an open network, also when a new `ssid` comes without one. Empty `ssid`: forget the network. `web=0`: no setup page on it. The password is never sent back |
 //! | `WIFISCAN` | look for WiFi networks: one `NET ssid=.. rssi=-55 secured=1` each, the strongest first, then `WIFISCAN count=N`. Hidden networks and names that aren't text are left out |
+//! | `BTHOME` | → `BTHOME on=1 encrypt=1 key=<32 hex digits> name=BabelBMS%201A2B state=sending`: the broadcast for Home Assistant (`crates/bthome`). `state`: `off`, `sending` or `waiting` (no fresh BMS data). `key` once there is one, `name` as Home Assistant shows it. Also sent on every change of state |
+//! | `BTHOME on=1 encrypt=0 key=new` | change and save any of those, at once → `BTHOME ..`. `key=new`: the board makes a new key, as it does when first switched on |
 //!
 //! The same lines travel over the board's WiFi (its hotspot and the home
 //! network), one per WebSocket text message.
@@ -53,6 +55,7 @@
 pub use bms_ble::relay::{Name as RelayName, PinSource, RelayPin, RelaySettings};
 pub use bms_uart::{LinkSettings, Protocol as UartProtocol};
 pub use board_pins::{Pins, PinsUpdate};
+pub use bthome::{Key as BthomeKey, Settings as BthomeSettings};
 use heapless::String;
 pub use hid_power::{OnBattery, Settings as HidSettings};
 pub use onboard_web::home::{HomeSettings, HostName, Network};
@@ -92,7 +95,7 @@ mod reply;
 
 pub use codec::{DisplayAddr, decode, kind_str, parse_addr, parse_kind};
 pub use command::{
-    CanUpdate, Command, HidUpdate, HotspotUpdate, LinkUpdate, RelayUpdate, WifiUpdate,
+    BthomeUpdate, CanUpdate, Command, HidUpdate, HotspotUpdate, LinkUpdate, RelayUpdate, WifiUpdate,
 };
 pub use display::{
     DisplayState, DisplayStatus, DisplayUpdate, LayoutAction, LayoutStatus, LayoutUpdate,
@@ -100,8 +103,8 @@ pub use display::{
 pub use line_reader::LineReader;
 pub use log::{Level, LogLine, LogRing, MsgWriter};
 pub use reply::{
-    CanBus, CanStatus, HidStatus, HotspotStatus, LinkState, PairError, PinsStatus, RelayStatus,
-    Reply, Status, WifiState, WifiStatus,
+    BthomeState, BthomeStatus, CanBus, CanStatus, HidStatus, HotspotStatus, LinkState, PairError,
+    PinsStatus, RelayStatus, Reply, Status, WifiState, WifiStatus,
 };
 
 #[cfg(test)]
@@ -412,6 +415,46 @@ mod tests {
             secured: true,
             custom: false,
             on: true,
+        }));
+    }
+
+    #[test]
+    fn bthome() {
+        roundtrip_cmd(Command::Bthome(BthomeUpdate::default()));
+        roundtrip_cmd(Command::Bthome(BthomeUpdate {
+            on: Some(true),
+            encrypt: Some(false),
+            new_key: true,
+        }));
+        // The board makes the key: nobody can set a weak one.
+        for bad in [
+            "BTHOME on=2",
+            "BTHOME key=",
+            "BTHOME key=231d39c1d7cc1ab1aee224cd096db932",
+        ] {
+            assert_eq!(Command::parse(bad), Err(Error::BadArgument), "{bad}");
+        }
+        let status = BthomeStatus {
+            on: true,
+            encrypt: true,
+            key: BthomeKey::parse("231d39c1d7cc1ab1aee224cd096db932"),
+            name: "BabelBMS 1A2B".try_into().unwrap(),
+            state: BthomeState::Sending,
+        };
+        assert_eq!(
+            Reply::Bthome(status.clone()).to_line().trim_end(),
+            "BTHOME on=1 encrypt=1 key=231d39c1d7cc1ab1aee224cd096db932 name=BabelBMS%201A2B state=sending"
+        );
+        for state in [BthomeState::Off, BthomeState::Sending, BthomeState::Waiting] {
+            roundtrip_reply(Reply::Bthome(BthomeStatus {
+                state,
+                ..status.clone()
+            }));
+        }
+        roundtrip_reply(Reply::Bthome(BthomeStatus {
+            on: false,
+            key: None,
+            ..status
         }));
     }
 

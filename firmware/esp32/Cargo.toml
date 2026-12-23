@@ -57,6 +57,7 @@ bms-jk = { path = "../../crates/bms-jk", features = ["defmt"] }
 bms-switches = { path = "../../crates/bms-switches", features = ["defmt"] }
 bms-uart = { path = "../../crates/bms-uart", features = ["defmt"] }
 board-pins = { path = "../../crates/board-pins", features = ["defmt"] }
+bthome = { path = "../../crates/bthome", features = ["defmt"] }
 hid-power = { path = "../../crates/hid-power", features = ["defmt"] }
 onboard-web = { path = "../../crates/onboard-web", features = ["defmt"] }
 status-light = { path = "../../crates/status-light", features = ["defmt"] }

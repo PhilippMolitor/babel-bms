@@ -20,6 +20,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 | WiFi radio: hotspot and home network, `.local` name | `firmware/esp32/src/net.rs`, `crates/onboard-web/src/home.rs`, `mdns.rs` |
 | Landing page and demo of the public site (feature `site`) | `tools/web/src/landing.rs`, `tools/web/src/demo` |
 | VESC CAN packets and how a BMS maps onto them | `crates/vesc-can/src/lib.rs` |
+| Home Assistant broadcast (BTHome) | `crates/bthome/src/lib.rs`, `firmware/esp32/src/ble/bthome.rs` |
 | Displays: layout, components, panels | `crates/bms-display/src/lib.rs`, `panel.rs`, `firmware/esp32/src/display.rs` |
 | Status light: patterns, kinds of LED | `crates/status-light/src/lib.rs`, `firmware/esp32/src/led.rs` |
 | Switches and buttons that switch the BMS | `crates/bms-switches/src/lib.rs`, `firmware/esp32/src/switches.rs` |

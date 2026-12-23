@@ -17,8 +17,8 @@ use crate::command::{parse_via, via_str};
 use crate::display::{DisplayStatus, LayoutStatus, parse_block, write_block};
 use crate::log::{Level, LogLine};
 use crate::{
-    CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, PinSource, Pins, PinsUpdate,
-    RelayName, UartProtocol, WifiName,
+    BthomeKey, CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, PinSource, Pins,
+    PinsUpdate, RelayName, UartProtocol, WifiName,
 };
 
 /// The hotspot's settings and state, as in a `HOTSPOT` line.
@@ -103,6 +103,46 @@ pub struct WifiStatus {
     pub host: HostName,
     /// The setup page is served there.
     pub web: bool,
+}
+
+/// What the Home Assistant broadcast is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum BthomeState {
+    /// Switched off in the settings.
+    Off,
+    Sending,
+    /// On, but there is nothing to send: no fresh reading from the BMS.
+    Waiting,
+}
+
+impl BthomeState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Sending => "sending",
+            Self::Waiting => "waiting",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        [Self::Off, Self::Sending, Self::Waiting]
+            .into_iter()
+            .find(|v| v.as_str() == s)
+    }
+}
+
+/// The Home Assistant broadcast's settings and state, as in a `BTHOME` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct BthomeStatus {
+    pub on: bool,
+    pub encrypt: bool,
+    /// What Home Assistant asks for; `None` until first switched on.
+    pub key: Option<BthomeKey>,
+    /// The board's name in Home Assistant.
+    pub name: Name,
+    pub state: BthomeState,
 }
 
 /// The Bluetooth passthrough's settings and state, as in a `RELAY` line.
@@ -327,6 +367,7 @@ pub enum Reply {
     WifiScanDone {
         count: u8,
     },
+    Bthome(BthomeStatus),
     Link(LinkSettings),
     Hid(HidStatus),
     Relay(RelayStatus),
@@ -445,6 +486,15 @@ impl Reply {
                 write!(w, " rssi={} secured={}", n.rssi, n.secured as u8)
             }
             Self::WifiScanDone { count } => write!(w, "WIFISCAN count={count}"),
+            Self::Bthome(s) => {
+                write!(w, "BTHOME on={} encrypt={}", s.on as u8, s.encrypt as u8)?;
+                if let Some(k) = &s.key {
+                    write!(w, " key={k}")?;
+                }
+                w.write_str(" name=")?;
+                encode_into(w, &s.name)?;
+                write!(w, " state={}", s.state.as_str())
+            }
             Self::Hotspot(s) => {
                 w.write_str("HOTSPOT name=")?;
                 encode_into(w, &s.name)?;
@@ -588,6 +638,16 @@ impl Reply {
             "WIFISCAN" => Self::WifiScanDone {
                 count: arg(l, "count")?.parse().ok()?,
             },
+            "BTHOME" => Self::Bthome(BthomeStatus {
+                on: parse_bool(arg(l, "on")?)?,
+                encrypt: parse_bool(arg(l, "encrypt")?)?,
+                key: match arg(l, "key") {
+                    Some(k) => Some(BthomeKey::parse(k)?),
+                    None => None,
+                },
+                name: decode(arg(l, "name")?)?,
+                state: BthomeState::parse(arg(l, "state")?)?,
+            }),
             "HOTSPOT" => Self::Hotspot(HotspotStatus {
                 name: decode(arg(l, "name")?)?,
                 secured: parse_bool(arg(l, "secured")?)?,

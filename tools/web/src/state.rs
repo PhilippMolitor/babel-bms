@@ -217,8 +217,8 @@ impl Ui {
                 self.hotspot.set(Some(w));
                 self.answers.update(|n| *n = n.wrapping_add(1));
             }
-            // The app has no page for the home network yet and doesn't ask.
-            Reply::Wifi(_) | Reply::Network(_) | Reply::WifiScanDone { .. } => {}
+            // The app has no page for these yet and doesn't ask.
+            Reply::Wifi(_) | Reply::Network(_) | Reply::WifiScanDone { .. } | Reply::Bthome(_) => {}
             Reply::Link(l) => self.link.set(Some(l)),
             Reply::Hid(h) => self.hid.set(Some(h)),
             Reply::Relay(r) => {

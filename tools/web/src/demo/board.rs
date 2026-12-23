@@ -373,6 +373,7 @@ impl DemoBoard {
                     on: false,
                 })
             }
+            Command::Bthome(_) => Reply::error("the demo has no Home Assistant broadcast"),
             Command::Wifi(_) | Command::WifiScan => Reply::error("the demo has no WiFi"),
             Command::Link(u) => {
                 self.set_link(u.apply(self.link));

@@ -42,6 +42,9 @@ pub enum Command {
     Wifi(WifiUpdate),
     /// List the WiFi networks in range.
     WifiScan,
+    /// `BTHOME` alone reads the Home Assistant broadcast's settings and
+    /// state; with arguments it changes them.
+    Bthome(BthomeUpdate),
     /// `LINK` alone reads the BMS link settings; with arguments it changes them.
     Link(LinkUpdate),
     /// `HID` alone reads the computer-side settings; with arguments it changes them.
@@ -219,6 +222,22 @@ impl WifiUpdate {
     }
 }
 
+/// Changes to the Home Assistant broadcast; `None` keeps a setting as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct BthomeUpdate {
+    pub on: Option<bool>,
+    pub encrypt: Option<bool>,
+    /// The board makes a new key.
+    pub new_key: bool,
+}
+
+impl BthomeUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Changes to the CAN settings; `None` keeps a setting as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -351,6 +370,21 @@ impl Command {
                 })
             }
             "WIFISCAN" => Self::WifiScan,
+            "BTHOME" => {
+                let flag = |k| match arg(l, k) {
+                    None => Ok(None),
+                    Some(v) => parse_bool(v).map(Some).ok_or(Error::BadArgument),
+                };
+                Self::Bthome(BthomeUpdate {
+                    on: flag("on")?,
+                    encrypt: flag("encrypt")?,
+                    new_key: match arg(l, "key") {
+                        None => false,
+                        Some("new") => true,
+                        Some(_) => return Err(Error::BadArgument),
+                    },
+                })
+            }
             "HID" => {
                 fn num(l: &str, k: &str) -> Result<Option<u8>, Error> {
                     arg(l, k)
@@ -504,6 +538,19 @@ impl Command {
                 Ok(())
             }
             Self::WifiScan => w.write_str("WIFISCAN"),
+            Self::Bthome(u) => {
+                w.write_str("BTHOME")?;
+                if let Some(v) = u.on {
+                    write!(w, " on={}", v as u8)?;
+                }
+                if let Some(v) = u.encrypt {
+                    write!(w, " encrypt={}", v as u8)?;
+                }
+                if u.new_key {
+                    w.write_str(" key=new")?;
+                }
+                Ok(())
+            }
             Self::Hid(u) => {
                 w.write_str("HID")?;
                 if let Some(v) = u.enabled {

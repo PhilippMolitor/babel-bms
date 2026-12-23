@@ -2,7 +2,7 @@
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
 //! Settings (the paired BMS, the pins, the CAN, hotspot, home WiFi, link, battery,
-//! Bluetooth passthrough and display settings) live in the `nvs` data
+//! Bluetooth passthrough, Home Assistant and display settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
 //! from offset 0 up to the end of the `web` partition, and updates over WiFi
@@ -17,6 +17,7 @@ use bms_console::Pins;
 use bms_display::Layout as DisplayLayout;
 use bms_display::panel::PanelSettings;
 use bms_uart::LinkSettings;
+use bthome::Settings as BthomeSettings;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use esp_bootloader_esp_idf::ota::OtaImageState;
@@ -73,6 +74,8 @@ enum Record {
     Layout = 9,
     /// The home WiFi network (`onboard_web::home`).
     Home = 12,
+    /// The Home Assistant broadcast (`bthome`).
+    Bthome = 13,
 }
 
 /// Sectors in `nvs`, on every board (`partitions.csv`).
@@ -372,6 +375,16 @@ impl Storage {
             info!("home WiFi settings saved");
         }
         ok
+    }
+
+    pub fn load_bthome(&mut self) -> BthomeSettings {
+        self.read::<{ BthomeSettings::LEN }>(Record::Bthome)
+            .and_then(|b| BthomeSettings::from_bytes(&b))
+            .unwrap_or_default()
+    }
+
+    pub fn save_bthome(&mut self, s: &BthomeSettings) -> bool {
+        self.load_bthome() == *s || self.write(Record::Bthome, &s.to_bytes())
     }
 
     pub fn load_link(&mut self) -> LinkSettings {

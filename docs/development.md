@@ -23,8 +23,9 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/onboard-web` | WiFi and on-board web UI: hotspot and home network settings, asset bundle format, update checks, captive DNS, `.local` name, request checks, quick-reset counter | `no_std`, host-tested |
 | `crates/hid-power` | HID Power Device report descriptor, reports, and the computer-side settings (when to claim battery power) | `no_std`, host-tested |
 | `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state, CAN settings | `no_std`, host-tested against a port of VESC's decoder |
+| `crates/bthome` | The battery as BTHome v2 broadcasts for Home Assistant: packets, encryption, the packet counter, settings | `no_std`, host-tested on the published encryption example and packets read by Home Assistant's own parser |
 | `crates/bms-display` | Displays: the layout and its blocks, drawing for OLEDs and LCDs, graphs, default layouts, and the panels with their start-up commands. Drawn on the board and in the setup app's preview | `no_std`, host-tested |
-| `firmware/esp32` | Embassy firmware: BLE central and the passthrough's stand-in peripheral, wired UART poller, USB HID + serial, TWAI, WiFi hotspot and home network + web server | own workspace, `esp` toolchain |
+| `firmware/esp32` | Embassy firmware: BLE central, the passthrough's stand-in peripheral and the Home Assistant broadcast, wired UART poller, USB HID + serial, TWAI, WiFi hotspot and home network + web server | own workspace, `esp` toolchain |
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
 | `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
 
@@ -139,6 +140,16 @@ With `WIFI on=1 ssid=Home pass=secret123` the board joins a home network, at onc
 The setup page is then at `http://babelbms-xxxx.local/` too (`web=0` switches that off). It has no password, so everyone on the network can use it. The web server only answers requests that name the board (`Host`) and come from its own page (`Origin`, `onboard_web::origin`), so a website open in a browser on that network can't reach it. The page is served on one network at a time: on the hotspot while a device is on it, else on the home network.
 
 A task that uses the home network gets a `Home` in `net::start` and raises `USERS` and `SOCKETS` there.
+
+## Home Assistant
+
+With `BTHOME on=1` the board broadcasts charge, voltage, current, power, temperature, charging and problem over Bluetooth in the BTHome v2 format (`crates/bthome`, `firmware/esp32/src/ble/bthome.rs`). Home Assistant finds it by itself and asks for the key in the `BTHOME` line; nothing connects to the board. Without a fresh reading it sends nothing.
+
+- **Current ends at 32.767 A** in either direction, the most the format's object holds. A larger one is sent as that; power is exact.
+- **Encryption** (on by default) needs a counter that never goes back, or Home Assistant drops the packets as replays. Its upper half is saved in the settings before the first packet of each start, and again whenever the lower half has run out.
+- **Two advertisers, one at a time.** The stand-in for phone apps and the broadcast take turns (`ble::Air`): the broadcast gets about 0.2 s of each second. Both at once would need the extended advertising commands, which HCI doesn't let a host mix with the older ones, so connecting to the BMS would have to move to them too.
+
+To check packets after a change, feed them to `bthome-ble`, the Python package Home Assistant reads them with.
 
 ## Landing page and demo
 

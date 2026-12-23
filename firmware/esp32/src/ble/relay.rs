@@ -29,9 +29,9 @@ use bms_ble::relay::{self, PinSource, RelaySettings};
 use bms_ble::{BmsKind, Pin};
 use bms_console::{RelayStatus, RelayUpdate, Reply};
 use bms_jbd::auth::{Server, Verdict};
-use bt_hci::cmd::info::ReadBdAddr;
 use bt_hci::cmd::le::LeSetRandomAddr;
-use embassy_futures::select::{Either3, select, select3};
+use embassy_futures::select::{Either, Either3, select, select3};
+use embassy_futures::yield_now;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 // TrouBLE 0.7 builds on embassy-sync 0.8: its attribute table takes that mutex.
 use embassy_sync::channel::Channel;
@@ -41,7 +41,7 @@ use heapless::Vec;
 use trouble_host::__export::embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use trouble_host::prelude::*;
 
-use super::BleStack;
+use super::{AIR, BleStack, own_address};
 use crate::console;
 use crate::log::{info, warn};
 use crate::storage::STORAGE;
@@ -156,22 +156,6 @@ fn report(s: &RelaySettings, mac: [u8; 6]) {
         advertising: ADVERTISING.load(Ordering::Relaxed),
         app: APP.load(Ordering::Relaxed),
     }));
-}
-
-/// The board's Bluetooth address in display order (as phones show it).
-async fn own_address(stack: &'static BleStack) -> [u8; 6] {
-    match stack.command(ReadBdAddr::new()).await {
-        Ok(a) => {
-            let mut b = [0u8; 6];
-            b.copy_from_slice(a.raw());
-            b.reverse();
-            b
-        }
-        Err(_) => {
-            warn!("relay: could not read the Bluetooth address");
-            [0; 6]
-        }
-    }
 }
 
 /// Runs the stand-in forever: answers `RELAY`, and advertises while it is
@@ -321,10 +305,12 @@ async fn serve(
     // board's link to the BMS keeps the public one.
     let mut own = relay::address(mac, kind);
     own.reverse();
+    let air = AIR.lock().await;
     stack
         .command(LeSetRandomAddr::new(BdAddr::new(own)))
         .await
         .map_err(|_| warn!("relay: could not set the stand-in's address"))?;
+    drop(air);
     let params = AdvertisementParameters {
         own_addr_kind: Some(AddrKind::RANDOM),
         ..AdvertisementParameters::default()
@@ -332,22 +318,36 @@ async fn serve(
 
     loop {
         let mut peripheral = stack.peripheral();
-        let advertiser = peripheral
-            .advertise(
-                &params,
-                Advertisement::ConnectableScannableUndirected {
-                    adv_data: &adv,
-                    scan_data: &[],
-                },
-            )
-            .await
-            .map_err(|e| warn!("relay: advertising failed: {:?}", e))?;
-        set(&ADVERTISING, true, settings, mac);
-        info!("relay: advertising as {}", name.as_str());
-        let conn = advertiser
-            .accept()
-            .await
-            .map_err(|e| warn!("relay: accept failed: {:?}", e))?;
+        let air = AIR.lock().await;
+        // An app that connected just as the last turn ended.
+        let conn = if let Some(conn) = peripheral.try_accept() {
+            conn
+        } else {
+            let advertiser = peripheral
+                .advertise(
+                    &params,
+                    Advertisement::ConnectableScannableUndirected {
+                        adv_data: &adv,
+                        scan_data: &[],
+                    },
+                )
+                .await
+                .map_err(|e| warn!("relay: advertising failed: {:?}", e))?;
+            if !ADVERTISING.load(Ordering::Relaxed) {
+                info!("relay: advertising as {}", name.as_str());
+            }
+            set(&ADVERTISING, true, settings, mac);
+            match select(advertiser.accept(), AIR.wanted()).await {
+                Either::First(conn) => conn.map_err(|e| warn!("relay: accept failed: {:?}", e))?,
+                Either::Second(()) => {
+                    drop(air);
+                    // Lets the broadcast, in this same task, take the turn.
+                    yield_now().await;
+                    continue;
+                }
+            }
+        };
+        drop(air);
         let _hangup = Hangup(conn.clone());
         let conn = conn
             .with_attribute_server(&server)

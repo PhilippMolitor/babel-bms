@@ -220,6 +220,11 @@ fn handle(line: &str, sink: Sink) {
                 reply_to(sink, Reply::error("busy"));
             }
         }
+        Command::Bthome(update) => {
+            if crate::ble::bthome::command(update).is_err() {
+                reply_to(sink, Reply::error("busy"));
+            }
+        }
         #[cfg(feature = "esp32s3")]
         Command::Hid(update) => {
             if crate::hid::command(update).is_err() {

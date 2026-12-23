@@ -1,0 +1,27 @@
+[package]
+name = "bthome"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std BTHome v2 encoder: the battery as Bluetooth advertisements that Home Assistant reads"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt"]
+
+[dependencies]
+aes.workspace = true
+bms-core.workspace = true
+ccm.workspace = true
+checked-bytes.workspace = true
+defmt = { workspace = true, optional = true }
+heapless.workspace = true
+
+[dev-dependencies]
+bms-core = { workspace = true, features = ["garbage"] }
+checked-bytes = { workspace = true, features = ["garbage"] }
+
+[lints]
+workspace = true
