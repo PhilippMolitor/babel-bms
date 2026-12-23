@@ -661,30 +661,15 @@ fn BoardTab(ctx: Ctx) -> impl IntoView {
     }
 }
 
-/// Shown instead of the features when the page and the board's firmware
-/// don't fit together.
+/// Shown instead of the features for a board this page has no pin table for.
 #[component]
-pub(crate) fn Mismatch(ui: Ui, old_firmware: bool) -> impl IntoView {
+pub(crate) fn UnknownBoard() -> impl IntoView {
     view! {
         <section class="section stacked">
-            {if old_firmware {
-                view! {
-                    <div class="section-head">
-                        <h2>"This board needs an update first"</h2>
-                        <p>"Its firmware is from before features and pins could be chosen here. The update keeps the pairing and everything the board does today."</p>
-                    </div>
-                    <div class="section-body">
-                        <button type="button" class="btn primary" on:click=move |_| ui.tab.set(Tab::Firmware)>"Go to Firmware"</button>
-                    </div>
-                }.into_any()
-            } else {
-                view! {
-                    <div class="section-head">
-                        <h2>"This page doesn't know your board yet"</h2>
-                        <p>"The board is newer than this page. Reload the page to get the latest version."</p>
-                    </div>
-                }.into_any()
-            }}
+            <div class="section-head">
+                <h2>"This page doesn't know your board yet"</h2>
+                <p>"The board is newer than this page. Reload the page to get the latest version."</p>
+            </div>
         </section>
     }
 }

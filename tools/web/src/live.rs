@@ -135,8 +135,7 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
             .filter(|_| wired().is_none())
     };
     let live = Memo::new(move |_| ui.is_live());
-    let pins = move || ui.caps.with(|c| c.as_ref().is_some_and(|c| c.pins));
-    let start = move || pins() && ui.status.with(Option::is_some) && !has_bms(ui);
+    let start = move || ui.status.with(Option::is_some) && !has_bms(ui);
     let bms = move || {
         link().map(|s| view! {
             <span class="conn">

@@ -10,7 +10,7 @@ use wasm_bindgen::JsCast;
 
 use crate::firmware::{Firmware, Index};
 use crate::logs::LogPanel;
-use crate::setup::{Info, Mismatch, SetupTab, poll_can, tab_info};
+use crate::setup::{Info, SetupTab, UnknownBoard, poll_can, tab_info};
 use crate::state::Ui;
 use crate::view::icon;
 
@@ -77,27 +77,25 @@ impl Tab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Offer {
     NoBoard,
-    /// The page and the board's firmware don't fit together.
-    Mismatch,
+    /// A board this page has no pin table for.
+    Unknown,
     Setup {
         /// It can be a USB battery.
         hid: bool,
-        display: bool,
     },
 }
 
 /// The tabs there is something to show in. Setup needs a board; firmware is
-/// always there, since installing it is how an old or silent board gets
-/// fixed; the log shows with a board or once there are lines (and stays
+/// always there, since installing it is how a new or silent board gets
+/// going; the log shows with a board or once there are lines (and stays
 /// after a disconnect: the last lines may say why).
 pub(crate) fn tabs(offer: Offer, log: bool) -> Vec<Tab> {
     let setup = matches!(offer, Offer::Setup { .. });
     Tab::ALL
         .into_iter()
         .filter(|t| match t {
-            Tab::Bms | Tab::Vesc => setup,
-            Tab::Computer => matches!(offer, Offer::Setup { hid: true, .. }),
-            Tab::Display => matches!(offer, Offer::Setup { display: true, .. }),
+            Tab::Bms | Tab::Vesc | Tab::Display => setup,
+            Tab::Computer => offer == Offer::Setup { hid: true },
             Tab::Board => offer != Offer::NoBoard,
             Tab::Firmware => true,
             Tab::Log => log,
@@ -147,11 +145,8 @@ pub(crate) fn Settings(
     let caps = Memo::new(move |_| ui.caps.get());
     let offer = Memo::new(move |_| match caps.get() {
         None => Offer::NoBoard,
-        Some(c) if !c.pins || board_pins::board(&c.board).is_none() => Offer::Mismatch,
-        Some(c) => Offer::Setup {
-            hid: c.hid,
-            display: ui.display.get(),
-        },
+        Some(c) if board_pins::board(&c.board).is_none() => Offer::Unknown,
+        Some(c) => Offer::Setup { hid: c.hid },
     });
     let list = Memo::new(move |_| tabs(offer.get(), log()));
     let busy = RwSignal::new(false);
@@ -216,8 +211,8 @@ pub(crate) fn Settings(
 
             {move || {
                 let c = caps.get()?;
-                let Some(board) = board_pins::board(&c.board).filter(|_| c.pins) else {
-                    return Some(panel(Tab::Board, view! { <Mismatch ui=ui old_firmware=!c.pins /> }.into_any()).into_any());
+                let Some(board) = board_pins::board(&c.board) else {
+                    return Some(panel(Tab::Board, view! { <UnknownBoard /> }.into_any()).into_any());
                 };
                 Some(Tab::ALL.into_iter().filter(|t| !matches!(t, Tab::Firmware | Tab::Log)).map(|tab| {
                     let there = Memo::new(move |_| list.with(|l| l.contains(&tab)));
@@ -246,17 +241,14 @@ pub(crate) fn Settings(
 mod tests {
     use super::*;
 
-    const ALL: Offer = Offer::Setup {
-        hid: true,
-        display: true,
-    };
+    const ALL: Offer = Offer::Setup { hid: true };
 
     #[test]
     fn offers_setup_only_with_a_board() {
         assert_eq!(tabs(Offer::NoBoard, false), [Tab::Firmware]);
         assert_eq!(tabs(Offer::NoBoard, true), [Tab::Firmware, Tab::Log]);
         assert_eq!(
-            tabs(Offer::Mismatch, true),
+            tabs(Offer::Unknown, true),
             [Tab::Board, Tab::Firmware, Tab::Log]
         );
         assert_eq!(tabs(ALL, true), Tab::ALL);
@@ -264,13 +256,10 @@ mod tests {
 
     #[test]
     fn offers_only_what_the_board_can_do() {
-        let c3 = Offer::Setup {
-            hid: false,
-            display: false,
-        };
+        let c3 = Offer::Setup { hid: false };
         assert_eq!(
             tabs(c3, false),
-            [Tab::Bms, Tab::Vesc, Tab::Board, Tab::Firmware]
+            [Tab::Bms, Tab::Vesc, Tab::Display, Tab::Board, Tab::Firmware]
         );
     }
 
@@ -279,8 +268,8 @@ mod tests {
         assert_eq!(shown(Tab::Vesc, &tabs(ALL, false)), Tab::Vesc);
         // The board went away.
         assert_eq!(shown(Tab::Vesc, &tabs(Offer::NoBoard, true)), Tab::Firmware);
-        // An old board says so first.
-        assert_eq!(shown(Tab::Bms, &tabs(Offer::Mismatch, true)), Tab::Board);
+        // A board the page doesn't know says so first.
+        assert_eq!(shown(Tab::Bms, &tabs(Offer::Unknown, true)), Tab::Board);
         assert_eq!(shown(Tab::Log, &[]), Tab::Firmware);
     }
 

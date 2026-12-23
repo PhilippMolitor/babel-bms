@@ -69,13 +69,6 @@ impl Settings {
         shutdown_percent: 5,
     };
 
-    /// What a board without saved settings did before the battery became
-    /// opt-in. A board set up back then keeps it.
-    pub const EARLIER_DEFAULT: Self = Self {
-        enabled: true,
-        ..Self::DEFAULT
-    };
-
     pub const LEN: usize = 7;
     /// Highest warning level the app offers.
     pub const MAX_WARNING: u8 = 95;
@@ -164,9 +157,7 @@ mod tests {
 
     #[test]
     fn the_battery_is_opt_in() {
-        assert!(!Settings::default().enabled);
-        // Boards set up when it wasn't keep it.
-        assert!(Settings::EARLIER_DEFAULT.enabled && Settings::EARLIER_DEFAULT.is_valid());
+        assert!(!Settings::default().enabled && Settings::default().is_valid());
     }
 
     #[test]

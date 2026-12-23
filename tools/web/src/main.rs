@@ -74,7 +74,6 @@ fn App() -> impl IntoView {
         conn: RwSignal::new(Conn::Disconnected),
         caps: RwSignal::new(None),
         pins: RwSignal::new(None),
-        display: RwSignal::new(false),
         tab: RwSignal::new(Tab::Bms),
         open: RwSignal::new(None),
         answers: RwSignal::new(0),
@@ -147,11 +146,7 @@ fn App() -> impl IntoView {
 
     // Also while it restarts for a setting: the page stays as it is.
     let connected = move || ui.caps.with(Option::is_some);
-    // Firmware without the link setting says which link it has in `HELLO`.
-    let wired = move || match ui.link.get() {
-        Some(l) => l.wired,
-        None => matches!(ui.conn.get(), Conn::Connected { link, .. } if link == "uart"),
-    };
+    let wired = move || ui.link.get().map(|l| l.wired);
     view! {
         <header class="topbar">
             <div class="topbar-inner">
@@ -178,7 +173,7 @@ fn App() -> impl IntoView {
                                 <i class="dot good"></i>
                                 <span class="conn-board">"Board " {version}</span>
                                 <span class="conn-sub">
-                                    {move || if wired() { "wired UART" } else { "Bluetooth" }}
+                                    {move || wired().map(|w| if w { "wired UART" } else { "Bluetooth" })}
                                     {move || onboard().then_some(", over WiFi")}
                                 </span>
                             </span>
@@ -230,7 +225,7 @@ fn App() -> impl IntoView {
                     <div class="intro">
                         <h1>"The board doesn't answer"</h1>
                         <p>
-                            "Its USB port opened, but the firmware didn't reply. It is probably older than the setup feature. "
+                            "Its USB port opened, but nothing on it replied. "
                             "Install the latest firmware below, then connect again."
                         </p>
                     </div>

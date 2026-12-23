@@ -178,8 +178,7 @@ pub struct Status {
     pub paired: Option<(BmsKind, Addr)>,
     /// A PIN is saved with the pairing.
     pub pin: bool,
-    /// The BMS in reach can switch its FETs on request (`FET`). Firmware
-    /// older than this field can't.
+    /// The BMS in reach can switch its FETs on request (`FET`).
     pub fets: bool,
 }
 
@@ -228,25 +227,11 @@ impl PairError {
 pub enum Reply {
     Hello {
         version: Name,
-        link: Name,
-        /// The board the firmware was built for (`esp32s3-supermini`);
-        /// empty from firmware older than this field.
+        /// The board the firmware was built for (`esp32s3-supermini`).
         board: Name,
-        /// The board sends its log with `LOG on=1` (older firmware doesn't).
-        logs: bool,
         /// The board shows the computer a USB battery and answers `HID`.
-        /// Boards without USB device support (ESP32-C3) don't; firmware
-        /// older than this field always did.
+        /// Boards without USB device support (ESP32-C3) don't.
         hid: bool,
-        /// The board answers `RELAY` (the Bluetooth passthrough); older
-        /// firmware doesn't.
-        relay: bool,
-        /// The board can drive a display (`DISP`, `LAYOUT`, `BLOCK`); older
-        /// firmware can't.
-        display: bool,
-        /// The board answers `PINS`: features are switched on by giving them
-        /// pins. Older firmware has fixed pins.
-        pins: bool,
     },
     Status(Status),
     /// A BMS seen during `SCAN`.
@@ -298,25 +283,14 @@ impl Reply {
         line(|w| match self {
             Self::Hello {
                 version,
-                link,
                 board,
-                logs,
                 hid,
-                relay,
-                display,
-                pins,
             } => {
                 w.write_str("HELLO version=")?;
                 encode_into(w, version)?;
-                w.write_str(" link=")?;
-                encode_into(w, link)?;
                 w.write_str(" board=")?;
                 encode_into(w, board)?;
-                write!(
-                    w,
-                    " logs={} hid={} relay={} pins={} display={}",
-                    *logs as u8, *hid as u8, *relay as u8, *pins as u8, *display as u8
-                )
+                write!(w, " hid={}", *hid as u8)
             }
             Self::Status(s) => {
                 write!(w, "STATUS state={}", s.state.as_str())?;
@@ -443,22 +417,22 @@ impl Reply {
         Some(match word(l) {
             "HELLO" => Self::Hello {
                 version: decode(arg(l, "version")?)?,
-                link: decode(arg(l, "link")?)?,
-                // Older firmware sends no board; it was SuperMini only.
-                board: arg(l, "board").and_then(decode).unwrap_or_default(),
-                logs: arg(l, "logs").and_then(parse_bool).unwrap_or(false),
-                // Older firmware ran only on boards with the USB battery.
-                hid: arg(l, "hid").and_then(parse_bool).unwrap_or(true),
-                relay: arg(l, "relay").and_then(parse_bool).unwrap_or(false),
-                display: arg(l, "display").and_then(parse_bool).unwrap_or(false),
-                pins: arg(l, "pins").and_then(parse_bool).unwrap_or(false),
+                board: decode(arg(l, "board")?)?,
+                hid: parse_bool(arg(l, "hid")?)?,
             },
-            "STATUS" => Self::Status(Status {
-                state: LinkState::parse(arg(l, "state")?)?,
-                paired: kind_addr(l),
-                pin: arg(l, "pin").and_then(parse_bool).unwrap_or(false),
-                fets: arg(l, "fets").and_then(parse_bool).unwrap_or(false),
-            }),
+            "STATUS" => {
+                let paired = kind_addr(l);
+                Self::Status(Status {
+                    state: LinkState::parse(arg(l, "state")?)?,
+                    paired,
+                    // Sent with a pairing only.
+                    pin: match paired {
+                        Some(_) => parse_bool(arg(l, "pin")?)?,
+                        None => false,
+                    },
+                    fets: parse_bool(arg(l, "fets")?)?,
+                })
+            }
             "DEV" => {
                 let (kind, addr) = kind_addr(l)?;
                 Self::Device {
