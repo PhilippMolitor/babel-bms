@@ -22,15 +22,23 @@
 //! `link` (UART), `computer`, `can`, `relay`, `onboard`, `firmware`, `logs`,
 //! `display` (with `editor`, the layout editor, and `screen`, which keeps the
 //! layout in step with the board).
+//!
+//! Only with the `site` feature, which the public site is built with and the
+//! board's own copy isn't: `landing` (what BabelBMS is for) and `demo` (a
+//! simulated board, opened with `?demo`).
 
 mod board;
 mod can;
 mod computer;
+#[cfg(feature = "site")]
+mod demo;
 mod display;
 mod editor;
 mod fets;
 mod firmware;
 mod header;
+#[cfg(feature = "site")]
+mod landing;
 mod link;
 mod live;
 mod logs;
@@ -51,7 +59,7 @@ use std::time::Duration;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::board::{BOARD, fetch_bytes, onboard_info, serial_available};
+use crate::board::{BOARD, fetch_bytes, is_demo, onboard_info, serial_available};
 use crate::firmware::{Index, index_url};
 use crate::header::{PackGlance, UpdateLink};
 use crate::live::LiveData;
@@ -104,11 +112,9 @@ fn App() -> impl IntoView {
     spawn_local(async move {
         let onboard = onboard_info().await.is_string();
         ui.onboard.set(onboard);
-        if onboard {
-            // The board that served the page is the one to talk to.
-            let _ = ui.connect(true).await;
-        } else if serial_available() {
-            // Reconnect silently to a board this page was allowed to use before.
+        // The board that served the page, the demo's, or, silently, one this
+        // page was allowed to use before.
+        if onboard || is_demo() || serial_available() {
             let _ = ui.connect(true).await;
         }
         let r = fetch_bytes(&index_url(onboard))
@@ -147,6 +153,18 @@ fn App() -> impl IntoView {
     // Also while it restarts for a setting: the page stays as it is.
     let connected = move || ui.caps.with(Option::is_some);
     let wired = move || ui.link.get().map(|l| l.wired);
+    #[cfg(feature = "site")]
+    let (notice, landing) = {
+        let shown = Memo::new(move |_| {
+            !is_demo() && !onboard() && !connected() && ui.conn.get() != Conn::Silent
+        });
+        (
+            is_demo().then(|| view! { <demo::Notice ui=ui /> }),
+            view! { <Show when=move || shown.get()><landing::Landing /></Show> },
+        )
+    };
+    #[cfg(not(feature = "site"))]
+    let (notice, landing) = ((), ());
     view! {
         <header class="topbar">
             <div class="topbar-inner">
@@ -171,13 +189,13 @@ fn App() -> impl IntoView {
                         Conn::Connected { version, .. } => view! {
                             <span class="conn">
                                 <i class="dot good"></i>
-                                <span class="conn-board">"Board " {version}</span>
+                                <span class="conn-board">{if is_demo() { "Demo board " } else { "Board " }} {version}</span>
                                 <span class="conn-sub">
                                     {move || wired().map(|w| if w { "wired UART" } else { "Bluetooth" })}
                                     {move || onboard().then_some(", over WiFi")}
                                 </span>
                             </span>
-                            {move || (!onboard()).then(|| view! {
+                            {move || (!onboard() && !is_demo()).then(|| view! {
                                 <button class="btn quiet" on:click=disconnect>"Disconnect"</button>
                             })}
                         }.into_any(),
@@ -191,13 +209,7 @@ fn App() -> impl IntoView {
         </header>
 
         <main class="page">
-            {move || (!serial_available() && !onboard()).then(|| view! {
-                <div class="alert bad">
-                    {icon("alert")}
-                    <p><b>"This browser can't reach USB devices."</b>
-                    " Open this page in Chrome or Edge on a computer to set up a board."</p>
-                </div>
-            })}
+            {notice}
             {move || (!ui.error.get().is_empty()).then(|| view! {
                 <div class="alert bad" role="alert">
                     {icon("alert")}
@@ -206,6 +218,7 @@ fn App() -> impl IntoView {
                 </div>
             })}
 
+            {landing}
             {move || match ui.conn.get() {
                 _ if connected() => ().into_any(),
                 c if onboard() => {
@@ -230,20 +243,30 @@ fn App() -> impl IntoView {
                         </p>
                     </div>
                 }.into_any(),
+                // The demo's board answers at once.
+                _ if is_demo() => ().into_any(),
                 c => {
                     let busy = c == Conn::Connecting;
                     view! {
-                        <div class="intro">
-                            <h1>"Connect your board"</h1>
+                        <div class="intro" id="connect">
+                            <h2>"Connect your board"</h2>
                             <p>
                                 "Plug the BabelBMS board into this computer with a USB data cable. "
                                 "From here you pair it with your BMS, choose what the board does with the data, watch the pack and update the firmware."
                             </p>
-                            <button class="btn primary" on:click=connect disabled=!serial_available() || busy>
-                                {icon("plug")}
-                                {if busy { "Connecting…" } else { "Connect board" }}
-                            </button>
-                            <p class="hint">"In the browser's list, pick “BabelBMS Battery”."</p>
+                            {if serial_available() {
+                                view! {
+                                    <button class="btn primary" on:click=connect disabled=busy>
+                                        {icon("plug")}
+                                        {if busy { "Connecting…" } else { "Connect board" }}
+                                    </button>
+                                    <p class="hint">"In the browser's list, pick “BabelBMS Battery”. A new board needs its firmware first, see below."</p>
+                                }.into_any()
+                            } else {
+                                view! {
+                                    <p class="status warn">{icon("info")}"This browser can't reach USB devices. Open this page in Chrome or Edge on a computer."</p>
+                                }.into_any()
+                            }}
                             <p class="hint">
                                 "To use a phone instead, press the board's RESET button three times in a row "
                                 "and join its WiFi “BabelBMS-…”. The board then serves this page itself."

@@ -112,6 +112,7 @@ jobs:
           path: firmware/esp32/target
           key: ${{ steps.firmware.outputs.cache-primary-key }}
 
+      # As pages.yml builds it.
       - name: Web app build
         working-directory: tools/web
-        run: trunk build --release
+        run: trunk build --release --features site

@@ -2,7 +2,8 @@
 //!
 //! Built with Trunk like the Pages site, then every file gzip compressed and
 //! packed into one bundle (`onboard_web::bundle`). Left out: the firmware
-//! mirror and esptool-js, which only the USB install on the Pages site uses.
+//! mirror and esptool-js, which only the USB install on the Pages site uses,
+//! and the site's landing page and demo (the web app's `site` feature).
 
 use std::{
     fs,

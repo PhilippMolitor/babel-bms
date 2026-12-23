@@ -149,6 +149,33 @@ pub(crate) fn sample(ms: u64) -> BatteryState {
     }
 }
 
+/// Puts RGBA pixels on a canvas of the same size.
+fn put(canvas: &web_sys::HtmlCanvasElement, rgba: &[u8], (w, h): (u16, u16)) {
+    let context = canvas
+        .get_context("2d")
+        .ok()
+        .flatten()
+        .and_then(|c| c.dyn_into::<web_sys::CanvasRenderingContext2d>().ok());
+    let image =
+        web_sys::ImageData::new_with_u8_clamped_array_and_sh(Clamped(rgba), w.into(), h.into());
+    if let (Some(c), Ok(image)) = (context, image) {
+        let _ = c.put_image_data(&image, 0.0, 0.0);
+    }
+}
+
+/// Whether something changed since the last look, all of it then drawn.
+fn take_dirty(e: &mut Engine) -> bool {
+    std::iter::from_fn(|| e.next_dirty()).count() > 0
+}
+
+/// Shows a color display's picture, if it changed.
+#[cfg(feature = "site")]
+pub(crate) fn paint(canvas: &web_sys::HtmlCanvasElement, e: &mut Engine) {
+    if take_dirty(e) {
+        put(canvas, &pixels(e), e.size());
+    }
+}
+
 /// The screen's pixels as a canvas takes them.
 pub(crate) fn pixels(engine: &Engine) -> Vec<u8> {
     let (w, h) = engine.size();
@@ -629,11 +656,7 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
             } else {
                 e.tick(ms, Some(&sample(ms)));
             }
-            let mut dirty = false;
-            while e.next_dirty().is_some() {
-                dirty = true;
-            }
-            if !dirty {
+            if !take_dirty(e) {
                 return;
             }
             let rgba = if panel.color {
@@ -641,19 +664,7 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
             } else {
                 oled_pixels(e, panel, rotation)
             };
-            let context = canvas
-                .get_context("2d")
-                .ok()
-                .flatten()
-                .and_then(|c| c.dyn_into::<web_sys::CanvasRenderingContext2d>().ok());
-            let image = web_sys::ImageData::new_with_u8_clamped_array_and_sh(
-                Clamped(&rgba),
-                w.into(),
-                h.into(),
-            );
-            if let (Some(c), Ok(image)) = (context, image) {
-                let _ = c.put_image_data(&image, 0.0, 0.0);
-            }
+            put(&canvas, &rgba, (w, h));
         });
     };
     let interval = StoredValue::new_local(Some(Interval::new(FRAME_MS, frame)));

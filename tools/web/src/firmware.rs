@@ -7,7 +7,9 @@ use leptos::task::spawn_local;
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
-use crate::board::{fetch_bytes, flash_image, js_err, pick_rom_port, send, serial_available};
+use crate::board::{
+    fetch_bytes, flash_image, is_demo, js_err, pick_rom_port, send, serial_available,
+};
 use crate::state::{Conn, Ui};
 use crate::usb;
 use crate::view::icon;
@@ -275,7 +277,9 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
                         </div>
                     }.into_any(),
                 }}
-                {move || if !serial_available() {
+                {move || if is_demo() {
+                    view! { <p class="status muted">{icon("info")}"With a real board, this installs a new version over USB and keeps your settings. The demo has no board to update."</p> }.into_any()
+                } else if !serial_available() {
                     view! { <p class="status bad">{icon("alert")}"Installing needs Chrome or Edge on a computer."</p> }.into_any()
                 } else if matches!(ui.conn.get(), Conn::Connected { .. }) && state.get() == FwUi::Idle {
                     view! {
