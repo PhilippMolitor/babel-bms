@@ -12,8 +12,8 @@ use crate::codec::{
 };
 use crate::display::{DisplayUpdate, LayoutUpdate, parse_block, write_block};
 use crate::{
-    CanLimits, CanProtocol, CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery,
-    PinsUpdate, RelayName, RelayPin, RelaySettings, UartProtocol, WifiName, WifiPass,
+    CanLimits, CanProtocol, CanSettings, Error, HidSettings, HomeSettings, Line, LinkSettings,
+    OnBattery, PinsUpdate, RelayName, RelayPin, RelaySettings, UartProtocol, WifiName, WifiPass,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,8 +36,16 @@ pub enum Command {
     Bootloader,
     /// `CAN` alone reads the CAN settings; with arguments it changes them.
     Can(CanUpdate),
-    /// `WIFI` alone reads the hotspot settings; with arguments it changes them.
+    /// `HOTSPOT` alone reads the hotspot settings; with arguments it changes them.
+    Hotspot(HotspotUpdate),
+    /// `WIFI` alone reads the home network's settings and state; with
+    /// arguments it changes them.
     Wifi(WifiUpdate),
+    /// List the WiFi networks in range.
+    WifiScan,
+    /// `BTHOME` alone reads the Home Assistant broadcast's settings and
+    /// state; with arguments it changes them.
+    Bthome(BthomeUpdate),
     /// `LINK` alone reads the BMS link settings; with arguments it changes them.
     Link(LinkUpdate),
     /// `HID` alone reads the computer-side settings; with arguments it changes them.
@@ -160,14 +168,75 @@ pub(crate) fn parse_via(s: &str) -> Option<bool> {
 /// Changes to the hotspot settings; `None` keeps a setting as it is.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct WifiUpdate {
+pub struct HotspotUpdate {
     /// Empty: back to the default name.
     pub name: Option<WifiName>,
     /// Empty: an open network.
     pub pass: Option<WifiPass>,
 }
 
+impl HotspotUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Changes to the home network's settings; `None` keeps a setting as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct WifiUpdate {
+    pub on: Option<bool>,
+    /// Empty: forget the network and its password.
+    pub ssid: Option<WifiName>,
+    /// Empty: an open network.
+    pub pass: Option<WifiPass>,
+    /// Serve the setup page on this network.
+    pub web: Option<bool>,
+}
+
 impl WifiUpdate {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `settings` with these changes; `None` when it is switched on without
+    /// a network.
+    pub fn apply(&self, settings: &HomeSettings) -> Option<HomeSettings> {
+        let web = self.web.unwrap_or(settings.web);
+        let ssid = self.ssid.as_ref().unwrap_or(&settings.ssid);
+        if self.ssid.is_some() && ssid.is_empty() {
+            return (self.on != Some(true)).then(|| HomeSettings {
+                web,
+                ..HomeSettings::default()
+            });
+        }
+        let pass = match &self.pass {
+            Some(p) => p.clone(),
+            None if *ssid == settings.ssid => settings.pass.clone(),
+            // Another network must not be sent this one's password.
+            None => WifiPass::new(),
+        };
+        let on = self.on.unwrap_or(settings.on);
+        (!on || !ssid.is_empty()).then(|| HomeSettings {
+            on,
+            web,
+            ssid: ssid.clone(),
+            pass,
+        })
+    }
+}
+
+/// Changes to the Home Assistant broadcast; `None` keeps a setting as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct BthomeUpdate {
+    pub on: Option<bool>,
+    pub encrypt: Option<bool>,
+    /// The board makes a new key.
+    pub new_key: bool,
+}
+
+impl BthomeUpdate {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -218,6 +287,28 @@ impl CanUpdate {
         };
         s.is_valid().then_some(s)
     }
+}
+
+/// The WiFi network name under `key`, if the line has one.
+fn wifi_name(l: &str, key: &str) -> Result<Option<WifiName>, Error> {
+    arg(l, key)
+        .map(|v| {
+            decode(v)
+                .filter(|n: &WifiName| onboard_web::wifi::valid_name(n))
+                .ok_or(Error::BadArgument)
+        })
+        .transpose()
+}
+
+/// The WiFi password (`pass=`), if the line has one.
+fn wifi_pass(l: &str) -> Result<Option<WifiPass>, Error> {
+    arg(l, "pass")
+        .map(|v| {
+            decode(v)
+                .filter(|p: &WifiPass| onboard_web::wifi::valid_pass(p))
+                .ok_or(Error::BadArgument)
+        })
+        .transpose()
 }
 
 impl Command {
@@ -299,24 +390,37 @@ impl Command {
                 }
                 Self::Can(u)
             }
+            "HOTSPOT" => Self::Hotspot(HotspotUpdate {
+                name: wifi_name(l, "name")?,
+                pass: wifi_pass(l)?,
+            }),
             "WIFI" => {
-                let name = match arg(l, "name") {
-                    None => None,
-                    Some(v) => Some(
-                        decode::<{ onboard_web::wifi::MAX_NAME }>(v)
-                            .filter(|n| onboard_web::wifi::valid_name(n))
-                            .ok_or(Error::BadArgument)?,
-                    ),
+                let flag = |k| match arg(l, k) {
+                    None => Ok(None),
+                    Some(v) => parse_bool(v).map(Some).ok_or(Error::BadArgument),
                 };
-                let pass = match arg(l, "pass") {
-                    None => None,
-                    Some(v) => Some(
-                        decode::<{ onboard_web::wifi::MAX_PASS }>(v)
-                            .filter(|p| onboard_web::wifi::valid_pass(p))
-                            .ok_or(Error::BadArgument)?,
-                    ),
+                Self::Wifi(WifiUpdate {
+                    on: flag("on")?,
+                    ssid: wifi_name(l, "ssid")?,
+                    pass: wifi_pass(l)?,
+                    web: flag("web")?,
+                })
+            }
+            "WIFISCAN" => Self::WifiScan,
+            "BTHOME" => {
+                let flag = |k| match arg(l, k) {
+                    None => Ok(None),
+                    Some(v) => parse_bool(v).map(Some).ok_or(Error::BadArgument),
                 };
-                Self::Wifi(WifiUpdate { name, pass })
+                Self::Bthome(BthomeUpdate {
+                    on: flag("on")?,
+                    encrypt: flag("encrypt")?,
+                    new_key: match arg(l, "key") {
+                        None => false,
+                        Some("new") => true,
+                        Some(_) => return Err(Error::BadArgument),
+                    },
+                })
             }
             "HID" => {
                 fn num(l: &str, k: &str) -> Result<Option<u8>, Error> {
@@ -452,8 +556,8 @@ impl Command {
                 }
                 Ok(())
             }
-            Self::Wifi(u) => {
-                w.write_str("WIFI")?;
+            Self::Hotspot(u) => {
+                w.write_str("HOTSPOT")?;
                 if let Some(n) = &u.name {
                     w.write_str(" name=")?;
                     encode_into(w, n)?;
@@ -461,6 +565,38 @@ impl Command {
                 if let Some(p) = &u.pass {
                     w.write_str(" pass=")?;
                     encode_into(w, p)?;
+                }
+                Ok(())
+            }
+            Self::Wifi(u) => {
+                w.write_str("WIFI")?;
+                if let Some(v) = u.on {
+                    write!(w, " on={}", v as u8)?;
+                }
+                if let Some(n) = &u.ssid {
+                    w.write_str(" ssid=")?;
+                    encode_into(w, n)?;
+                }
+                if let Some(p) = &u.pass {
+                    w.write_str(" pass=")?;
+                    encode_into(w, p)?;
+                }
+                if let Some(v) = u.web {
+                    write!(w, " web={}", v as u8)?;
+                }
+                Ok(())
+            }
+            Self::WifiScan => w.write_str("WIFISCAN"),
+            Self::Bthome(u) => {
+                w.write_str("BTHOME")?;
+                if let Some(v) = u.on {
+                    write!(w, " on={}", v as u8)?;
+                }
+                if let Some(v) = u.encrypt {
+                    write!(w, " encrypt={}", v as u8)?;
+                }
+                if u.new_key {
+                    w.write_str(" key=new")?;
                 }
                 Ok(())
             }

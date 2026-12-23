@@ -7,11 +7,12 @@ use bms_alarms::{Active, Alarms, Buzzer, Rules, Settings as AlarmSettings};
 use bms_ble::{BmsKind, Pin};
 use bms_console::log::{Level, LogLine, LogRing, MsgWriter};
 use bms_console::{
-    AlarmAction, AlarmsStatus, AlarmsUpdate, CanBus, CanSettings, CanStatus, Command, DisplayAddr,
-    DisplayState, DisplayStatus, DisplayUpdate, HidSettings, HidStatus, LayoutAction, LayoutStatus,
-    LayoutUpdate, LinkSettings, LinkState, Name, PairError, PinSource, Pins, PinsStatus,
-    PinsUpdate, RelaySettings, RelayStatus, Reply, Status, UartProtocol, WifiSettings, WifiStatus,
-    kind_str,
+    AlarmAction, AlarmsStatus, AlarmsUpdate, BthomeKey, BthomeSettings, BthomeState, BthomeStatus,
+    BthomeUpdate, CanBus, CanSettings, CanStatus, Command, DisplayAddr, DisplayState,
+    DisplayStatus, DisplayUpdate, HidSettings, HidStatus, HomeSettings, HotspotSettings,
+    HotspotStatus, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings, LinkState, Name,
+    Network, PairError, PinSource, Pins, PinsStatus, PinsUpdate, RelaySettings, RelayStatus, Reply,
+    Status, UartProtocol, WifiState, WifiStatus, WifiUpdate, kind_str,
 };
 use bms_core::BatteryState;
 use bms_display::panel::{Panel, PanelSettings};
@@ -19,6 +20,13 @@ use bms_display::{Block, Engine, Layout, defaults};
 use board_pins::{Board, DisplayPins, Feature, Wires, Wiring};
 
 use super::pack::{BIKE, NEARBY, Pack, STORAGE, Spec, VAN};
+
+/// The Home Assistant keys it makes in turn; a real board makes a new one
+/// each time.
+const KEYS: [[u8; 16]; 2] = [
+    *b"\x23\x1d\x39\xc1\xd7\xcc\x1a\xb1\xae\xe2\x24\xcd\x09\x6d\xb9\x32",
+    *b"\x7a\x04\xe6\x5b\x91\x38\xcf\x2d\x60\xb7\x1e\xa9\x43\xf8\x0c\xd5",
+];
 
 const BOARD: &Board = &board_pins::ESP32S3_SUPERMINI;
 /// Names the stand-in and the hotspot (`BabelBMS-1A2B`).
@@ -32,10 +40,23 @@ const OTHER_ID: u8 = 1;
 const CONNECT_MS: u64 = 1_200;
 const PAIR_MS: u64 = 2_500;
 const RESTART_MS: u64 = 1_500;
+const WIFI_SCAN_MS: u64 = 2_500;
+const WIFI_JOIN_MS: u64 = 3_000;
+const WIFI_RETRY_SECS: u16 = 30;
 const DATA_MS: u64 = 1_000;
 
 /// The alarms it comes with: what an e-bike's owner might set.
 const RULES: &str = "soc<20,repeat;cell>4250,0s,repeat,out;temp>550,out;fault,once";
+
+/// The WiFi networks around the demo's board: name, signal, password.
+const NETWORKS: [(&str, i8, bool); 4] = [
+    ("Home", -52, true),
+    ("FRITZ!Box 7590 KL", -66, true),
+    ("Workshop", -74, true),
+    ("Freifunk", -85, false),
+];
+/// Its address on any of them.
+const IP: [u8; 4] = [192, 168, 178, 47];
 
 /// What the Bluetooth radio is busy with.
 #[derive(Debug, Clone)]
@@ -166,7 +187,13 @@ pub(crate) struct DemoBoard {
     hid: HidStatus,
     can: CanSettings,
     relay: RelaySettings,
-    wifi: WifiSettings,
+    hotspot: HotspotSettings,
+    wifi: HomeSettings,
+    wifi_state: WifiState,
+    /// When the network answers, or the next attempt starts.
+    wifi_at: Option<u64>,
+    wifi_scan: Option<u64>,
+    bthome: BthomeSettings,
     screen: Screen,
     alarms: Alarms,
     /// The `ALARMS` line sent last, to send the next when it differs.
@@ -183,6 +210,10 @@ impl DemoBoard {
                 pins = pins.with(wires);
             }
         }
+        let mut bthome = BthomeSettings::default();
+        bthome.on = true;
+        let [key, _] = KEYS;
+        bthome.set_key(BthomeKey(key));
         let mut b = Self {
             version: Name::try_from(version).unwrap_or_default(),
             now: 0,
@@ -222,7 +253,12 @@ impl DemoBoard {
                 enabled: true,
                 ..RelaySettings::default()
             },
-            wifi: WifiSettings::default(),
+            hotspot: HotspotSettings::default(),
+            wifi: HomeSettings::default(),
+            wifi_state: WifiState::Off,
+            wifi_at: None,
+            wifi_scan: None,
+            bthome,
             screen: Screen::new(Panel::find("st7789-284x76")),
             alarms: Alarms::new(AlarmSettings {
                 enabled: true,
@@ -251,6 +287,7 @@ impl DemoBoard {
         ));
         self.log_can();
         self.show_pairing();
+        self.join();
         self.relink();
         // Nobody listens yet.
         self.out.clear();
@@ -276,6 +313,7 @@ impl DemoBoard {
         if let Some((_, job)) = self.job.take_if(|(at, _)| *at <= self.now) {
             self.finish(job);
         }
+        self.run_wifi();
         if self.watch && self.now >= self.next_data {
             self.next_data = self.now + DATA_MS;
             if let Some(s) = self.reading() {
@@ -380,15 +418,21 @@ impl DemoBoard {
                 self.relay = u.apply(&self.relay);
                 self.relay_status()
             }
-            Command::Wifi(u) => {
-                self.wifi.name = u.name.unwrap_or(self.wifi.name.clone());
-                self.wifi.pass = u.pass.unwrap_or(self.wifi.pass.clone());
-                Reply::Wifi(WifiStatus {
-                    name: self.wifi.name_or_default(MAC),
-                    secured: self.wifi.secured(),
-                    custom: !self.wifi.name.is_empty(),
+            Command::Hotspot(u) => {
+                self.hotspot.name = u.name.unwrap_or(self.hotspot.name.clone());
+                self.hotspot.pass = u.pass.unwrap_or(self.hotspot.pass.clone());
+                Reply::Hotspot(HotspotStatus {
+                    name: self.hotspot.name_or_default(MAC),
+                    secured: self.hotspot.secured(),
+                    custom: !self.hotspot.name.is_empty(),
                     on: false,
                 })
+            }
+            Command::Bthome(u) => self.set_bthome(u),
+            Command::Wifi(u) => self.set_wifi(&u),
+            Command::WifiScan => {
+                self.wifi_scan = Some(self.now + WIFI_SCAN_MS);
+                return;
             }
             Command::Link(u) => {
                 self.set_link(u.apply(self.link));
@@ -444,10 +488,11 @@ impl DemoBoard {
             s.state = state;
             s.fets = state == LinkState::Connected;
         });
-        // The phone app's stand-in comes and goes with the BMS.
+        // The phone app's stand-in and the broadcast come and go with the BMS.
         if (was == LinkState::Connected) != (state == LinkState::Connected) {
             let relay = self.relay_status();
-            self.out.push(relay);
+            let bthome = self.bthome_status();
+            self.out.extend([relay, bthome]);
         }
     }
 
@@ -664,6 +709,106 @@ impl DemoBoard {
         ));
     }
 
+    // --- WiFi and Home Assistant ---
+
+    fn set_wifi(&mut self, u: &WifiUpdate) -> Reply {
+        let Some(next) = u.apply(&self.wifi) else {
+            return Reply::error("choose a network first");
+        };
+        let rejoins = self.wifi.rejoins(&next);
+        self.wifi = next;
+        if rejoins || (u.pass.is_some() && self.wifi_state != WifiState::Joined) {
+            self.join();
+        }
+        self.wifi_status()
+    }
+
+    fn join(&mut self) {
+        self.wifi_state = if self.wifi.on {
+            WifiState::Joining
+        } else {
+            WifiState::Off
+        };
+        self.wifi_at = self.wifi.on.then_some(self.now + WIFI_JOIN_MS);
+    }
+
+    /// The network this board would find under the saved name.
+    fn network(&self) -> Option<&'static (&'static str, i8, bool)> {
+        NETWORKS.iter().find(|n| n.0 == self.wifi.ssid)
+    }
+
+    fn run_wifi(&mut self) {
+        if self.wifi_scan.take_if(|at| *at <= self.now).is_some() {
+            for (name, rssi, secured) in NETWORKS {
+                self.out.push(Reply::Network(Network {
+                    ssid: name.try_into().unwrap_or_default(),
+                    rssi,
+                    secured,
+                }));
+            }
+            self.out.push(Reply::WifiScanDone {
+                count: NETWORKS.len() as u8,
+            });
+        }
+        if self.wifi_at.take_if(|at| *at <= self.now).is_none() {
+            return;
+        }
+        if self.wifi_state != WifiState::Joining {
+            self.join();
+        } else if self.network().is_some() {
+            self.wifi_state = WifiState::Joined;
+        } else {
+            self.wifi_state = WifiState::NotFound;
+            self.wifi_at = Some(self.now + u64::from(WIFI_RETRY_SECS) * 1_000);
+        }
+        let status = self.wifi_status();
+        self.out.push(status);
+    }
+
+    fn wifi_status(&self) -> Reply {
+        let joined = self.wifi_state == WifiState::Joined;
+        let left = |at: u64| u16::try_from(at.saturating_sub(self.now).div_ceil(1_000)).ok();
+        Reply::Wifi(WifiStatus {
+            on: self.wifi.on,
+            ssid: self.wifi.ssid.clone(),
+            secured: self.wifi.secured(),
+            state: self.wifi_state,
+            ip: joined.then_some(IP),
+            rssi: self.network().filter(|_| joined).map(|n| n.1),
+            retry_secs: self
+                .wifi_at
+                .filter(|_| self.wifi_state == WifiState::NotFound)
+                .and_then(left),
+            host: "babelbms-1a2b".try_into().unwrap_or_default(),
+            web: self.wifi.web,
+        })
+    }
+
+    fn set_bthome(&mut self, u: BthomeUpdate) -> Reply {
+        let s = &mut self.bthome;
+        s.on = u.on.unwrap_or(s.on);
+        s.encrypt = u.encrypt.unwrap_or(s.encrypt);
+        if u.new_key {
+            let [first, second] = KEYS.map(BthomeKey);
+            s.key = Some(if s.key == Some(first) { second } else { first });
+        }
+        self.bthome_status()
+    }
+
+    fn bthome_status(&self) -> Reply {
+        Reply::Bthome(BthomeStatus {
+            on: self.bthome.on,
+            encrypt: self.bthome.encrypt,
+            key: self.bthome.key,
+            name: Name::try_from("BabelBMS 1A2B").unwrap_or_default(),
+            state: match self.bthome.on {
+                false => BthomeState::Off,
+                true if self.reading().is_some() => BthomeState::Sending,
+                true => BthomeState::Waiting,
+            },
+        })
+    }
+
     fn relay_status(&self) -> Reply {
         // The stand-in needs a BMS an app can talk to: any over Bluetooth,
         // only a JBD on the wire.
@@ -874,6 +1019,51 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn joins_a_network_it_can_find() {
+        let mut b = Bench::new();
+        b.board.receive("WIFISCAN");
+        let found = b.wait(3_000);
+        assert!(found.contains(&Reply::WifiScanDone { count: 4 }));
+        assert!(matches!(
+            b.send(Command::parse("WIFI on=1").unwrap()),
+            Reply::Err(_)
+        ));
+        let last = |got: Vec<Reply>| match got.last() {
+            Some(Reply::Wifi(w)) => w.clone(),
+            other => panic!("{other:?}"),
+        };
+        b.board.receive("WIFI on=1 ssid=Home pass=12345678");
+        let w = last(b.wait(4_000));
+        assert_eq!(
+            (w.state, w.ip, w.rssi),
+            (WifiState::Joined, Some(IP), Some(-52))
+        );
+        b.board.receive("WIFI ssid=Attic");
+        let w = last(b.wait(4_000));
+        assert_eq!((w.state, w.retry_secs), (WifiState::NotFound, Some(30)));
+    }
+
+    #[test]
+    fn tells_home_assistant_only_what_the_bms_says() {
+        let mut b = Bench::new();
+        let mut ask = |line: &str| match b.send(Command::parse(line).unwrap()) {
+            Reply::Bthome(s) => s,
+            other => panic!("{other:?}"),
+        };
+        let first = ask("BTHOME");
+        assert_eq!(first.state, BthomeState::Sending);
+        assert_ne!(ask("BTHOME key=new").key, first.key);
+        assert_eq!(ask("BTHOME on=0").state, BthomeState::Off);
+        ask("BTHOME on=1");
+        b.board.receive("FORGET");
+        let got = b.wait(200);
+        assert!(got.iter().any(|r| matches!(
+            r,
+            Reply::Bthome(s) if s.state == BthomeState::Waiting
+        )));
     }
 
     #[test]

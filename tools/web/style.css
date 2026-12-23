@@ -269,6 +269,7 @@ input.pin { width: 11rem; font-family: var(--mono); font-size: var(--t-sm); }
 
 .field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
 .field > span { font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); }
+.field > label { font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); }
 .field > small { font-size: var(--t-sm); color: var(--ink-3); }
 .field > small.field-error { color: var(--bad); }
 input[aria-invalid="true"] { border-color: var(--bad); }
@@ -306,6 +307,7 @@ input.switch:checked { background: var(--accent); }
 input.switch:checked::after { transform: translateX(0.95rem); }
 input.switch.pending:checked { background: color-mix(in srgb, var(--accent) 45%, var(--rule-strong)); }
 input.switch:focus-visible { box-shadow: var(--focus); }
+.check + .hint { margin-top: 0.4rem; }
 .check { display: flex; align-items: center; gap: 0.7rem; margin-top: 1.25rem; font-weight: 600; font-size: var(--t-md); cursor: pointer; width: fit-content; }
 
 /* A pick of one mode: real radios, one row each, the picked row tinted. */
@@ -556,6 +558,11 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .row-value { min-width: 0; }
 .row + * { margin-top: 1.25rem; }
 .row .btn.quiet { margin-left: auto; }
+.row-value:has(> .copy) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.6rem; }
+.row-value .btn.copy { margin-left: 0; }
+.row > .link-btn { margin-left: auto; font-size: var(--t-sm); }
+.row code { font-family: var(--mono); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.row .bars { margin: 0 0.2rem 0 0.35rem; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; margin-top: 1.25rem; }
 .row + .toolbar { margin-top: 1.25rem; }
@@ -713,6 +720,13 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 }
 .dev b { display: block; font-size: var(--t-md); font-weight: 600; }
 .dev small { font-size: var(--t-sm); color: var(--ink-3); }
+/* The one chosen: its tint reaches past the text on both sides. */
+.dev.picked { margin-inline: -0.75rem; padding-inline: 0.75rem; border-radius: 6px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.dev .state { font-size: var(--t-sm); }
+.steps { margin: 0.25rem 0 0 1.2rem; padding: 0; font-size: var(--t-sm); color: var(--ink-2); }
+.steps li + li { margin-top: 0.35rem; }
+.steps b { color: var(--ink); font-weight: 600; }
+.steps + .row { margin-top: 1rem; }
 .confirm {
   border: 1px solid var(--accent);
   border-radius: var(--r);
@@ -723,6 +737,10 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .read { display: flex; flex-wrap: wrap; gap: 0.25rem 2rem; margin-top: 0.6rem; }
 .read span { font-size: var(--t-sm); color: var(--ink-3); }
 .read b { display: block; color: var(--ink); font-size: var(--t-lg); font-weight: 600; }
+.status + .row { margin-top: 0.6rem; }
+.read + .hint, .read + .status { margin-top: 1rem; }
+.read ~ .hint + .hint, .read + .status + .hint { margin-top: 0.5rem; }
+.read.stale b { color: var(--ink-3); }
 .side { padding: 1.5rem 1.25rem 1.75rem; }
 .side h2 { font-size: var(--t-md); }
 .side-hint { color: var(--accent-hover); font-size: var(--t-sm); font-weight: 600; margin-top: 0.15rem; }

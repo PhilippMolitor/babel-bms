@@ -4,6 +4,7 @@ BabelBMS turns a small ESP32-S3 or ESP32-C3 board into a translator for your bat
 
 - **To your computer.** Plug the board in over USB and Windows shows the pack as a system battery, macOS and Linux (after a one-time UPower setup) as a UPS, with percentage, charging state, low-battery warnings and automatic shutdown. You choose when the computer is told it runs on the pack, or switch the battery off.
 - **To a small display.** A monochrome OLED or a color LCD on the board shows charge, voltage, current, graphs and more, in a layout you arrange in the setup app.
+- **To Home Assistant.** The board broadcasts charge, voltage, current, power and temperature over Bluetooth, encrypted. Home Assistant finds it by itself; no WiFi needed.
 - **To a buzzer or a relay.** Set alarms such as "charge below 10 %" or "a cell above 3.6 V": a buzzer beeps, and an output pin switches a relay, a lamp or a fan for as long as the alarm lasts.
 - **To a VESC motor controller.** Wire it to the CAN bus and the VESC sees a VESC BMS, with cell voltages, current, temperatures and charge, and can limit current by them.
 - **To a solar inverter.** On the same CAN pins, instead of a VESC, the board is a Pylontech battery: the inverter gets charge, voltage, current and temperature, and charges and discharges within the limits you enter.
@@ -35,7 +36,7 @@ A new board does nothing until you switch something on. In the setup app you pic
 
 1. **Install the firmware.** Open the [setup app](https://babel-bms.molitor.dev/) in Chrome or Edge. Hold the board's **BOOT** button while you plug it in, then click **Install** and pick "USB JTAG/serial debug unit". No other tools needed.
 2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), connect the setup app to the board and click **Pair a BMS over Bluetooth**. Pick yours from the list, enter its PIN if it has one, and check the reading. The board never pairs by itself, so it can't pick up a neighbour's pack.
-3. **Switch on what you want.** Each has its own tab: **Computer**, **CAN**, **Display** and **Alarms**. The BMS's own phone app is switched on in the **BMS** tab. Everything else stays off, and a dot on a tab shows what is on.
+3. **Switch on what you want.** Each has its own tab: **Computer**, **CAN**, **Display** and **Alarms**; Home Assistant and WiFi are under **Network**. The BMS's own phone app is switched on in the **BMS** tab. Everything else stays off, and a dot on a tab shows what is on.
 
 The board remembers all of it and reconnects by itself on every start. The light on the board tells you what it is doing: a short flash with no BMS set up, a fast blink while it searches or pairs, a slow blink while it connects, steady when data is flowing. RGB lights add a color to each. The full list is in [wiring](docs/wiring.md#status-led).
 
@@ -54,6 +55,8 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 - set alarms on charge, cell voltages, currents, temperatures, a BMS protection or missing BMS data, each with its own limit, and choose which beep the [buzzer](docs/wiring.md#alarm-buzzer-and-relay-optional) and which switch the output; test both pins, and silence an alarm that is beeping,
 - choose a display, its pins and arrange what it shows: add numbers, bars, gauges and graphs, move them around on a pixel-exact preview by dragging or with buttons, and set their size, colors, decimals, smoothing and update rate,
 - set up the CAN bus for a VESC, a solar inverter or an autopilot, and see whether it answers,
+- send the readings to Home Assistant, and copy the key it asks for,
+- put the board on your home WiFi, so the app opens from any device there,
 - switch the status light off,
 - update the firmware. Your settings are kept.
 
@@ -62,6 +65,14 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 ![Arranging what the display shows](docs/images/web-app-display.png)
 
 **No computer nearby?** Press the board's **RESET** button three times quickly. It opens a WiFi network called **BabelBMS-xxxx**. Join it with your phone and the same app opens, in any browser. You can rename the network and give it a password in the app. It switches off by itself after 10 minutes with nobody connected.
+
+**On your home WiFi.** Switch on **Home WiFi** in the **Network** tab, choose your network and enter its password. The app is then at `http://babelbms-xxxx.local`, with the same four characters as the hotspot's name. It has no password there: everyone on your network can open it and change settings. Switch off "Show this page on the home network" if you don't want that. The board uses 2.4 GHz WiFi.
+
+## Home Assistant
+
+Switch on **Home Assistant** in the **Network** tab. In Home Assistant, open **Settings**, then **Devices & services**: the board is listed as discovered. Press **Add** and paste the key the app shows. Home Assistant needs Bluetooth, or a Bluetooth proxy, near the board.
+
+The Bluetooth format carries at most 32.7 A. Above that, Home Assistant shows 32.7 A and the app says so; the power is always right. When the BMS sends no data, the board sends none either, and Home Assistant shows the values as unavailable after a while.
 
 ## The battery on your computer
 

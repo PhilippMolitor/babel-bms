@@ -21,14 +21,15 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-uart` | The wired UART link: link settings (Bluetooth or UART, protocol), the poll cycle for JBD and Daly `A5`, and a phone app's requests to a wired JBD (`app`) | `no_std`, host-tested |
 | `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing, the rules a live link follows (when to give up, PIN order), the phone app passthrough (`relay`: its settings, advertisement and what crosses) | `no_std`, host-tested |
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
-| `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
+| `crates/onboard-web` | WiFi and on-board web UI: hotspot and home network settings, asset bundle format, update checks, captive DNS, `.local` name, request checks, quick-reset counter | `no_std`, host-tested |
+| `crates/bthome` | The battery as BTHome v2 broadcasts for Home Assistant: packets, encryption, the packet counter, settings | `no_std`, host-tested on the published encryption example and packets read by Home Assistant's own parser |
 | `crates/dronecan-battery` | The battery state as a DroneCAN smart battery for autopilots | `no_std`, host-tested against frames from pydronecan, DroneCAN's own encoder |
 | `crates/hid-power` | HID Power Device report descriptor, reports, and the computer-side settings (when to claim battery power) | `no_std`, host-tested |
 | `crates/can-bus` | What every CAN output shares: the frame, the choice of protocol, the CAN settings with an inverter's limits | `no_std`, host-tested |
 | `crates/inverter-can` | The battery state as a Pylontech low voltage battery for solar inverters | `no_std`, host-tested on frames worked out by hand from Pylontech's document |
 | `crates/vesc-can` | VESC BMS telemetry on CAN from the battery state | `no_std`, host-tested against a port of VESC's decoder |
 | `crates/bms-display` | Displays: the layout and its blocks, drawing for OLEDs and LCDs, graphs, default layouts, and the panels with their start-up commands. Drawn on the board and in the setup app's preview | `no_std`, host-tested |
-| `firmware/esp32` | Embassy firmware: BLE central and the passthrough's stand-in peripheral, wired UART poller, USB HID + serial, TWAI, WiFi hotspot + web server | own workspace, `esp` toolchain |
+| `firmware/esp32` | Embassy firmware: BLE central, the passthrough's stand-in peripheral and the Home Assistant broadcast, wired UART poller, USB HID + serial, TWAI, WiFi hotspot and home network + web server | own workspace, `esp` toolchain |
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
 | `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
 
@@ -146,6 +147,24 @@ A firmware update over WiFi takes the same `babel-bms-<board>.bin` file the USB 
 
 The hotspot is open by default. The setup app can rename it and set a WPA2 password, from its next start. It switches off after 10 minutes with no device joined, and at the next normal start.
 
+## Home WiFi
+
+With `WIFI on=1 ssid=Home pass=secret123` the board joins a home network, at once and at every start (`firmware/esp32/src/net.rs`). `WIFISCAN` lists the networks in range. It joins WPA2 networks, WPA3 ones that also take WPA2, and open ones, on 2.4 GHz, and gets its address by DHCP. When that fails it tries again forever, after 2 seconds at first and 5 minutes at most. It never opens the hotspot by itself: three quick resets, or USB, are the way back in.
+
+The setup page is then at `http://babelbms-xxxx.local/` too (`web=0` switches that off). It has no password, so everyone on the network can use it. The web server only answers requests that name the board (`Host`) and come from its own page (`Origin`, `onboard_web::origin`), so a website open in a browser on that network can't reach it. The page is served on one network at a time: on the hotspot while a device is on it, else on the home network.
+
+A task that uses the home network gets a `Home` in `net::start` and raises `USERS` and `SOCKETS` there.
+
+## Home Assistant
+
+With `BTHOME on=1` the board broadcasts charge, voltage, current, power, temperature, charging and problem over Bluetooth in the BTHome v2 format (`crates/bthome`, `firmware/esp32/src/ble/bthome.rs`). Home Assistant finds it by itself and asks for the key in the `BTHOME` line; nothing connects to the board. Without a fresh reading it sends nothing.
+
+- **Current ends at 32.767 A** in either direction, the most the format's object holds. A larger one is sent as that; power is exact.
+- **Encryption** (on by default) needs a counter that never goes back, or Home Assistant drops the packets as replays. Its upper half is saved in the settings before the first packet of each start, and again whenever the lower half has run out.
+- **Two advertisers, one at a time.** The stand-in for phone apps and the broadcast take turns (`ble::Air`): the broadcast gets about 0.2 s of each second. Both at once would need the extended advertising commands, which HCI doesn't let a host mix with the older ones, so connecting to the BMS would have to move to them too.
+
+To check packets after a change, feed them to `bthome-ble`, the Python package Home Assistant reads them with.
+
 ## Landing page and demo
 
 The web app is built twice from the same source. The build for the public site has the Cargo feature `site` (`pages.yml`); the copy the board serves (`cargo xtask web-bundle`) is built without it. Only with `site` does the app contain:
@@ -153,11 +172,13 @@ The web app is built twice from the same source. The build for the public site h
 - the landing page (`tools/web/src/landing.rs`), shown while no board is connected: what BabelBMS is for, on a simulated pack,
 - the demo (`tools/web/src/demo`), opened with `?demo`. `demo/board.rs` is a board that exists only in the page. It takes the lines of the setup protocol and answers as the firmware does, so every panel works on it unchanged, and `demo/pack.rs` simulates the batteries behind it. The firmware tab doesn't install anything there.
 
+The demo's board sends to Home Assistant and finds four WiFi networks; any password works on them.
+
 A new command in the setup protocol needs an answer in `demo/board.rs` too; the compiler points at the missing match arm.
 
 ## Setup protocol
 
-The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 proto=vesc id=10 kbps=500 hz=10`, `WIFI name=Garage%20pack pass=secret123`, `BOOTLOADER`.
+The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 proto=vesc id=10 kbps=500 hz=10`, `HOTSPOT name=Garage%20pack pass=secret123`, `WIFI on=1 ssid=Home pass=secret123`, `BOOTLOADER`.
 
 ## Releases
 

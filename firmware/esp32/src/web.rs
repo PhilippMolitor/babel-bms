@@ -1,4 +1,9 @@
-//! The on-board web UI's HTTP server (picoserve), on the WiFi hotspot.
+//! The on-board web UI's HTTP server (picoserve), on the WiFi hotspot and
+//! the home network, one at a time ([`choose_network`]).
+//!
+//! There is no password. Only requests from the board's own page are
+//! answered (`onboard_web::origin`), so other websites open in a browser on
+//! the same network can't reach it.
 //!
 //! | Path | What |
 //! |---|---|
@@ -7,8 +12,7 @@
 //! | `POST /api/update` | body: the merged firmware image; written to the other app slot and `web` |
 //! | `GET /*` | the web app's files from the `web` partition (`onboard_web::bundle`) |
 //!
-//! Unknown paths redirect to the start page, which is what phones need to
-//! show the page as a captive portal. Without a valid bundle in flash the
+//! Unknown paths redirect to the start page. Without a valid bundle in flash the
 //! start page is a small built-in update page (`fallback.html`), so a board
 //! with a damaged or missing web app can still be updated over WiFi.
 
@@ -16,27 +20,33 @@ use core::sync::atomic::{AtomicU8, Ordering};
 
 use crate::log::{info, warn};
 use embassy_executor::Spawner;
+use embassy_futures::select::{Either, select};
 use embassy_net::Stack;
+use embassy_net::tcp::TcpSocket;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
+use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Timer};
 use onboard_web::SECTOR;
 use onboard_web::bundle::{self, ENTRY_LEN, Entry, HEADER_LEN, Header};
+use onboard_web::origin::Own;
 use onboard_web::update::{Action, Updater};
 use picoserve::io::{Read, Write};
-use picoserve::request::{Path, Request};
+use picoserve::request::{Path, Request, RequestParts};
 use picoserve::response::ws::{Message, SocketRx, SocketTx, WebSocketCallback};
 use picoserve::response::{
     Content, IntoResponse, Response, ResponseWriter, StatusCode, WebSocketUpgrade,
 };
-use picoserve::routing::{PathRouterService, RequestHandlerService, get, post_service};
+use picoserve::routing::{
+    Layer, Next, PathRouterService, RequestHandlerService, get, post_service,
+};
 use picoserve::{AppBuilder, AppRouter, ResponseSent};
 use static_cell::StaticCell;
 
 use crate::console::{Session, Sink, VERSION};
 use crate::storage::STORAGE;
-use crate::wifi::URL;
+use crate::wifi::{self, URL};
 
 /// Web server tasks: browsers open a few connections at once.
 pub const TASKS: usize = 4;
@@ -56,11 +66,40 @@ static UPDATE_BUF: Mutex<CriticalSectionRawMutex, [u8; SECTOR]> = Mutex::new([0;
 /// Raised after a successful update: restart into the new firmware.
 static RESTART: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-pub fn start(spawner: &Spawner, stack: Stack<'static>) {
+/// The network the page is served on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Network {
+    None,
+    Hotspot,
+    Home,
+}
+
+static NETWORK: Watch<CriticalSectionRawMutex, Network, TASKS> = Watch::new_with(Network::None);
+
+/// Picks the network the page is served on, after something about them
+/// changed. The two take turns because buffers for a second set of server
+/// tasks (34 KB) don't fit the RAM: the hotspot goes first while a device is
+/// on it, else the home network. Open connections stay.
+pub fn choose_network() {
+    let home = crate::net::serves_page();
+    let next = if wifi::on() && (wifi::devices() > 0 || !home) {
+        Network::Hotspot
+    } else if home {
+        Network::Home
+    } else {
+        Network::None
+    };
+    NETWORK
+        .sender()
+        .send_if_modified(|n| n.replace(next) != Some(next));
+}
+
+/// Starts the server tasks. `hotspot` is `None` on a start without it.
+pub fn start(spawner: &Spawner, home: Stack<'static>, hotspot: Option<Stack<'static>>) {
     static APP: StaticCell<AppRouter<App>> = StaticCell::new();
     let app = APP.init(App.build_app());
-    for id in 0..TASKS {
-        spawner.spawn(web_task(id, stack, app).unwrap_or_else(crate::spawn_failed));
+    for _ in 0..TASKS {
+        spawner.spawn(web_task(home, hotspot, app).unwrap_or_else(crate::spawn_failed));
     }
     spawner.spawn(restart_task().unwrap_or_else(crate::spawn_failed));
 }
@@ -75,22 +114,56 @@ static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
 .keep_connection_alive();
 
 #[embassy_executor::task(pool_size = TASKS)]
-async fn web_task(id: usize, stack: Stack<'static>, app: &'static AppRouter<App>) -> ! {
+async fn web_task(
+    home: Stack<'static>,
+    hotspot: Option<Stack<'static>>,
+    app: &'static AppRouter<App>,
+) -> ! {
+    let Some(mut network) = NETWORK.receiver() else {
+        defmt::panic!("more web tasks than TASKS");
+    };
     let mut rx = [0u8; 1536];
     let mut tx = [0u8; 1536];
     let mut http = [0u8; 2048];
-    picoserve::Server::new(app, &CONFIG, &mut http)
-        .listen_and_serve(id, stack, 80, &mut rx, &mut tx)
-        .await
-        .into_never()
+    loop {
+        let stack = match network.get().await {
+            Network::Home => Some(home),
+            Network::Hotspot => hotspot,
+            Network::None => None,
+        };
+        let Some(stack) = stack else {
+            network.changed().await;
+            continue;
+        };
+        let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
+        match select(socket.accept(80), network.changed()).await {
+            Either::First(Ok(())) => {}
+            Either::First(Err(e)) => {
+                warn!("web: accept: {:?}", e);
+                Timer::after_millis(100).await;
+                continue;
+            }
+            Either::Second(_) => continue,
+        }
+        // A phone that left without a word frees its task after a while.
+        socket.set_keep_alive(Some(Duration::from_secs(30)));
+        socket.set_timeout(Some(Duration::from_secs(45)));
+        let server = picoserve::Server::new(app, &CONFIG, &mut http);
+        if let Err(e) = server.serve(socket).await {
+            defmt::debug!("web: connection: {}", defmt::Debug2Format(&e));
+        }
+    }
 }
 
 #[embassy_executor::task]
 async fn restart_task() {
     RESTART.wait().await;
     info!("update installed, restarting");
-    // The browser waits for the board on its WiFi: come back with it on.
-    if let Some(s) = STORAGE.lock().await.as_mut() {
+    // The browser may wait for the board on its hotspot: come back with it
+    // on. The home network needs nothing, the board joins it by itself.
+    if wifi::on()
+        && let Some(s) = STORAGE.lock().await.as_mut()
+    {
         s.arm_hotspot();
     }
     // Let the response reach the browser.
@@ -111,6 +184,68 @@ impl AppBuilder for App {
             )
             .route("/api/info", get(info_json))
             .route("/api/update", post_service(Update))
+            .layer(OwnPage)
+    }
+}
+
+/// Answers only requests from the board's own page (`onboard_web::origin`).
+struct OwnPage;
+
+impl<P> Layer<(), P> for OwnPage {
+    type NextState = ();
+    type NextPathParameters = P;
+
+    async fn call_layer<
+        'a,
+        R: Read + 'a,
+        N: Next<'a, R, (), P>,
+        W: ResponseWriter<Error = R::Error>,
+    >(
+        &self,
+        next: N,
+        state: &(),
+        path_parameters: P,
+        request: RequestParts<'_>,
+        response_writer: W,
+    ) -> Result<ResponseSent, W::Error> {
+        let host = crate::net::host();
+        let own = Own {
+            host: &host,
+            ips: [
+                wifi::on().then_some(wifi::ADDRESS.octets()),
+                crate::net::address(),
+            ],
+        };
+        let header = |name| {
+            request
+                .headers()
+                .get(name)
+                .map(|v| v.as_str().unwrap_or(""))
+        };
+        if !header("Host").is_some_and(|h| own.is_host(h)) {
+            let conn = next.into_connection().await?;
+            // On the hotspot every name leads here (its DNS): the redirect
+            // is what phones need to show the page as a captive portal.
+            return if wifi::on() {
+                Response::new(StatusCode::FOUND, "")
+                    .with_header("Location", URL)
+                    .write_to(conn, response_writer)
+                    .await
+            } else {
+                (StatusCode::FORBIDDEN, "not a name of this board\n")
+                    .write_to(conn, response_writer)
+                    .await
+            };
+        }
+        // Browsers send `Origin` with every WebSocket and POST; a tool that
+        // sends none isn't a website.
+        if header("Origin").is_some_and(|o| !own.is_origin(o)) {
+            let conn = next.into_connection().await?;
+            return (StatusCode::FORBIDDEN, "not from this board's page\n")
+                .write_to(conn, response_writer)
+                .await;
+        }
+        next.run(state, path_parameters, response_writer).await
     }
 }
 
@@ -346,11 +481,10 @@ impl PathRouterService<()> for Assets {
                     .write_to(conn, response_writer)
                     .await
             }
-            // Captive-portal checks (`/generate_204`, `/hotspot-detect.html`)
-            // and anything else: the start page.
+            // Anything else: the start page.
             None => {
                 Response::new(StatusCode::FOUND, "")
-                    .with_header("Location", URL)
+                    .with_header("Location", "/")
                     .write_to(conn, response_writer)
                     .await
             }
