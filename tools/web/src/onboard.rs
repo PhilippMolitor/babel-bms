@@ -334,12 +334,18 @@ pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
             </label>
         </div>
         {move || problem().map(|m| view! { <p class="status bad">{icon("alert")}<span>{m}</span></p> })}
+        <p class="hint">"An open hotspot lets anyone in range change settings while it is on. It switches off after 10 minutes with nobody joined."</p>
         <Actions
             ctx=ctx
             on=true
+            changed=Signal::derive(move || {
+                let board = ui.wifi.get().filter(|w| w.custom);
+                let board = board.map(|w| w.name.to_string()).unwrap_or_default();
+                name.get().trim() != board || !pass.get().is_empty()
+            })
             ready=Signal::derive(move || problem().is_none())
             save=move |()| save(false)
-            note="Used the next time it starts. An open hotspot lets anyone in range change settings while it is on; it switches off after 10 minutes with nobody joined."
+            note="Used the next time the hotspot starts."
         />
     }
 }

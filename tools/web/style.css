@@ -304,6 +304,7 @@ input.switch::after {
 }
 input.switch:checked { background: var(--accent); }
 input.switch:checked::after { transform: translateX(0.95rem); }
+input.switch.pending:checked { background: color-mix(in srgb, var(--accent) 45%, var(--rule-strong)); }
 input.switch:focus-visible { box-shadow: var(--focus); }
 .check { display: flex; align-items: center; gap: 0.7rem; margin-top: 1.25rem; font-weight: 600; font-size: var(--t-md); cursor: pointer; width: fit-content; }
 
@@ -647,12 +648,16 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .setup.wide > .features { border-right: 0; }
 /* A tab with one feature: nothing to open. */
 .page-feature { padding-bottom: 0.75rem; }
-.page-feature > .feat-head { padding-top: 0; }
-.page-feature > .feat-head { grid-template-columns: minmax(0, 1fr); }
+.page-feature > .feat-head { padding-top: 0; min-height: 0; }
 .page-feature .feat-name b { font-size: var(--t-md); }
 .saved { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--good); font-size: var(--t-sm); font-weight: 600; }
 .saved .icon { width: 1rem; height: 1rem; }
-.feat-head { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; gap: 0.1rem 0.9rem; align-items: center; padding: 0.85rem 0; }
+/* Icon, name and state, then what acts on the feature: "Edit" while it is
+ * on, and its one switch last, so the switches of a list line up. */
+.feat-head { display: flex; gap: 0.9rem; align-items: center; padding: 0.85rem 0; min-height: 4.1rem; }
+.feat-name { flex: 1; min-width: 0; }
+.feat-head > input.switch { margin-left: 0.25rem; }
+.feat-head > input.switch:disabled { opacity: 0.5; cursor: not-allowed; }
 .feat-head > .icon { width: 1.2rem; height: 1.2rem; color: var(--ink-3); }
 .feat-name b { display: block; font-size: var(--t-md); font-weight: 600; }
 .feat-name small { display: block; font-size: var(--t-sm); color: var(--ink-3); }

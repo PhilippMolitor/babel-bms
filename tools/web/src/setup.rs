@@ -18,14 +18,14 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 use crate::board::send;
-use crate::can::{CanForm, can_info};
-use crate::computer::{ComputerForm, computer_info};
-use crate::display::{DisplayForm, Views, display_info, wiring_for};
-use crate::link::{UartForm, uart_info};
+use crate::can::{CanForm, can_info, can_power};
+use crate::computer::{ComputerForm, computer_info, computer_power};
+use crate::display::{DisplayForm, Views, display_info, display_power, wiring_for};
+use crate::link::{UartForm, uart_info, uart_power};
 use crate::onboard::{Hotspot, hotspot_info};
 use crate::pairing::{BluetoothPanel, bluetooth_info};
 use crate::pinmap::{Draft, PinMap, PinSlots};
-use crate::relay::{RelayForm, relay_info};
+use crate::relay::{RelayForm, relay_info, relay_power};
 use crate::settings::Tab;
 use crate::state::Ui;
 use crate::switches::{self, SwitchForm, switch_info};
@@ -153,6 +153,31 @@ pub(crate) struct Ctx {
     work: RwSignal<Work>,
     /// A save is under way in any tab: another one would run into its restart.
     busy: RwSignal<bool>,
+    /// The switch of a one-feature tab was flipped on, and its feature needs
+    /// choices before it can be on.
+    arming: RwSignal<bool>,
+}
+
+/// How the switch in a feature's head turns it on and off.
+#[derive(Clone, Copy)]
+pub(crate) struct Power {
+    /// What has to be chosen before it can be on, such as "Choose its
+    /// pins". The switch then shows the settings, and "Save" switches it
+    /// on. `None`: the switch does it at once, with `on`.
+    pub(crate) first: Signal<Option<&'static str>>,
+    pub(crate) on: Callback<()>,
+    pub(crate) off: Callback<()>,
+}
+
+impl Power {
+    /// For a feature that is on while it has pins, and off without them.
+    pub(crate) fn pins(ctx: Ctx, f: Feature, first: &'static str) -> Self {
+        Self {
+            first: Signal::stored(Some(first)),
+            on: Callback::new(|()| {}),
+            off: Callback::new(move |()| ctx.flip(ctx.ui.change_pins(PinsUpdate::off(f)))),
+        }
+    }
 }
 
 impl Ctx {
@@ -171,6 +196,7 @@ impl Ctx {
             fixed: false,
             work: RwSignal::new(Work::Idle),
             busy,
+            arming: RwSignal::new(false),
         };
         // Whoever opens a row (also the battery section).
         Effect::new(move || {
@@ -231,7 +257,8 @@ impl Ctx {
     }
 
     /// Closes the panel; the keyboard goes back to the row's button.
-    fn close(self) {
+    pub(crate) fn close(self) {
+        self.arming.set(false);
         if self.fixed {
             return;
         }
@@ -302,9 +329,25 @@ impl Ctx {
         self.wires().is_some()
     }
 
-    /// Switches a feature with pins off, by taking them away.
-    pub(crate) fn turn_off(self, f: Feature) {
-        self.run(self.ui.change_pins(PinsUpdate::off(f)));
+    /// Runs what a head's switch does. Its panel may be closed, so a failure
+    /// goes to the top of the page.
+    pub(crate) fn flip(self, work: impl Future<Output = Result<(), String>> + 'static) {
+        spawn_local(async move {
+            self.busy.set(true);
+            if let Err(e) = work.await {
+                self.ui.error.set(e);
+            }
+            self.busy.set(false);
+        });
+    }
+
+    /// Whether `row` is being set up to be switched on, and isn't on yet.
+    fn arming(self, row: Row, on: bool) -> bool {
+        !on && if self.fixed {
+            self.arming.get()
+        } else {
+            self.open.get() == Some(row)
+        }
     }
 }
 
@@ -317,59 +360,49 @@ pub(crate) fn pin_list(ui: Ui, f: Feature) -> Option<String> {
 
 pub(crate) const RESTARTS: &str = "The board restarts to apply this, about 3 seconds.";
 
-/// The buttons under a panel's settings.
+/// "Save" under a panel's settings. Switching on and off is the head's.
 #[component]
 pub(crate) fn Actions(
     ctx: Ctx,
-    /// The feature is on: "Save" and "Turn off" instead of "Turn on".
+    /// The feature is on. While it isn't, "Save" switches it on.
     #[prop(into)]
     on: Signal<bool>,
-    /// What the button says while the feature is off.
-    #[prop(into, default = "Turn on".into())]
-    start: Signal<&'static str>,
+    /// The settings differ from the board's: there is something to save.
+    #[prop(into)]
+    changed: Signal<bool>,
     #[prop(into, default = true.into())] ready: Signal<bool>,
-    /// There is something to save while the feature is on.
-    #[prop(default = true)]
-    saves: bool,
     #[prop(into)] save: Callback<()>,
-    #[prop(into, optional)] off: Option<Callback<()>>,
     /// Said below, such as that the board restarts.
     #[prop(into, default = "".into())]
     note: Signal<&'static str>,
 ) -> impl IntoView {
     let ui = ctx.ui;
+    let idle = move || on.get() && !changed.get();
     view! {
         {move || match ctx.work.get() {
             Work::Failed(e) => Some(view! { <p class="status bad" role="alert">{icon("alert")}<span>{e}</span></p> }),
             _ => None,
         }}
         <div class="actions">
-            <button type="button" class="btn primary" hidden=move || on.get() && !saves
-                disabled=move || ctx.saving() || !ready.get()
+            <button type="button" class="btn primary"
+                disabled=move || ctx.saving() || !ready.get() || idle()
                 on:click=move |_| save.run(())>
                 {move || if ui.restarting.get() && ctx.work.get() == Work::Saving {
                     "Restarting the board…"
                 } else if ctx.work.get() == Work::Saving {
                     "Saving…"
-                } else if on.get() {
-                    "Save"
                 } else {
-                    start.get()
+                    "Save"
                 }}
             </button>
-            {(!ctx.fixed).then(|| view! {
+            <Show when=move || !on.get()>
                 <button type="button" class="btn quiet" disabled=move || ctx.saving() on:click=move |_| ctx.close()>"Cancel"</button>
-            })}
-            {off.map(|off| view! {
-                <Show when=move || on.get()>
-                    <button type="button" class="btn quiet" disabled=move || ctx.saving() on:click=move |_| off.run(())>"Turn off"</button>
-                </Show>
-            })}
+            </Show>
             <span class="saved" role="status">
                 {move || (ctx.work.get() == Work::Saved).then(|| view! { {icon("check")}"Saved" })}
             </span>
         </div>
-        {move || (!note.get().is_empty()).then(|| view! { <p class="hint">{note.get()}</p> })}
+        {move || (!note.get().is_empty() && !idle()).then(|| view! { <p class="hint">{note.get()}</p> })}
     }
 }
 
@@ -390,9 +423,9 @@ fn LogForm(ctx: Ctx) -> impl IntoView {
         <Actions
             ctx=ctx
             on=Signal::derive(move || log_info(ctx.ui).is_on())
+            changed=Signal::derive(move || ctx.pins_changed())
             ready=Signal::derive(move || ctx.pins_ready())
             save=save
-            off=move |()| ctx.turn_off(Feature::Log)
             note=RESTARTS
         />
     }
@@ -409,16 +442,90 @@ pub(crate) fn Slots(ctx: Ctx) -> impl IntoView {
     }
 }
 
-/// One feature: what it does or is doing, and its panel once opened.
+/// The one switch of a feature, at the end of its head.
+#[component]
+fn PowerSwitch(
+    ctx: Ctx,
+    row: Row,
+    #[prop(into)] info: Signal<Info>,
+    power: Power,
+) -> impl IntoView {
+    let on = Memo::new(move |_| info.get().is_on());
+    let shown = Memo::new(move |_| on.get() || ctx.arming(row, false));
+    let input = NodeRef::<leptos::html::Input>::new();
+    // A click moves the switch by itself; this puts it back where the
+    // feature is, also after a try that failed.
+    Effect::new(move || {
+        let (shown, _) = (shown.get(), ctx.busy.get());
+        if let Some(el) = input.get() {
+            el.set_checked(shown);
+        }
+    });
+    // Once it is on there is nothing left to set up first.
+    Effect::new(move || {
+        if on.get() {
+            ctx.arming.set(false);
+        }
+    });
+    let flip = move |_| {
+        if on.get_untracked() {
+            power.off.run(());
+        } else if shown.get_untracked() {
+            ctx.close();
+        } else if power.first.get_untracked().is_some() {
+            if ctx.fixed {
+                ctx.arming.set(true);
+            } else {
+                ctx.open.set(Some(row));
+            }
+        } else {
+            power.on.run(());
+        }
+    };
+    view! {
+        <input
+            type="checkbox"
+            class="switch"
+            // Flipped, but the feature isn't on yet.
+            class:pending=move || shown.get() && !on.get()
+            node_ref=input
+            aria-label=row.name()
+            disabled=move || ctx.saving() || matches!(info.get(), Info::Unavailable(_))
+            on:change=flip
+        />
+    }
+}
+
+/// What a head says under the feature's name: its state, or, while it is
+/// being set up, what is missing.
+fn head_info(ctx: Ctx, row: Row, info: Signal<Info>, power: Option<Power>) -> Signal<Info> {
+    Signal::derive(move || {
+        let now = info.get();
+        let first = power.and_then(|p| p.first.get());
+        match first.filter(|_| ctx.arming(row, now.is_on())) {
+            Some(first) => Info::Off(format!("Not on yet. {first}, then save.")),
+            None => now,
+        }
+    })
+}
+
+/// One feature in a list: what it does or is doing, its switch, and its
+/// settings once opened.
 #[component]
 fn FeatureRow(
     ctx: Ctx,
     row: Row,
     #[prop(into)] info: Signal<Info>,
-    /// Always there, so its button says "Edit" and the text isn't a state.
+    /// Without it the feature is always there, or is set up in steps:
+    /// then a button opens it.
     #[prop(optional)]
-    fixed: bool,
-    children: ChildrenFn,
+    power: Option<Power>,
+    /// What that button says while the feature is off.
+    #[prop(default = "Edit")]
+    start: &'static str,
+    /// Its settings, if it has any.
+    #[prop(optional)]
+    children: Option<ChildrenFn>,
 ) -> impl IntoView {
     let na = move || matches!(info.get(), Info::Unavailable(_));
     let open = Memo::new(move |_| ctx.open.get() == Some(row) && !na());
@@ -432,19 +539,22 @@ fn FeatureRow(
     let action = move || {
         if open.get() {
             "Close"
-        } else if fixed || info.get().is_on() {
+        } else if info.get().is_on() {
             "Edit"
         } else {
-            "Set up"
+            start
         }
     };
+    // With a switch, the button only edits what is on.
     let body = StoredValue::new(children);
+    let settings = body.with_value(Option::is_some);
+    let button = move || settings && !na() && (power.is_none() || info.get().is_on());
     view! {
         <div class="feat" class:on=move || info.get().is_on() class:open=open class:na=na>
             <div class="feat-head">
                 {icon(row.icon())}
-                {feat_name(row, info)}
-                <Show when=move || !na()>
+                {feat_name(row, head_info(ctx, row, info, power))}
+                <Show when=button>
                     <button
                         type="button"
                         class="btn"
@@ -456,9 +566,10 @@ fn FeatureRow(
                         on:click=toggle
                     >{action}</button>
                 </Show>
+                {power.map(|power| view! { <PowerSwitch ctx=ctx row=row info=info power=power /> })}
             </div>
-            <Show when=move || open.get()>
-                <div class="feat-body">{body.with_value(|b| b())}</div>
+            <Show when=move || open.get() && settings>
+                <div class="feat-body">{body.with_value(|b| b.as_ref().map(|b| b()))}</div>
             </Show>
         </div>
     }
@@ -486,43 +597,17 @@ fn light_info(ui: Ui, board: &'static Board, led: u8) -> Info {
     match p.pins.owner(board, led) {
         Some((Feature::Light, _)) => Info::On(Tone::Good, format!("GPIO{led}, on the board")),
         Some(_) => Info::Unavailable("Something else uses its pin."),
-        None => Info::Off("Off".into()),
+        None => Info::Off("Shows what the board is doing.".into()),
     }
 }
 
-/// The light on the board: nothing to set up, so just a switch.
-#[component]
-fn LightRow(ctx: Ctx, led: u8) -> impl IntoView {
-    let ui = ctx.ui;
-    let info = Signal::derive(move || light_info(ui, ctx.board, led));
-    let busy = RwSignal::new(false);
-    let flip = move |ev| {
-        let on = event_target_checked(&ev);
-        busy.set(true);
-        spawn_local(async move {
-            if let Err(e) = ui.change_pins(PinsUpdate::light(on)).await {
-                ui.error.set(e);
-                // Back to what the board has.
-                ui.pins.notify();
-            }
-            busy.set(false);
-        });
-    };
-    view! {
-        <div class="feat" class:on=move || info.get().is_on()>
-            <div class="feat-head">
-                {icon(Row::Light.icon())}
-                {feat_name(Row::Light, info)}
-                <input
-                    type="checkbox"
-                    class="switch"
-                    aria-label=Row::Light.name()
-                    prop:checked=move || info.get().is_on()
-                    disabled=move || busy.get() || ctx.saving() || matches!(info.get(), Info::Unavailable(_))
-                    on:change=flip
-                />
-            </div>
-        </div>
+/// The light on the board has nothing to set up: its switch is all of it.
+fn light_power(ctx: Ctx) -> Power {
+    let set = move |on| ctx.flip(ctx.ui.change_pins(PinsUpdate::light(on)));
+    Power {
+        first: Signal::stored(None),
+        on: Callback::new(move |()| set(true)),
+        off: Callback::new(move |()| set(false)),
     }
 }
 
@@ -571,7 +656,7 @@ pub(crate) fn SetupTab(
         Tab::Computer => {
             let ctx = Ctx::fixed(ui, board, Row::Computer, busy);
             view! {
-                <Page ctx=ctx row=Row::Computer info=Signal::derive(move || computer_info(ui))>
+                <Page ctx=ctx row=Row::Computer info=Signal::derive(move || computer_info(ui)) power=computer_power(ctx)>
                     <ComputerForm ctx=ctx />
                 </Page>
             }
@@ -580,7 +665,7 @@ pub(crate) fn SetupTab(
         Tab::Vesc => {
             let ctx = Ctx::fixed(ui, board, Row::Can, busy);
             view! {
-                <Page ctx=ctx row=Row::Can info=Signal::derive(move || can_info(ui))>
+                <Page ctx=ctx row=Row::Can info=Signal::derive(move || can_info(ui)) power=can_power(ctx)>
                     <CanForm ctx=ctx />
                 </Page>
             }
@@ -591,7 +676,7 @@ pub(crate) fn SetupTab(
             // The layout takes the whole width; pins aren't chosen there.
             let views = Views::new(ui);
             view! {
-                <Page ctx=ctx row=Row::Display info=Signal::derive(move || display_info(ui)) wide=Signal::derive(move || views.layout())>
+                <Page ctx=ctx row=Row::Display info=Signal::derive(move || display_info(ui)) power=display_power(ctx) wide=Signal::derive(move || views.layout())>
                     <DisplayForm ctx=ctx views=views />
                 </Page>
             }
@@ -614,24 +699,34 @@ fn BoardSide(ctx: Ctx) -> impl IntoView {
     }
 }
 
-/// A tab with one feature: its settings, without a row to open first.
+/// A tab with one feature: its switch, and under it the settings while it
+/// is on or being set up.
 #[component]
 fn Page(
     ctx: Ctx,
     row: Row,
     #[prop(into)] info: Signal<Info>,
+    power: Power,
     /// No pins to choose here now.
     #[prop(into, default = false.into())]
     wide: Signal<bool>,
-    children: Children,
+    children: ChildrenFn,
 ) -> impl IntoView {
-    let pins = Memo::new(move |_| ctx.draft.with(Option::is_some) && !wide.get());
+    let shown = Memo::new(move |_| info.get().is_on() || ctx.arming.get());
+    let pins = Memo::new(move |_| shown.get() && ctx.draft.with(Option::is_some) && !wide.get());
+    let body = StoredValue::new(children);
     view! {
         <div class="setup" class:editing=pins class:wide=move || !pins.get()>
             <section class="features">
                 <div class="group page-feature">
-                    <div class="feat-head">{feat_name(row, info)}</div>
-                    <div class="feat-body">{children()}</div>
+                    <div class="feat-head">
+                        {icon(row.icon())}
+                        {feat_name(row, head_info(ctx, row, info, Some(power)))}
+                        <PowerSwitch ctx=ctx row=row info=info power=power />
+                    </div>
+                    <Show when=move || shown.get()>
+                        <div class="feat-body">{body.with_value(|b| b())}</div>
+                    </Show>
                 </div>
             </section>
             <Show when=move || pins.get()><BoardSide ctx=ctx /></Show>
@@ -649,16 +744,16 @@ fn BmsTab(ctx: Ctx) -> impl IntoView {
             <div class="features">
                 <section class="group">
                     <h2>"BMS connection"</h2>
-                    <FeatureRow ctx=ctx row=Row::Bluetooth info=Signal::derive(move || bluetooth_info(ui))>
+                    <FeatureRow ctx=ctx row=Row::Bluetooth start="Pair" info=Signal::derive(move || bluetooth_info(ui))>
                         <BluetoothPanel ui=ui />
                     </FeatureRow>
-                    <FeatureRow ctx=ctx row=Row::Uart info=Signal::derive(move || uart_info(ui))>
+                    <FeatureRow ctx=ctx row=Row::Uart power=uart_power(ctx) info=Signal::derive(move || uart_info(ui))>
                         <UartForm ctx=ctx />
                     </FeatureRow>
                 </section>
                 <section class="group">
                     <h2>"Use the BMS's phone app as well"</h2>
-                    <FeatureRow ctx=ctx row=Row::PhoneApp info=Signal::derive(move || relay_info(ui))>
+                    <FeatureRow ctx=ctx row=Row::PhoneApp power=relay_power(ctx) info=Signal::derive(move || relay_info(ui))>
                         <RelayForm ctx=ctx />
                     </FeatureRow>
                 </section>
@@ -677,18 +772,20 @@ fn BoardTab(ctx: Ctx) -> impl IntoView {
             <div class="features">
                 <section class="group">
                     <h2>{ctx.board.label}</h2>
-                    {ctx.board.led_gpio().map(|led| view! { <LightRow ctx=ctx led=led /> })}
-                    <FeatureRow ctx=ctx row=Row::Hotspot fixed=true info=Signal::derive(move || hotspot_info(ui))>
+                    {ctx.board.led_gpio().map(|led| view! {
+                        <FeatureRow ctx=ctx row=Row::Light power=light_power(ctx) info=Signal::derive(move || light_info(ui, ctx.board, led)) />
+                    })}
+                    <FeatureRow ctx=ctx row=Row::Hotspot info=Signal::derive(move || hotspot_info(ui))>
                         <Hotspot ctx=ctx />
                     </FeatureRow>
-                    <FeatureRow ctx=ctx row=Row::Log info=Signal::derive(move || log_info(ui))>
+                    <FeatureRow ctx=ctx row=Row::Log power=Power::pins(ctx, Feature::Log, "Choose its pin") info=Signal::derive(move || log_info(ui))>
                         <LogForm ctx=ctx />
                     </FeatureRow>
                 </section>
                 <section class="group">
                     <h2>"Switches and buttons for the BMS"</h2>
                     {Function::ALL.into_iter().map(|f| view! {
-                        <FeatureRow ctx=ctx row=Row::Switch(f) info=Signal::derive(move || switch_info(ui, f))>
+                        <FeatureRow ctx=ctx row=Row::Switch(f) power=Power::pins(ctx, Feature::Switch(f), "Choose its pin") info=Signal::derive(move || switch_info(ui, f))>
                             <SwitchForm ctx=ctx function=f />
                         </FeatureRow>
                     }).collect_view()}

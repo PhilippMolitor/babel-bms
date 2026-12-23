@@ -4,7 +4,7 @@ use bms_console::{Command, LinkSettings, LinkUpdate, UartProtocol};
 use board_pins::Feature;
 use leptos::prelude::*;
 
-use crate::setup::{Actions, Ctx, Info, RESTARTS, Slots, pin_list};
+use crate::setup::{Actions, Ctx, Info, Power, RESTARTS, Slots, pin_list};
 use crate::state::Ui;
 use crate::view::{icon, state_label, state_tone};
 
@@ -27,6 +27,15 @@ pub(crate) fn uart_info(ui: Ui) -> Info {
         }
         _ => Info::Off("For JBD and older Daly. Needs an isolator and 2 pins.".into()),
     }
+}
+
+/// The BMS has to be chosen first, also where the board has its own port.
+pub(crate) fn uart_power(ctx: Ctx) -> Power {
+    let first = match ctx.board.built_in(Feature::Uart) {
+        Some(_) => "Choose your BMS",
+        None => "Choose your BMS and its pins",
+    };
+    Power::pins(ctx, Feature::Uart, first)
 }
 
 #[component]
@@ -89,10 +98,11 @@ pub(crate) fn UartForm(ctx: Ctx) -> impl IntoView {
         <Actions
             ctx=ctx
             on=on
-            start=Signal::derive(move || if paired() { "Switch to UART" } else { "Turn on" })
+            changed=Signal::derive(move || {
+                ctx.pins_changed() || ui.link.get().is_some_and(|l| l.protocol != protocol.get())
+            })
             ready=Signal::derive(move || ctx.pins_ready())
             save=save
-            off=move |()| ctx.turn_off(Feature::Uart)
             note=Signal::derive(move || match (on.get(), paired(), ctx.pins_changed()) {
                 (false, true, _) => "This replaces the Bluetooth link; the pairing is kept. The board restarts to apply this, about 3 seconds.",
                 (false, false, _) | (true, _, true) => RESTARTS,

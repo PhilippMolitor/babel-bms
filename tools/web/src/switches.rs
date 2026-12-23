@@ -144,9 +144,9 @@ pub(crate) fn SwitchForm(ctx: Ctx, function: Function) -> impl IntoView {
         <Actions
             ctx=ctx
             on=on
+            changed=Signal::derive(move || ctx.pins_changed())
             ready=Signal::derive(move || ctx.pins_ready())
             save=save
-            off=move |()| ctx.turn_off(Feature::Switch(function))
             note=RESTARTS
         />
     }

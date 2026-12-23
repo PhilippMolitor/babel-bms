@@ -1,11 +1,11 @@
 //! The VESC motor controller on the CAN bus: pins, settings and bus state.
 
 use bms_console::{CanBus, CanSettings, CanUpdate, Command};
-use board_pins::Feature;
+use board_pins::{Feature, PinsUpdate};
 use leptos::prelude::*;
 
 use crate::number::NumberField;
-use crate::setup::{Actions, Ctx, Info, RESTARTS, Slots, pin_list};
+use crate::setup::{Actions, Ctx, Info, Power, RESTARTS, Slots, pin_list};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
 
@@ -57,6 +57,38 @@ pub(crate) fn can_info(ui: Ui) -> Info {
     Info::On(tone, format!("{title}{heard} ({pins})"))
 }
 
+/// Sends `settings` and waits until the board has them, then gives CAN
+/// its pins: with them the board restarts, and CAN starts.
+async fn start(
+    ctx: Ctx,
+    update: CanUpdate,
+    has: impl Fn(CanSettings) -> bool + 'static,
+) -> Result<(), String> {
+    let ui = ctx.ui;
+    ui.change(Command::Can(update), move |ui| {
+        ui.can.get_untracked().is_some_and(|c| has(c.settings))
+    })
+    .await?;
+    ctx.save_pins().await
+}
+
+pub(crate) fn can_power(ctx: Ctx) -> Power {
+    let ui = ctx.ui;
+    // A transceiver on the board has its pins: nothing to choose first.
+    let first = ctx.board.built_in(Feature::Can).is_none();
+    Power {
+        first: Signal::stored(first.then_some("Choose its pins")),
+        on: Callback::new(move |()| {
+            let update = CanUpdate {
+                enabled: Some(true),
+                ..CanUpdate::default()
+            };
+            ctx.flip(start(ctx, update, |s| s.enabled));
+        }),
+        off: Callback::new(move |()| ctx.flip(ui.change_pins(PinsUpdate::off(Feature::Can)))),
+    }
+}
+
 #[component]
 pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
     let ui = ctx.ui;
@@ -76,21 +108,15 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
     let edit = move |f: &dyn Fn(&mut CanSettings)| draft.update(|d| f(d));
     let save = move |()| {
         let d = draft.get_untracked();
-        ctx.run(async move {
-            // Pins last: with them the board restarts, and CAN starts.
-            let cmd = Command::Can(CanUpdate {
-                enabled: Some(d.enabled),
-                node_id: Some(d.node_id),
-                kbps: Some(d.kbps),
-                rate_hz: Some(d.rate_hz),
-            });
-            ui.change(cmd, move |ui| {
-                ui.can.get_untracked().is_some_and(|c| c.settings == d)
-            })
-            .await?;
-            ctx.save_pins().await
-        });
+        let update = CanUpdate {
+            enabled: Some(d.enabled),
+            node_id: Some(d.node_id),
+            kbps: Some(d.kbps),
+            rate_hz: Some(d.rate_hz),
+        };
+        ctx.run(start(ctx, update, move |s| s == d));
     };
+    let changed = move || ctx.pins_changed() || board.get().is_some_and(|s| s != draft.get());
     view! {
         {move || ui.can.get().filter(|_| on.get()).map(|c| {
             let (tone, _, detail) = bus_state(c.bus);
@@ -145,9 +171,9 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
         <Actions
             ctx=ctx
             on=on
+            changed=Signal::derive(changed)
             ready=Signal::derive(move || ctx.pins_ready() && id_ok.get() && rate_ok.get())
             save=save
-            off=move |()| ctx.turn_off(Feature::Can)
             note=Signal::derive(move || if ctx.pins_changed() || !on.get() { RESTARTS } else { "" })
         />
     }
