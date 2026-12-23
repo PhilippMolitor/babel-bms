@@ -56,6 +56,7 @@ bms-switches = { path = "../../crates/bms-switches", features = ["defmt"] }
 bms-uart = { path = "../../crates/bms-uart", features = ["defmt"] }
 board-pins = { path = "../../crates/board-pins", features = ["defmt"] }
 can-bus = { path = "../../crates/can-bus", features = ["defmt"] }
+dronecan-battery = { path = "../../crates/dronecan-battery", features = ["defmt"] }
 hid-power = { path = "../../crates/hid-power", features = ["defmt"] }
 inverter-can = { path = "../../crates/inverter-can", features = ["defmt"] }
 onboard-web = { path = "../../crates/onboard-web", features = ["defmt"] }

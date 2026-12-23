@@ -75,6 +75,7 @@ dependencies = [
  "can-bus",
  "critical-section",
  "defmt 1.2.0",
+ "dronecan-battery",
  "edge-dhcp",
  "edge-nal",
  "edge-nal-embassy",
@@ -666,6 +667,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
+]
+
+[[package]]
+name = "dronecan-battery"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "defmt 1.2.0",
+ "heapless 0.9.4",
 ]
 
 [[package]]

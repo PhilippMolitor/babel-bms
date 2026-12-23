@@ -56,8 +56,9 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// `WIFI` commands from the console, handled by [`settings_task`].
 static UPDATES: Channel<CriticalSectionRawMutex, WifiUpdate, 2> = Channel::new();
 
-/// The access point's MAC address (the default name comes from it).
-fn mac() -> [u8; 6] {
+/// The access point's MAC address (the default name comes from it, and a
+/// DroneCAN node's unique ID).
+pub fn mac() -> [u8; 6] {
     let mac =
         esp_hal::efuse::interface_mac_address(esp_hal::efuse::InterfaceMacAddress::AccessPoint);
     let mut out = [0u8; 6];

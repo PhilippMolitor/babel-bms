@@ -6,7 +6,7 @@ You choose the pins in the setup app: every feature that needs wires is off unti
 
 | Feature | Pins | Suggested |
 | --- | --- | --- |
-| VESC or solar inverter (CAN) | TX, RX | GPIO4, GPIO5 |
+| VESC, solar inverter or autopilot (CAN) | TX, RX | GPIO4, GPIO5 |
 | Wired UART to the BMS | TX, RX | GPIO6, GPIO7 |
 | Switch or button for charging, discharging or balancing | 1 each | any free pin no other feature usually takes |
 | Debug log (defmt, 115200 baud) | TX | GPIO43 (GPIO21 on the C3 SuperMini; on the S3-DevKitC-1, GPIO43 is also its port marked UART). The setup app shows the log without it |
@@ -55,6 +55,15 @@ The board needs the same transceiver, wired to it the same way, and its CANH and
 - The bus runs at 500 kbit/s. It needs 120 Ω at both ends: the inverter usually has its own, and most SN65HVD230 boards do too.
 - Connect the inverter port's CAN ground, if it has one, to the board's GND. If the pack powers the board, check with a meter that this ground carries no voltage against the board's GND first, or use an isolated CAN transceiver.
 - It hasn't been tried on a real inverter yet. Check on its display that voltage, current direction and limits are right before you leave it alone.
+
+## Autopilot (DroneCAN)
+
+Wire the transceiver as for a VESC, and its CANH, CANL and GND to one of the autopilot's CAN ports. The bus needs 120 Ω at both ends.
+
+- In the setup app's **CAN** tab, choose **Drone**. The bus runs at 1000 kbit/s. The board is node 50 unless you change it. ArduPilot itself is node 10 and hands out IDs from 125 downwards, so stay clear of those.
+- In ArduPilot, set `CAN_P1_DRIVER` to 1 and `CAN_D1_PROTOCOL` to 1 for the first port, and `BATT_MONITOR` to 8, then restart it. In PX4, switch on `UAVCAN_ENABLE` and `UAVCAN_SUB_BAT`.
+- While the BMS reports a fault or can't be reached, the board says so in its node status, and ArduPilot refuses to arm ("Node 50 unhealthy!").
+- The board reads the BMS once a second, which is slower than a power module. It hasn't been tried on an autopilot yet: keep the power module, and don't let a failsafe depend on this battery until you have checked it.
 
 ## Wired UART to the BMS (optional)
 

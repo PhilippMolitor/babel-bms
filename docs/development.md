@@ -21,6 +21,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing, the rules a live link follows (when to give up, PIN order), the phone app passthrough (`relay`: its settings, advertisement and what crosses) | `no_std`, host-tested |
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
 | `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
+| `crates/dronecan-battery` | The battery state as a DroneCAN smart battery for autopilots | `no_std`, host-tested against frames from pydronecan, DroneCAN's own encoder |
 | `crates/hid-power` | HID Power Device report descriptor, reports, and the computer-side settings (when to claim battery power) | `no_std`, host-tested |
 | `crates/can-bus` | What every CAN output shares: the frame, the choice of protocol, the CAN settings with an inverter's limits | `no_std`, host-tested |
 | `crates/inverter-can` | The battery state as a Pylontech low voltage battery for solar inverters | `no_std`, host-tested on frames worked out by hand from Pylontech's document |
@@ -121,6 +122,8 @@ The chips have one CAN controller, so the bus runs one protocol at a time (`can_
 **VESC.** The board sends the VESC BMS packets (`CAN_PACKET_BMS_*`: pack and cell voltages, current, Ah/Wh counters, balancing, temperatures, SOC/SOH and charge state) and answers pings, so VESC Tool lists it as a BMS. The setup app shows the bus state (sending, no acknowledgement, bus-off), the VESCs heard and node ID conflicts. Details are in `crates/vesc-can/src/lib.rs`.
 
 **Solar inverter.** The board sends the six frames of Pylontech's low voltage protocol once a second and listens for the inverter's `0x305`. The charge and discharge limits come from the user and have no defaults; without them the inverter output can't be switched on. A charge or discharge current limit goes to zero while the BMS's switch for it is open or one of its protections blocks it. Details are in `crates/inverter-can/src/lib.rs`.
+
+**DroneCAN.** The board is a node with a fixed ID. Once a second it sends its status, `BatteryInfo` and ArduPilot's `BatteryInfoAux` with the cells, and it answers `GetNodeInfo`. With stale BMS data only the status goes out, with a warning. Details are in `crates/dronecan-battery/src/lib.rs`.
 
 ## Display
 

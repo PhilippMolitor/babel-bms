@@ -21,7 +21,7 @@
 //! | `LOG on=1` | send the firmware log: the lines kept, then each new one, as `LOG t=<ms since start> lvl=info\|warn\|error msg=..` (`on=0` stops) |
 //! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
 //! | `CAN` | → `CAN ..`: what the CAN bus is for, its settings and its state |
-//! | `CAN on=1 proto=vesc id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..`. `proto`: what is connected, `vesc` or `inverter`; changing it sets its usual bitrate unless `kbps` is given |
+//! | `CAN on=1 proto=vesc id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..`. `proto`: what is connected, `vesc`, `inverter` or `dronecan`; changing it sets its usual bitrate and node ID unless they are given |
 //! | `CAN proto=inverter chgdv=560 disdv=480 chgda=500 disda=1000` | an inverter's limits: charge and discharge voltage and current, in tenths. It can't be switched on without all four |
 //! | `LINK` | → `LINK via=ble\|uart proto=jbd\|daly`: how the board reaches the BMS, and the protocol for UART |
 //! | `LINK via=uart proto=daly` | change and save either; takes effect at once → `LINK ..` (also sent to every link) |
@@ -157,6 +157,10 @@ mod tests {
         assert_eq!(Command::parse("CAN id=255"), Err(Error::BadArgument));
         assert_eq!(Command::parse("CAN hz=0"), Err(Error::BadArgument));
         assert_eq!(Command::parse("CAN on=x"), Err(Error::BadArgument));
+        assert_eq!(
+            Command::parse("CAN proto=dronecan id=126"),
+            Err(Error::BadArgument)
+        );
         assert_eq!(Command::parse("CAN proto=lin"), Err(Error::BadArgument));
         assert_eq!(Command::parse("CAN chgda=9999"), Err(Error::BadArgument));
         roundtrip_cmd(Command::Pair {
@@ -495,6 +499,9 @@ mod tests {
         assert_eq!(ready.kbps, 500);
         let slow = CanSettings { kbps: 250, ..ready };
         assert_eq!(start.apply(slow), Some(slow));
+        // ArduPilot is node 10, the default for a VESC.
+        let drone = update("CAN proto=dronecan").apply(slow).unwrap();
+        assert_eq!((drone.kbps, drone.node_id), (1000, 50));
     }
 
     #[test]

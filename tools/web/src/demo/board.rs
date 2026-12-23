@@ -6,7 +6,7 @@
 use bms_ble::{BmsKind, Pin};
 use bms_console::log::{Level, LogLine, LogRing, MsgWriter};
 use bms_console::{
-    CanBus, CanProtocol, CanSettings, CanStatus, Command, DisplayAddr, DisplayState, DisplayStatus,
+    CanBus, CanSettings, CanStatus, Command, DisplayAddr, DisplayState, DisplayStatus,
     DisplayUpdate, HidSettings, HidStatus, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings,
     LinkState, Name, PairError, PinSource, Pins, PinsStatus, PinsUpdate, RelaySettings,
     RelayStatus, Reply, Status, UartProtocol, WifiSettings, WifiStatus, kind_str,
@@ -22,9 +22,9 @@ const BOARD: &Board = &board_pins::ESP32S3_SUPERMINI;
 /// Names the stand-in and the hotspot (`BabelBMS-1A2B`).
 const MAC: [u8; 6] = [0x24, 0x58, 0x7C, 0xD0, 0x1A, 0x2B];
 
-/// The VESC on the demo's CAN bus, or the inverter once that is chosen.
-const VESC_ID: u8 = 1;
-const BUS_KBPS: u16 = 500;
+/// The node ID of what is on the demo's CAN bus: a VESC, or the inverter or
+/// autopilot once that is chosen.
+const OTHER_ID: u8 = 1;
 
 /// How long things take on a real board, more or less.
 const CONNECT_MS: u64 = 1_200;
@@ -574,7 +574,7 @@ impl DemoBoard {
     }
 
     fn can_status(&self) -> Reply {
-        let heard = self.can.kbps == BUS_KBPS;
+        let heard = self.can.kbps == self.can.protocol.default_kbps();
         let running = self.can.enabled && self.pins.can().is_some();
         let bus = match self.status.state {
             _ if !running => CanBus::Off,
@@ -587,8 +587,8 @@ impl DemoBoard {
             bus,
             id_conflict: running
                 && heard
-                && self.can.protocol == CanProtocol::Vesc
-                && self.can.node_id == VESC_ID,
+                && self.can.protocol.node_ids().is_some()
+                && self.can.node_id == OTHER_ID,
             heard: u8::from(running && heard),
         })
     }
@@ -630,7 +630,7 @@ impl DemoBoard {
 
 #[cfg(test)]
 mod tests {
-    use bms_console::{CanUpdate, HidUpdate, LinkUpdate};
+    use bms_console::{CanProtocol, CanUpdate, HidUpdate, LinkUpdate};
     use bms_core::FetUpdate;
 
     use super::*;
@@ -787,7 +787,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(set(10, 250), (CanBus::NoAck, false));
-        assert_eq!(set(VESC_ID, BUS_KBPS), (CanBus::Ok, true));
+        assert_eq!(set(OTHER_ID, 500), (CanBus::Ok, true));
     }
 
     #[test]
@@ -804,8 +804,8 @@ mod tests {
             discharge_dv: Some(480),
             charge_da: Some(300),
             discharge_da: Some(600),
-            // Taken by the VESC, but an inverter's bus has no node IDs.
-            node_id: Some(VESC_ID),
+            // Taken, but an inverter's bus has no node IDs.
+            node_id: Some(OTHER_ID),
             ..inverter
         };
         assert!(matches!(

@@ -222,6 +222,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronecan-battery"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "checked-bytes",
+ "defmt",
+ "heapless",
+]
+
+[[package]]
 name = "embedded-graphics"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

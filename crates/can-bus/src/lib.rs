@@ -2,8 +2,8 @@
 //! the settings.
 //!
 //! The board has one CAN controller, so one [`Protocol`] runs at a time. Each
-//! has a crate that turns a battery state into its frames: `vesc-can` and
-//! `inverter-can`.
+//! has a crate that turns a battery state into its frames: `vesc-can`,
+//! `inverter-can` and `dronecan-battery`.
 #![no_std]
 
 /// A frame's ID. The two lengths are separate ID spaces on the bus.
@@ -80,15 +80,18 @@ pub enum Protocol {
     Vesc = 0,
     /// A solar inverter: the board is a Pylontech low voltage battery.
     Inverter = 1,
+    /// A drone's autopilot: the board is a DroneCAN smart battery.
+    DroneCan = 2,
 }
 
 impl Protocol {
-    pub const ALL: [Self; 2] = [Self::Vesc, Self::Inverter];
+    pub const ALL: [Self; 3] = [Self::Vesc, Self::Inverter, Self::DroneCan];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Vesc => "vesc",
             Self::Inverter => "inverter",
+            Self::DroneCan => "dronecan",
         }
     }
 
@@ -100,12 +103,29 @@ impl Protocol {
     pub const fn default_kbps(self) -> u16 {
         match self {
             Self::Vesc | Self::Inverter => 500,
+            Self::DroneCan => 1000,
         }
     }
 
-    /// The board has a node ID on this bus.
-    pub const fn has_node_id(self) -> bool {
-        matches!(self, Self::Vesc)
+    /// The board's node ID unless set otherwise.
+    pub const fn default_node_id(self) -> u8 {
+        match self {
+            Self::Vesc | Self::Inverter => 10,
+            // ArduPilot itself is node 10, PX4 node 1, and what they hand
+            // out starts at 125.
+            Self::DroneCan => 50,
+        }
+    }
+
+    /// The node IDs the board can have on this bus, if it has one.
+    pub const fn node_ids(self) -> Option<(u8, u8)> {
+        match self {
+            // 255 is VESC's broadcast ID.
+            Self::Vesc => Some((0, 254)),
+            Self::Inverter => None,
+            // 0 is anonymous; 126 and 127 are for DroneCAN's own tools.
+            Self::DroneCan => Some((1, 125)),
+        }
     }
 }
 
@@ -178,7 +198,7 @@ impl Settings {
     pub const DEFAULT: Self = Self {
         enabled: true,
         protocol: Protocol::Vesc,
-        node_id: 10,
+        node_id: Protocol::Vesc.default_node_id(),
         kbps: Protocol::Vesc.default_kbps(),
         rate_hz: 10,
         limits: Limits {
@@ -196,8 +216,7 @@ impl Settings {
     /// True if every field is in range, and an inverter that is switched on
     /// has its limits.
     pub fn is_valid(&self) -> bool {
-        // 255 is VESC's broadcast ID.
-        self.node_id < 255
+        (self.protocol.node_ids()).is_none_or(|(min, max)| (min..=max).contains(&self.node_id))
             && BITRATES_KBPS.contains(&self.kbps)
             && (1..=Self::MAX_RATE_HZ).contains(&self.rate_hz)
             && self.limits.in_range()
@@ -295,7 +314,18 @@ mod tests {
         assert_eq!(Settings::from_bytes(&b), None);
         assert!(Settings::default().is_valid());
         assert!(!Settings { kbps: 300, ..s }.is_valid());
-        assert!(!Settings { node_id: 255, ..s }.is_valid());
+        let with = |protocol, node_id| Settings {
+            protocol,
+            node_id,
+            ..s
+        };
+        assert!(with(Protocol::Vesc, 0).is_valid());
+        assert!(!with(Protocol::Vesc, 255).is_valid());
+        // An inverter's bus has no node IDs.
+        assert!(with(Protocol::Inverter, 255).is_valid());
+        assert!(with(Protocol::DroneCan, 125).is_valid());
+        assert!(!with(Protocol::DroneCan, 126).is_valid());
+        assert!(!with(Protocol::DroneCan, 0).is_valid());
         assert!(!Settings { rate_hz: 0, ..s }.is_valid());
     }
 

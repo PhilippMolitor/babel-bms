@@ -39,7 +39,7 @@ pub(crate) fn can_info(ui: Ui) -> Info {
             None => "Needs 2 pins.",
         };
         return Info::Off(format!(
-            "Sends the battery data to a VESC or a solar inverter. {needs}"
+            "Sends the battery data to a VESC, a solar inverter or a drone. {needs}"
         ));
     };
     if c.id_conflict {
@@ -60,6 +60,8 @@ fn heard(c: &CanStatus) -> String {
         (CanProtocol::Vesc, 1) => ", 1 VESC heard".into(),
         (CanProtocol::Vesc, n) => format!(", {n} VESCs heard"),
         (CanProtocol::Inverter, _) => ", inverter heard".into(),
+        (CanProtocol::DroneCan, 1) => ", 1 device heard".into(),
+        (CanProtocol::DroneCan, n) => format!(", {n} devices heard"),
     }
 }
 
@@ -67,6 +69,7 @@ fn protocol_name(p: CanProtocol) -> &'static str {
     match p {
         CanProtocol::Vesc => "VESC",
         CanProtocol::Inverter => "Solar inverter",
+        CanProtocol::DroneCan => "Drone",
     }
 }
 
@@ -160,12 +163,16 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                         if s.protocol != p {
                             s.protocol = p;
                             s.kbps = p.default_kbps();
+                            s.node_id = p.default_node_id();
                         }
                     })>
                     {protocol_name(p)}
                 </button>
             }).collect_view()}
         </div>
+        <Show when=move || protocol.get() == CanProtocol::DroneCan>
+            <p class="hint segmented-hint">"The autopilot sees a DroneCAN smart battery. In ArduPilot, set BATT_MONITOR to 8."</p>
+        </Show>
         <Show when=move || protocol.get() == CanProtocol::Inverter>
             <p class="hint segmented-hint">"The inverter sees a Pylontech battery. Set its battery type to Pylontech or lithium over CAN."</p>
             <h3>"Limits for the inverter"</h3>
@@ -219,18 +226,21 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                 <small>{move || match protocol.get() {
                     CanProtocol::Vesc => "VESC Tool default: 500",
                     CanProtocol::Inverter => "Pylontech uses 500",
+                    CanProtocol::DroneCan => "DroneCAN uses 1000",
                 }}</small>
             </label>
+            {move || protocol.get().node_ids().map(|(min, max)| view! {
+                <NumberField
+                    label="Node ID"
+                    hint=format!("{min} to {max}, unique on the bus")
+                    min=min
+                    max=max
+                    value=Signal::derive(move || draft.get().node_id)
+                    set=move |id| edit(&|s| s.node_id = id)
+                    valid=id_ok
+                />
+            })}
             <Show when=move || protocol.get() == CanProtocol::Vesc>
-            <NumberField
-                label="Node ID"
-                hint="Unique on the bus".to_string()
-                min=0
-                max=254
-                value=Signal::derive(move || draft.get().node_id)
-                set=move |id| edit(&|s| s.node_id = id)
-                valid=id_ok
-            />
             <NumberField
                 label="Updates per second"
                 hint=format!("1 to {}", CanSettings::MAX_RATE_HZ)
@@ -248,6 +258,7 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
             ready=Signal::derive(move || ctx.pins_ready() && match protocol.get() {
                 CanProtocol::Vesc => id_ok.get() && rate_ok.get(),
                 CanProtocol::Inverter => missing().is_none(),
+                CanProtocol::DroneCan => id_ok.get(),
             })
             save=save
             off=move |()| ctx.turn_off(Feature::Can)

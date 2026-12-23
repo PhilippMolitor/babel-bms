@@ -2,7 +2,7 @@
 
 Entry point for agents and contributors. Hard rules are here; load the rest as the task needs it.
 
-BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 board that reads a battery management system (JBD, JK, Daly or ANT over Bluetooth; JBD or older Daly over an isolated UART) and translates it: to the computer as a USB HID Power Device (the OS shows a battery; ESP32-S3 only, the C3 has no USB device), to a VESC motor controller as a VESC BMS or to a solar inverter as a Pylontech battery on CAN, and to a small OLED or LCD. A web app (`tools/web`) sets the board up over USB, or from the board itself over a WiFi hotspot (three quick resets). Every feature is off until someone switches it on there, Bluetooth pairing included.
+BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 board that reads a battery management system (JBD, JK, Daly or ANT over Bluetooth; JBD or older Daly over an isolated UART) and translates it: to the computer as a USB HID Power Device (the OS shows a battery; ESP32-S3 only, the C3 has no USB device), to a VESC motor controller as a VESC BMS, to a solar inverter as a Pylontech battery, or to an autopilot as a DroneCAN battery on CAN, and to a small OLED or LCD. A web app (`tools/web`) sets the board up over USB, or from the board itself over a WiFi hotspot (three quick resets). Every feature is off until someone switches it on there, Bluetooth pairing included.
 
 ## Where to read next
 
@@ -21,6 +21,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 | VESC CAN packets and how a BMS maps onto them | `crates/vesc-can/src/lib.rs` |
 | CAN settings, the frame every CAN output uses | `crates/can-bus/src/lib.rs` |
 | Solar inverter (Pylontech) CAN frames | `crates/inverter-can/src/lib.rs` |
+| DroneCAN battery messages | `crates/dronecan-battery/src/lib.rs` |
 | Displays: layout, components, panels | `crates/bms-display/src/lib.rs`, `panel.rs`, `firmware/esp32/src/display.rs` |
 | Status light: patterns, kinds of LED | `crates/status-light/src/lib.rs`, `firmware/esp32/src/led.rs` |
 | Switches and buttons that switch the BMS | `crates/bms-switches/src/lib.rs`, `firmware/esp32/src/switches.rs` |
@@ -29,7 +30,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 
 ## Layout
 
-- `crates/*`: `no_std` logic, tested on the host. One generic `bms_core::BatteryState`; each BMS crate fills it, each output (`hid-power`, `vesc-can`, `inverter-can`, `bms-display`) reads it. A new BMS or output touches only its own crate plus the wiring in the firmware.
+- `crates/*`: `no_std` logic, tested on the host. One generic `bms_core::BatteryState`; each BMS crate fills it, each output (`hid-power`, `vesc-can`, `inverter-can`, `dronecan-battery`, `bms-display`) reads it. A new BMS or output touches only its own crate plus the wiring in the firmware.
 - `firmware/esp32`: its own Cargo workspace on the `esp` toolchain (Xtensa for the ESP32-S3, RISC-V for the ESP32-C3). Boards are listed in `xtask/src/firmware.rs` (`BOARDS`); each row names a Cargo feature of the firmware and its chip, and `firmware/esp32/src/board.rs` gives that feature its pin table from `crates/board-pins`. A new board is a row, a feature (which enables its chip's feature) and a pin table, which also lists the parts built into the board (`BuiltIn`: a display, a CAN transceiver). Chip differences sit behind the `esp32s3` / `esp32c3` features.
 - `tools/web`: its own workspace, Leptos CSR on wasm32, built with Trunk.
 - `xtask`: every gate and build command.
@@ -57,7 +58,7 @@ Run cargo with `--locked` in automation. Never edit `Cargo.lock` by hand.
 ## Hard rules
 
 1. **Never crash on input.** Bytes from the BMS, the CAN bus and the USB console are hostile: `get()` or `checked_bytes` (indexing doesn't pass clippy), checked or saturating arithmetic, bounded buffers, no `unwrap` outside tests. A new parser or output gets a garbage test (`docs/development.md`).
-2. **Fail safe.** When BMS data is stale, stop claiming it: the HID battery reports absent and CAN telemetry stops, so a VESC acts as if no BMS were attached and an inverter reports its battery lost. Never send made-up values.
+2. **Fail safe.** When BMS data is stale, stop claiming it: the HID battery reports absent and CAN telemetry stops, so a VESC acts as if no BMS were attached and an inverter or autopilot reports its battery lost. Never send made-up values.
 3. **Logic in `no_std` crates, tested on the host.** The firmware wires tasks together; protocol and encoding live in `crates/*` with tests.
 4. **Every bug fix has a test that fails without the fix.**
 5. **Verify, don't guess. Report only what ran.** Say what was tested on hardware and what wasn't.

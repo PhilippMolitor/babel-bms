@@ -7,10 +7,12 @@
 //!   *BMS type: VESC* limits current on it and shows the pack in VESC Tool.
 //! - Inverter (`inverter-can`): a Pylontech battery. The inverter charges
 //!   and discharges within the limits entered in the setup app.
+//! - DroneCAN (`dronecan-battery`): a smart battery for an autopilot.
 //!
 //! Without fresh BMS data nothing is sent, as if the battery was unplugged:
 //! a VESC drops the BMS after two seconds and runs as if none was attached,
-//! and an inverter reports the battery lost.
+//! and an inverter or autopilot reports the battery lost. A DroneCAN node still
+//! says that it is there, with a warning.
 //!
 //! CAN runs once it has pins (`pins.rs`) and is switched on. Settings come
 //! from flash and can be changed from the setup app (`CAN`
@@ -22,6 +24,7 @@ use crate::log::{info, warn};
 use bms_console::{CanBus, CanStatus, CanUpdate, Reply};
 use bms_core::BatteryState;
 use can_bus::{Frame, Id, Limits, Protocol, SeenNodes, Settings};
+use dronecan_battery::Node;
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -34,6 +37,7 @@ use esp_hal::twai::{
     self, BaudRate, EspTwaiError, EspTwaiFrame, ExtendedId, StandardId, Twai, TwaiConfiguration,
     TwaiMode, TwaiTx,
 };
+use heapless::Vec;
 use vesc_can::{Counters, PacketId, Telemetry};
 
 use crate::console;
@@ -104,7 +108,7 @@ struct Received {
     device: Option<u8>,
     /// Somebody else uses our node ID.
     conflict: bool,
-    reply: Option<Frame>,
+    reply: Vec<Frame, { dronecan_battery::MAX_FRAMES }>,
 }
 
 /// The protocol the bus runs, with what it keeps between rounds.
@@ -114,6 +118,7 @@ enum Output {
         counters: Counters,
     },
     Inverter(Limits),
+    DroneCan(Node),
 }
 
 impl Output {
@@ -126,6 +131,7 @@ impl Output {
                 counters: Counters::default(),
             },
             Protocol::Inverter => Self::Inverter(settings.limits),
+            Protocol::DroneCan => Self::DroneCan(Node::new(settings.node_id, crate::wifi::mac())),
         }
     }
 
@@ -134,25 +140,37 @@ impl Output {
         match self {
             Self::Vesc { .. } => Duration::from_hz(settings.rate_hz.max(1) as u64),
             Self::Inverter(_) => Duration::from_millis(inverter_can::PERIOD_MS as u64),
+            Self::DroneCan(_) => Duration::from_millis(dronecan_battery::PERIOD_MS as u64),
         }
     }
 
-    /// Sends one round for `state`, `dt_ms` after the last one.
+    /// Sends one round, `dt_ms` after the last one. Without a fresh `state`
+    /// nothing about the battery goes out.
     async fn send(
         &mut self,
         tx: &mut TwaiTx<'_, Async>,
-        state: &BatteryState,
+        state: Option<&BatteryState>,
         dt_ms: u32,
     ) -> CanBus {
-        match self {
-            Self::Vesc {
-                telemetry,
-                counters,
-            } => {
+        match (self, state) {
+            (Self::DroneCan(node), state) => {
+                match transmit(tx, &node.round(state, uptime_s())).await {
+                    CanBus::Ok if state.is_none() => CanBus::Waiting,
+                    sent => sent,
+                }
+            }
+            (_, None) => CanBus::Waiting,
+            (
+                Self::Vesc {
+                    telemetry,
+                    counters,
+                },
+                Some(state),
+            ) => {
                 counters.update(state, dt_ms);
                 transmit(tx, &telemetry.frames(state, counters)).await
             }
-            Self::Inverter(limits) => {
+            (Self::Inverter(limits), Some(state)) => {
                 let frames = inverter_can::frames(state, limits);
                 if frames.is_empty() {
                     return CanBus::Waiting;
@@ -162,22 +180,31 @@ impl Output {
         }
     }
 
-    fn receive(&self, frame: &Frame) -> Received {
+    fn receive(&self, settings: &Settings, frame: &Frame) -> Received {
         match self {
             Self::Vesc { telemetry, .. } => Received {
                 device: vesc_can::controller(frame),
                 // A ping carries the ID of the node it is for.
                 conflict: vesc_can::node(frame) == Some(telemetry.node_id)
                     && vesc_can::packet(frame) != Some(PacketId::Ping as u8),
-                reply: telemetry.reply(frame),
+                reply: telemetry.reply(frame).into_iter().collect(),
             },
             // No node IDs here: one inverter, counted as node 0.
             Self::Inverter(_) => Received {
                 device: inverter_can::is_inverter(frame).then_some(0),
                 ..Received::default()
             },
+            Self::DroneCan(node) => Received {
+                device: dronecan_battery::device(frame),
+                conflict: dronecan_battery::source(frame) == Some(settings.node_id),
+                reply: node.reply(frame, uptime_s()),
+            },
         }
     }
+}
+
+fn uptime_s() -> u32 {
+    Instant::now().as_secs() as u32
 }
 
 /// Sends `frames` in order, up to the first that fails.
@@ -272,7 +299,7 @@ async fn run(can: &mut Twai<'_, Async>, settings: Settings) -> CanUpdate {
         let (rx, tx) = can.split_mut();
         match select3(rx.receive_async(), ticker.next(), UPDATE.wait()).await {
             Either3::First(Ok(f)) => {
-                let received = output.receive(&from_esp(&f));
+                let received = output.receive(&settings, &from_esp(&f));
                 if let Some(node) = received.device
                     && !devices.contains(node)
                 {
@@ -287,9 +314,7 @@ async fn run(can: &mut Twai<'_, Async>, settings: Settings) -> CanUpdate {
                     conflict_at = Some(Instant::now());
                     set_status(|s| s.id_conflict = true);
                 }
-                if let Some(reply) = &received.reply {
-                    transmit(tx, core::slice::from_ref(reply)).await;
-                }
+                transmit(tx, &received.reply).await;
             }
             Either3::First(Err(_)) => {}
             Either3::Second(()) => {
@@ -300,10 +325,8 @@ async fn run(can: &mut Twai<'_, Async>, settings: Settings) -> CanUpdate {
                     conflict_at = None;
                     set_status(|s| s.id_conflict = false);
                 }
-                let bus = match crate::current_within(FRESH) {
-                    Some(state) => output.send(tx, &state, dt).await,
-                    None => CanBus::Waiting,
-                };
+                let state = crate::current_within(FRESH);
+                let bus = output.send(tx, state.as_ref(), dt).await;
                 set_status(|s| s.bus = bus);
             }
             Either3::Third(u) => return u,
