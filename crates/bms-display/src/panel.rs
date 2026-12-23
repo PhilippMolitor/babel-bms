@@ -339,7 +339,8 @@ pub struct PanelSettings {
     pub bgr: Option<bool>,
     /// The image comes out mirrored without this.
     pub mirror: bool,
-    /// First visible column and row, at the chosen rotation.
+    /// First visible column and row in the controller's memory, as the
+    /// panel sits before any turn: it holds for all four rotations.
     pub offset: Option<(u8, u8)>,
     /// SPI clock; 0 for the panel's own.
     pub mhz: u8,
@@ -488,9 +489,7 @@ impl PanelSettings {
 
     /// Where drawn pixel (0, 0) is in the LCD's memory.
     fn origin(&self, p: &Panel) -> (u16, u16) {
-        if let Some((x, y)) = self.offset {
-            return (x.into(), y.into());
-        }
+        let first = self.offset.map_or(p.offset, |(x, y)| (x.into(), y.into()));
         let mode = self.address_mode(p);
         let along = |mirrored: bool, offset: u16, size: u16, memory: u16| {
             if mirrored {
@@ -499,8 +498,8 @@ impl PanelSettings {
                 offset
             }
         };
-        let column = along(mode & MX != 0, p.offset.0, p.w, p.memory.0);
-        let row = along(mode & MY != 0, p.offset.1, p.h, p.memory.1);
+        let column = along(mode & MX != 0, first.0, p.w, p.memory.0);
+        let row = along(mode & MY != 0, first.1, p.h, p.memory.1);
         if mode & MV != 0 {
             (row, column)
         } else {
@@ -793,6 +792,79 @@ mod tests {
         assert_eq!(at("st7735-128x128", 2).1, (2, 3));
     }
 
+    /// Every LCD can be mounted all four ways round: each turn has its own
+    /// address mode, a quarter turn swaps width and height, and the picture
+    /// stays inside the controller's memory.
+    #[test]
+    fn every_lcd_turns_all_four_ways() {
+        for p in PANELS.iter().filter(|p| p.color) {
+            let mut modes = Vec::new();
+            for rotation in 0..4 {
+                let s = PanelSettings {
+                    rotation,
+                    ..PanelSettings::for_panel(p)
+                };
+                assert!(s.is_valid(), "{} turned {rotation}", p.id);
+                let turned = rotation % 2 == 1;
+                let (w, h) = s.size().unwrap();
+                assert_eq!((w, h), if turned { (p.h, p.w) } else { (p.w, p.h) });
+                let (x, y) = s.origin(p);
+                let (columns, rows) = if turned {
+                    (p.memory.1, p.memory.0)
+                } else {
+                    p.memory
+                };
+                assert!(
+                    x + w <= columns && y + h <= rows,
+                    "{} turned {rotation}: {w} x {h} at {x}, {y}",
+                    p.id
+                );
+                modes.push(s.address_mode(p) & (MX | MY | MV));
+            }
+            modes.sort_unstable();
+            modes.dedup();
+            assert_eq!(modes.len(), 4, "{}", p.id);
+        }
+    }
+
+    /// A module whose glass sits elsewhere in memory is corrected once: the
+    /// correction turns with the picture.
+    #[test]
+    fn an_offset_override_holds_for_every_rotation() {
+        for p in PANELS.iter().filter(|p| p.color) {
+            for rotation in 0..4 {
+                let usual = PanelSettings {
+                    rotation,
+                    ..PanelSettings::for_panel(p)
+                };
+                // The panel's own offset, typed in by hand, changes nothing.
+                let same = PanelSettings {
+                    offset: Some((p.offset.0 as u8, p.offset.1 as u8)),
+                    ..usual.clone()
+                };
+                assert_eq!(
+                    same.origin(p),
+                    usual.origin(p),
+                    "{} turned {rotation}",
+                    p.id
+                );
+            }
+        }
+        // One column further in, seen from each side.
+        let at = |rotation| {
+            let s = PanelSettings {
+                rotation,
+                offset: Some((83, 18)),
+                ..settings("st7789-284x76")
+            };
+            s.origin(s.panel.unwrap())
+        };
+        assert_eq!(
+            [at(0), at(1), at(2), at(3)],
+            [(83, 18), (18, 81), (81, 18), (18, 83)]
+        );
+    }
+
     #[test]
     fn overrides_win() {
         let s = PanelSettings {
@@ -803,8 +875,9 @@ mod tests {
             ..settings("st7789-284x76")
         };
         let p = s.panel.unwrap();
-        assert_eq!(s.origin(p), (5, 7));
+        // Rows and columns swapped, neither mirrored.
         assert_eq!(s.address_mode(p), MV);
+        assert_eq!(s.origin(p), (7, 5));
         let mut log = Log::default();
         run(start(&mut log, &s)).unwrap();
         assert!(log.0.contains(&('c', std::vec![0x21])));
