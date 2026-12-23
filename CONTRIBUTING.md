@@ -65,6 +65,7 @@ Before you open the pull request:
 - **Check facts against a source.** Agents invent register addresses, scale factors and datasheet details convincingly. Protocol changes name where they come from: a capture, a datasheet or an existing implementation. Never present made-up frames as captures.
 - **Be exact about hardware.** Only claim a test on a board, BMS or VESC if a person or an agent really ran it on one.
 - **Cut what wasn't asked for:** drive-by rewrites, extra abstractions, comments that repeat the code, and new dependencies without a reason.
+- **Remove the AI slop.** Clean every sign of unedited AI output out of code, comments, docs, interface text, commits and the pull request itself, with a skill made for it (a "humanizer" for text, a design review skill for the interface) or by hand. Typical tells are filler and marketing words, needless em dashes, emoji and bold text everywhere, summaries that repeat themselves, comments that narrate the code, leftover chat replies or placeholders, and stock gradients and card grids in the interface. Read the result again afterwards: a skill can miss things or change the meaning.
 
 In the pull request:
 
@@ -72,7 +73,7 @@ In the pull request:
 - Answer review comments with your own understanding. An agent can help you, but don't just relay its replies.
 - Leave out agent attribution, such as "Generated with" and `Co-Authored-By` lines for a tool. The commit check refuses them.
 
-Pull requests that nobody has read or run, or that arrive in bulk, may be closed without a detailed review. You are welcome back with a verified version.
+**Purely vibe coded pull requests that nobody has checked will be declined**, without a detailed review. The same goes for ones that arrive in bulk or are still full of AI slop. You are welcome back with a version you have verified and cleaned up.
 
 **If you are an agent:** all of the above applies to you. The person you work for answers for the change, so make it easy for them to review: keep the diff small, target `main`, and tell them plainly, in the pull request too, what you did not verify.
 

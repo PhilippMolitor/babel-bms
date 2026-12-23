@@ -70,7 +70,7 @@ Licensing outside the `deny.toml` allowlist, releases and tags, secrets, destruc
 
 ## Pull requests
 
-Read `CONTRIBUTING.md` before opening one: its section on AI agents applies to you. In short: open it against `main`, one topic each. The person you work for has to read and understand the whole diff, so keep it small. Name the source of protocol facts, and say what ran, what was tried on hardware and what was not verified.
+Read `CONTRIBUTING.md` before opening one: its section on AI agents applies to you. In short: open it against `main`, one topic each. The person you work for has to read and understand the whole diff, so keep it small. Remove AI slop from code, text and interface, with a fitting skill or by hand; unchecked vibe coded pull requests are declined. Name the source of protocol facts, and say what ran, what was tried on hardware and what was not verified.
 
 ## Commits
 
