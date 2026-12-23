@@ -469,10 +469,18 @@ mod tests {
                 "{} twice",
                 b.name
             );
+            // The pin table the firmware and the web app share.
+            let pins =
+                board_pins::board(b.name).unwrap_or_else(|| panic!("{} has no pins", b.name));
+            assert_eq!(pins.chip.replace('-', "").to_lowercase(), b.chip.name);
+            let table = b.name.replace('-', "_").to_uppercase();
             assert!(
-                board_rs.contains(&format!("pub const NAME: &str = \"{}\";", b.name)),
-                "{}",
-                b.name
+                board_rs.contains(&format!(
+                    "#[cfg(feature = \"{}\")]\npub use board_pins::{table} as PINS;",
+                    b.feature
+                )),
+                "{} uses {table}",
+                b.feature
             );
             assert!(
                 board_rs.contains(&format!("feature = \"{}\"", b.feature)),
@@ -486,6 +494,7 @@ mod tests {
                 b.chip.name
             );
         }
+        assert_eq!(board_pins::BOARDS.len(), BOARDS.len());
     }
 
     #[test]

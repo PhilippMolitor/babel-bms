@@ -1,17 +1,16 @@
-//! Bluetooth link to the BMS: discovery, one-time pairing and polling.
+//! Bluetooth link to the BMS: pairing from the setup app, and polling.
 //!
 //! Flow:
-//! 1. Not paired: scan for [`DISCOVERY_SCAN`], rank devices that look like a
-//!    supported BMS (JBD, JK, Daly, ANT) by signal strength, and try them one by one. The first one
-//!    that exposes the right GATT service and answers with valid data is saved
-//!    to flash.
+//! 1. Not paired: do nothing. The setup app (USB serial or WiFi,
+//!    `console.rs`) scans, and pairs with the BMS picked there: the board
+//!    connects, and saves the pairing once the BMS answered with valid data.
 //! 2. Paired: connect to that address, subscribe to notifications and poll
 //!    (JBD, Daly, ANT) or listen to the stream (JK). On any error, disconnect, back off
 //!    and reconnect. The pairing is never dropped automatically; see
-//!    `led::forget_requested`.
+//!    `led::button_task`.
 //!
-//! The setup app (USB serial, `console.rs`) can interrupt any of this to
-//! scan, pair with a chosen BMS and PIN, or forget the pairing.
+//! The setup app can interrupt any of this to scan, pair with another BMS
+//! or forget the pairing.
 //!
 //! While the link settings choose the wired UART (`link.rs`, `uart.rs`),
 //! this task only answers the setup app's scans and keeps the pairing.
@@ -60,12 +59,7 @@ use crate::led::{self, Status};
 use crate::link;
 use crate::storage::STORAGE;
 
-/// How long a discovery scan collects advertisements.
-const DISCOVERY_SCAN: Duration = Duration::from_secs(8);
-/// Ignore devices weaker than this during discovery: the BMS is in the same
-/// pack, so it should be close. Keeps us from pairing with a neighbour's.
-const MIN_DISCOVERY_RSSI: i8 = -85;
-/// How long a candidate gets to produce its first valid reading.
+/// How long the picked BMS gets to produce its first valid reading.
 /// Long enough to also try every PIN on a locked JBD.
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(45);
 /// Reconnect backoff bounds.
@@ -92,11 +86,11 @@ pub fn init(bt: esp_hal::peripherals::BT<'static>) -> Controller {
     ExternalController::new(connector)
 }
 
-/// Raised by a long press on BOOT: forget the BMS and pair with the nearest.
-static REPAIR: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// Raised by a long press on BOOT: forget the BMS.
+static FORGET: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-pub fn request_repair() {
-    REPAIR.signal(());
+pub fn request_forget() {
+    FORGET.signal(());
 }
 
 fn to_address(a: Addr) -> Address {
@@ -110,7 +104,7 @@ fn to_address(a: Addr) -> Address {
     }
 }
 
-/// Collects advertising reports while a discovery scan runs.
+/// Collects advertising reports while a scan runs.
 static CANDIDATES: Mutex<CriticalSectionRawMutex, RefCell<Candidates<24>>> =
     Mutex::new(RefCell::new(Candidates::new()));
 
@@ -166,8 +160,6 @@ struct App {
     stack: &'static BleStack,
     central: CentralT,
     pairing: Option<Pairing>,
-    /// Pair with the nearest BMS on our own. Off after `FORGET`.
-    auto: bool,
     backoff: Duration,
 }
 
@@ -196,7 +188,6 @@ pub async fn ble_task(controller: Controller) -> ! {
             stack,
             central,
             pairing: None,
-            auto: true,
             backoff: BACKOFF_MIN,
         };
         app.pairing = STORAGE.lock().await.as_mut().and_then(|s| s.load_pairing());
@@ -209,17 +200,18 @@ pub async fn ble_task(controller: Controller) -> ! {
             match select4(
                 app.step(wired),
                 console::COMMANDS.receive(),
-                REPAIR.wait(),
+                FORGET.wait(),
                 settings.changed(),
             )
             .await
             {
                 Either4::First(()) | Either4::Fourth(_) => {}
-                Either4::Second(cmd) => app.command(cmd, wired).await,
-                Either4::Third(()) => {
-                    app.forget().await;
-                    app.auto = true;
+                Either4::Second(cmd) => {
+                    // A `LINK` just before may have changed it.
+                    let wired = link::current().map_or(wired, |l| l.wired);
+                    app.command(cmd, wired).await;
                 }
+                Either4::Third(()) => app.forget().await,
             }
         }
     };
@@ -235,27 +227,10 @@ impl App {
             core::future::pending::<()>().await;
         }
         match self.pairing.clone() {
-            None if !self.auto => {
+            None => {
                 set_state(LinkState::Idle);
                 core::future::pending::<()>().await;
             }
-            None => match discover(self.stack, &mut self.central).await {
-                Some(p) => {
-                    info!(
-                        "paired with {} BMS {}",
-                        kind_str(p.kind),
-                        DisplayAddr(p.addr)
-                    );
-                    save(&p).await;
-                    self.pairing = Some(p);
-                    show_pairing(&self.pairing);
-                    self.backoff = BACKOFF_MIN;
-                }
-                None => {
-                    set_state(LinkState::Idle);
-                    Timer::after_secs(5).await;
-                }
-            },
             Some(mut p) => {
                 set_state(LinkState::Connecting);
                 let started = Instant::now();
@@ -345,7 +320,6 @@ impl App {
                             pin: p.pin.is_some(),
                         });
                         self.pairing = Some(p);
-                        self.auto = true;
                         self.backoff = BACKOFF_MIN;
                         show_pairing(&self.pairing);
                     }
@@ -357,7 +331,6 @@ impl App {
             }
             Command::Forget => {
                 self.forget().await;
-                self.auto = false;
                 console::reply(Reply::Ok);
             }
             // Handled by the console or the CAN task.
@@ -371,6 +344,7 @@ impl App {
             | Command::Link(_)
             | Command::Hid(_)
             | Command::Fet(_)
+            | Command::Pins(_)
             | Command::Relay(_) => {}
         }
     }
@@ -414,46 +388,4 @@ async fn scan(stack: &'static BleStack, duration: Duration) -> bool {
             false
         }
     }
-}
-
-/// Scans, then tries the recognised devices until one answers like a BMS.
-async fn discover(stack: &'static BleStack, central: &mut CentralT) -> Option<Pairing> {
-    set_state(LinkState::Discovering);
-    info!("looking for a BMS...");
-    if !scan(stack, DISCOVERY_SCAN).await {
-        return None;
-    }
-    let ranked = CANDIDATES.lock(|c| c.borrow().ranked());
-    if ranked.is_empty() {
-        info!("no BMS found");
-        return None;
-    }
-    for (addr, kind, rssi) in ranked {
-        let name = CANDIDATES.lock(|c| c.borrow().get(addr).map(|c| c.summary.name.clone()));
-        info!(
-            "candidate {} {}, RSSI {} dBm, name {}",
-            kind_str(kind),
-            DisplayAddr(addr),
-            rssi,
-            name.as_ref().map(|n| n.as_str()).unwrap_or("?")
-        );
-        if rssi < MIN_DISCOVERY_RSSI {
-            info!("  too far away, skipping");
-            continue;
-        }
-        let mut pairing = Pairing {
-            kind,
-            addr,
-            pin: None,
-        };
-        set_state(LinkState::Discovering);
-        let verify = run_session(stack, central, &mut pairing, true);
-        match with_timeout(VERIFY_TIMEOUT, verify).await {
-            Ok(Ok(true)) => return Some(pairing),
-            Ok(Ok(false)) => info!("  no valid data"),
-            Ok(Err(e)) => info!("  failed: {:?}", e),
-            Err(_) => info!("  timed out"),
-        }
-    }
-    None
 }

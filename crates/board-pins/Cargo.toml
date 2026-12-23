@@ -1,0 +1,18 @@
+[package]
+name = "board-pins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std pin tables of the BabelBMS boards, and which feature uses which pin"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt"]
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+
+[lints]
+workspace = true

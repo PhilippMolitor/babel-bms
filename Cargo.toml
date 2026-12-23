@@ -21,6 +21,7 @@ bms-daly = { path = "crates/bms-daly" }
 bms-jbd = { path = "crates/bms-jbd" }
 bms-jk = { path = "crates/bms-jk" }
 bms-uart = { path = "crates/bms-uart" }
+board-pins = { path = "crates/board-pins" }
 hid-power = { path = "crates/hid-power" }
 onboard-web = { path = "crates/onboard-web" }
 vesc-can = { path = "crates/vesc-can" }

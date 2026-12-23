@@ -101,8 +101,9 @@ impl PinSource {
 
 const MAGIC: [u8; 4] = *b"BBRL";
 
-/// The passthrough settings, saved in their own flash sector.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The passthrough settings, saved in their own flash sector. Off until
+/// switched on in the setup app.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct RelaySettings {
     pub enabled: bool,
@@ -112,18 +113,16 @@ pub struct RelaySettings {
     pub pin: RelayPin,
 }
 
-impl Default for RelaySettings {
-    /// On: taking over the BMS's Bluetooth would otherwise lock its app out.
-    fn default() -> Self {
+impl RelaySettings {
+    /// What a board without saved settings did before the passthrough became
+    /// opt-in. A board set up back then keeps it.
+    pub fn earlier_default() -> Self {
         Self {
             enabled: true,
-            name: Name::new(),
-            pin: RelayPin::new(),
+            ..Self::default()
         }
     }
-}
 
-impl RelaySettings {
     /// Bytes in flash (a multiple of 4: flash writes whole words).
     pub const LEN: usize = 36;
     const NAME_AT: usize = 6;
@@ -266,6 +265,13 @@ mod tests {
         ] {
             assert_eq!(RelaySettings::from_bytes(&r.to_bytes()), Some(r));
         }
+    }
+
+    #[test]
+    fn the_passthrough_is_opt_in() {
+        assert!(!RelaySettings::default().enabled);
+        // Boards set up when it wasn't keep it.
+        assert!(RelaySettings::earlier_default().enabled);
     }
 
     #[test]

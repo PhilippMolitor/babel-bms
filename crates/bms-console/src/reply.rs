@@ -13,8 +13,8 @@ use crate::codec::{
 use crate::command::{parse_via, via_str};
 use crate::log::{Level, LogLine};
 use crate::{
-    CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, PinSource, RelayName,
-    UartProtocol, WifiName,
+    CanSettings, HidSettings, Line, LinkSettings, Name, OnBattery, PinSource, Pins, PinsUpdate,
+    RelayName, UartProtocol, WifiName,
 };
 
 /// The hotspot's settings and state, as in a `WIFI` line.
@@ -56,6 +56,16 @@ pub struct HidStatus {
     pub settings: HidSettings,
     /// The computer is shown a battery right now (since start-up).
     pub active: bool,
+}
+
+/// Which feature uses which pins, as in a `PINS` line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct PinsStatus {
+    /// As saved.
+    pub pins: Pins,
+    /// The board restarts now to use them.
+    pub restart: bool,
 }
 
 /// What the CAN side is doing.
@@ -115,9 +125,10 @@ pub struct CanStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum LinkState {
-    /// Not paired and not looking (after `FORGET`).
+    /// Not paired, and nothing asked for.
     Idle,
-    /// Looking for a BMS to pair with automatically.
+    /// Looking for a BMS to pair with automatically: only firmware from
+    /// before pairing became a choice in the app does that.
     Discovering,
     /// Scanning for the app (`SCAN`).
     Scanning,
@@ -228,6 +239,9 @@ pub enum Reply {
         /// The board answers `RELAY` (the Bluetooth passthrough); older
         /// firmware doesn't.
         relay: bool,
+        /// The board answers `PINS`: features are switched on by giving them
+        /// pins. Older firmware has fixed pins.
+        pins: bool,
     },
     Status(Status),
     /// A BMS seen during `SCAN`.
@@ -253,6 +267,7 @@ pub enum Reply {
     Link(LinkSettings),
     Hid(HidStatus),
     Relay(RelayStatus),
+    Pins(PinsStatus),
     /// A firmware log line (after `LOG on=1`).
     Log(LogLine),
     Ok,
@@ -279,6 +294,7 @@ impl Reply {
                 logs,
                 hid,
                 relay,
+                pins,
             } => {
                 w.write_str("HELLO version=")?;
                 encode_into(w, version)?;
@@ -288,8 +304,8 @@ impl Reply {
                 encode_into(w, board)?;
                 write!(
                     w,
-                    " logs={} hid={} relay={}",
-                    *logs as u8, *hid as u8, *relay as u8
+                    " logs={} hid={} relay={} pins={}",
+                    *logs as u8, *hid as u8, *relay as u8, *pins as u8
                 )
             }
             Self::Status(s) => {
@@ -381,6 +397,11 @@ impl Reply {
                     r.app as u8
                 )
             }
+            Self::Pins(p) => {
+                w.write_str("PINS ")?;
+                p.pins.write(w)?;
+                write!(w, " restart={}", p.restart as u8)
+            }
             Self::Log(l) => {
                 write!(w, "LOG t={} lvl={} msg=", l.ms, l.level.as_str())?;
                 encode_into(w, &l.msg)
@@ -410,6 +431,7 @@ impl Reply {
                 // Older firmware ran only on boards with the USB battery.
                 hid: arg(l, "hid").and_then(parse_bool).unwrap_or(true),
                 relay: arg(l, "relay").and_then(parse_bool).unwrap_or(false),
+                pins: arg(l, "pins").and_then(parse_bool).unwrap_or(false),
             },
             "STATUS" => Self::Status(Status {
                 state: LinkState::parse(arg(l, "state")?)?,
@@ -463,6 +485,10 @@ impl Reply {
                 pin: PinSource::parse(arg(l, "pin")?)?,
                 advertising: parse_bool(arg(l, "adv")?)?,
                 app: parse_bool(arg(l, "app")?)?,
+            }),
+            "PINS" => Self::Pins(PinsStatus {
+                pins: PinsUpdate::parse(|k| arg(l, k))?.apply(Pins::default()),
+                restart: parse_bool(arg(l, "restart")?)?,
             }),
             "LINK" => Self::Link(LinkSettings {
                 wired: parse_via(arg(l, "via")?)?,

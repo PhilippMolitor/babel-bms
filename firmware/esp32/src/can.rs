@@ -9,7 +9,8 @@
 //! two seconds and runs as if none was attached, exactly like when a real
 //! VESC BMS is unplugged.
 //!
-//! Settings come from flash and can be changed from the setup app (`CAN`
+//! CAN runs once it has pins (`pins.rs`) and is switched on. Settings come
+//! from flash and can be changed from the setup app (`CAN`
 //! command); a change restarts the controller with the new bitrate.
 
 use core::cell::RefCell;
@@ -22,7 +23,8 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 use esp_hal::Async;
-use esp_hal::peripherals::{GPIO4, GPIO5, TWAI0};
+use esp_hal::gpio::AnyPin;
+use esp_hal::peripherals::TWAI0;
 use esp_hal::twai::{
     BaudRate, EspTwaiError, EspTwaiFrame, ExtendedId, Id, Twai, TwaiConfiguration, TwaiMode,
 };
@@ -94,7 +96,10 @@ fn is_vesc_status(p: u8) -> bool {
 }
 
 #[embassy_executor::task]
-pub async fn can_task(mut twai: TWAI0<'static>, mut tx: GPIO4<'static>, mut rx: GPIO5<'static>) {
+pub async fn can_task(
+    mut twai: TWAI0<'static>,
+    mut wires: Option<(AnyPin<'static>, AnyPin<'static>)>,
+) {
     let mut settings = match STORAGE.lock().await.as_mut() {
         Some(s) => s.load_can(),
         None => Settings::default(),
@@ -102,7 +107,7 @@ pub async fn can_task(mut twai: TWAI0<'static>, mut tx: GPIO4<'static>, mut rx: 
     loop {
         set_status(|s| {
             s.settings = settings;
-            s.bus = if settings.enabled {
+            s.bus = if settings.enabled && wires.is_some() {
                 CanBus::Waiting
             } else {
                 CanBus::Off
@@ -112,12 +117,18 @@ pub async fn can_task(mut twai: TWAI0<'static>, mut tx: GPIO4<'static>, mut rx: 
         });
         info!(
             "CAN: {} id {} at {} kbit/s, {} Hz",
-            if settings.enabled { "on" } else { "off" },
+            match (settings.enabled, wires.is_some()) {
+                (true, true) => "on",
+                (true, false) => "off, no pins chosen,",
+                (false, _) => "off",
+            },
             settings.node_id,
             settings.kbps,
             settings.rate_hz
         );
-        let update = if settings.enabled {
+        let update = if settings.enabled
+            && let Some((tx, rx)) = &mut wires
+        {
             let config = TwaiConfiguration::new(
                 twai.reborrow(),
                 rx.reborrow(),

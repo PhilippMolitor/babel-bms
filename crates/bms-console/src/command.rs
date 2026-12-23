@@ -9,8 +9,8 @@ use crate::codec::{
     DisplayAddr, arg, decode, encode_into, kind_str, line, parse_addr, parse_bool, parse_kind, word,
 };
 use crate::{
-    CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery, RelayName, RelayPin,
-    RelaySettings, UartProtocol, WifiName, WifiPass,
+    CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery, PinsUpdate, RelayName,
+    RelayPin, RelaySettings, UartProtocol, WifiName, WifiPass,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +45,9 @@ pub enum Command {
     /// `RELAY` alone reads the Bluetooth passthrough settings; with
     /// arguments it changes them.
     Relay(RelayUpdate),
+    /// `PINS` alone reads which pins the features use; with arguments it
+    /// changes them. A feature without pins is off.
+    Pins(PinsUpdate),
 }
 
 /// Changes to the Bluetooth passthrough settings; `None` keeps a setting
@@ -332,6 +335,7 @@ impl Command {
                     .map(|v| UartProtocol::parse(v).ok_or(Error::BadArgument))
                     .transpose()?,
             }),
+            "PINS" => Self::Pins(PinsUpdate::parse(|k| arg(l, k)).ok_or(Error::BadArgument)?),
             _ => return Err(Error::UnknownCommand),
         })
     }
@@ -430,6 +434,10 @@ impl Command {
                     encode_into(w, p)?;
                 }
                 Ok(())
+            }
+            Self::Pins(u) => {
+                w.write_str("PINS")?;
+                u.write(w)
             }
             Self::Link(u) => {
                 w.write_str("LINK")?;

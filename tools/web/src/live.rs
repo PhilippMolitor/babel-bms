@@ -1,10 +1,13 @@
-//! Live data: pack figures and the cell chart.
+//! The battery card: pack figures, the cell chart and every cell's voltage,
+//! or, without a BMS, where to start.
 
 use bms_console::{DisplayAddr, LinkState};
 use leptos::prelude::*;
 
 use crate::fets::{self, Request};
 use crate::link::protocol_label;
+use crate::settings::Tab;
+use crate::setup::{Row, all_off, has_bms};
 use crate::state::Ui;
 use crate::view::{
     cell_axis, fmt_milli, fmt_minutes, icon, kind_label, soc_tone, spread_tone, state_label,
@@ -12,8 +15,8 @@ use crate::view::{
 };
 
 /// Every cell in one chart: a column per cell, up or down from the pack's
-/// mean, with the lowest and highest labelled. Hover shows each cell's
-/// voltage; the table below the chart lists them all.
+/// mean, with the lowest and highest labelled. Below the chart, every
+/// cell's voltage in volts.
 pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
     let Some((mean, half)) = cell_axis(cells) else {
         return ().into_any();
@@ -38,7 +41,7 @@ pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
             <div class="cells-head">
                 <h3>"Cells"</h3>
                 <p class="cells-summary">
-                    <span>{cells.len()} " in series"</span>
+                    <span>{cells.len()} " in series, volts"</span>
                     <span>"mean " <b class="num">{format!("{:.3} V", mean / 1000.0)}</b></span>
                     <span>"spread " <b class=format!("num spread {}", tone.class())>{format!("{delta} mV")}</b></span>
                 </p>
@@ -79,21 +82,19 @@ pub(crate) fn cell_chart(cells: &[u16]) -> impl IntoView + use<> {
                     {(1..=cells.len()).map(|i| view! { <span>{i}</span> }).collect_view()}
                 </div>
             </div>
-            <details class="cells-table">
-                <summary>"Show as a table"</summary>
-                <table class="table compact">
-                    <thead><tr><th>"Cell"</th><th>"Voltage"</th><th>"From mean"</th></tr></thead>
-                    <tbody>
-                        {cells.iter().enumerate().map(|(i, &mv)| view! {
-                            <tr>
-                                <td class="num">{i + 1}</td>
-                                <td class="num">{format!("{:.3} V", f64::from(mv) / 1000.0)}</td>
-                                <td class="num">{format!("{:+.0} mV", f64::from(mv) - mean)}</td>
-                            </tr>
-                        }).collect_view()}
-                    </tbody>
-                </table>
-            </details>
+            <div class="volts" role="list" aria-label="Voltage of every cell">
+                {cells.iter().enumerate().map(|(i, &mv)| {
+                    let (hi, lo) = (delta > 0 && mv == hi, delta > 0 && mv == lo);
+                    view! {
+                        <div class="volt" class:hi=hi class:lo=lo role="listitem">
+                            <i class="num">{i + 1}</i>
+                            <b class="num">{format!("{:.3}", f64::from(mv) / 1000.0)}</b>
+                            {hi.then(|| view! { <small title="Highest cell" aria-label="highest">"↑"</small> })}
+                            {lo.then(|| view! { <small title="Lowest cell" aria-label="lowest">"↓"</small> })}
+                        </div>
+                    }
+                }).collect_view()}
+            </div>
         </div>
     }
     .into_any()
@@ -113,7 +114,10 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
             .and_then(|s| s.paired)
             .filter(|_| wired().is_none())
     };
+    let pins = move || ui.caps.with(|c| c.as_ref().is_some_and(|c| c.pins));
+    let start = move || pins() && ui.status.with(Option::is_some) && !has_bms(ui);
     view! {
+        <Show when=move || !start() fallback=move || view! { <FirstStep ui=ui /> }>
         <section class="panel">
             <div class="panel-head">
                 <h2>"Battery"</h2>
@@ -133,10 +137,14 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
             {move || match ui.data.get() {
                 None => match link() {
                     Some(LinkState::Idle) => view! {
-                        <p class="empty">"No BMS paired. Scan below and pick yours; its live data then shows here."</p>
+                        <p class="empty">{if wired().is_some() {
+                            "The wired link has no pins yet. Set it up below."
+                        } else {
+                            "No BMS paired."
+                        }}</p>
                     }.into_any(),
                     Some(LinkState::Locked) => view! {
-                        <p class="empty">"The BMS is password protected. Pair it again below with its PIN."</p>
+                        <p class="empty">"The BMS is password protected. Pair it again under Bluetooth below, with its PIN."</p>
                     }.into_any(),
                     _ => view! {
                         <div class="skeleton" aria-label="Waiting for the BMS">
@@ -197,6 +205,36 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
                     }.into_any()
                 }
             }}
+        </section>
+        </Show>
+    }
+}
+
+/// The card of a board without a BMS: the way in.
+#[component]
+fn FirstStep(ui: Ui) -> impl IntoView {
+    let start = move |_| {
+        ui.tab.set(Tab::Setup);
+        ui.open.set(Some(Row::Bluetooth));
+    };
+    view! {
+        <section class="panel first">
+            <div>
+                {move || if all_off(ui) {
+                    view! {
+                        <h1>"Everything is off"</h1>
+                        <p>"The board does nothing until you turn it on. Start with the BMS, then choose where its data goes."</p>
+                    }
+                } else {
+                    view! {
+                        <h1>"No BMS yet"</h1>
+                        <p>"What you turned on below starts once the board reads a BMS."</p>
+                    }
+                }}
+            </div>
+            <button type="button" class="btn primary" on:click=start>
+                {icon("bluetooth")}"Pair a BMS over Bluetooth"
+            </button>
         </section>
     }
 }

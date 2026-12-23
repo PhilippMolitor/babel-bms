@@ -2,13 +2,11 @@
 //! when it is told it runs on it.
 
 use bms_console::{Command, HidSettings, HidUpdate, OnBattery};
-use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
-use crate::board::send;
-use crate::state::{Conn, Ui};
-use crate::view::{Tone, icon};
+use crate::setup::{Actions, Ctx, Info, RESTARTS};
+use crate::state::Ui;
+use crate::view::Tone;
 
 /// The systems the advice below tells apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,11 +87,7 @@ fn mode_detail(m: OnBattery) -> &'static str {
 /// What the board does right now, for the status row.
 pub(crate) fn shown_state(active: bool, enabled: bool) -> (Tone, &'static str, &'static str) {
     match (active, enabled) {
-        (true, true) => (
-            Tone::Good,
-            "Shown",
-            "The computer sees the pack as a battery.",
-        ),
+        (true, true) => (Tone::Good, "On", "The computer sees the pack as a battery."),
         (false, false) => (Tone::Muted, "Off", "The computer sees no battery."),
         (_, _) => (
             Tone::Warn,
@@ -119,198 +113,130 @@ pub(crate) fn set_shutdown(s: &mut HidSettings, v: u8) {
     }
 }
 
+pub(crate) fn computer_info(ui: Ui) -> Info {
+    if !ui.caps.with(|c| c.as_ref().is_some_and(|c| c.hid)) {
+        return Info::Unavailable("The ESP32-C3 can't act as a USB battery.");
+    }
+    match ui.hid.get() {
+        Some(h) if h.active || h.settings.enabled => {
+            let (tone, title, detail) = shown_state(h.active, h.settings.enabled);
+            Info::On(tone, format!("{title}. {detail}"))
+        }
+        _ => Info::Off("Shows the pack as a battery over USB.".into()),
+    }
+}
+
 #[component]
-pub(crate) fn ComputerPanel(ui: Ui) -> impl IntoView {
-    // The settings as edited here; `None` follows the board's.
-    let draft = RwSignal::new(None::<HidSettings>);
-    let saving = RwSignal::new(false);
-    let restarting = ui.restarting;
-    Effect::new(move || {
-        if let Some(h) = ui.hid.get() {
-            if draft.get_untracked().is_none() || saving.get_untracked() {
-                draft.set(Some(h.settings));
-            }
-            saving.set(false);
-        }
-    });
+pub(crate) fn ComputerForm(ctx: Ctx) -> impl IntoView {
+    let ui = ctx.ui;
+    let on = Signal::derive(move || computer_info(ui).is_on());
+    let draft = RwSignal::new(
+        ui.hid
+            .get_untracked()
+            .map(|h| h.settings)
+            .unwrap_or_default(),
+    );
     let os = Memo::new(move |_| this_computer(ui.onboard.get()));
-
-    let edit = move |f: &dyn Fn(&mut HidSettings)| {
-        draft.update(|d| {
-            if let Some(d) = d {
-                f(d);
-            }
-        })
-    };
-    let changed = move || {
-        draft
-            .get()
-            .zip(ui.hid.get())
-            .is_some_and(|(d, h)| d != h.settings)
-    };
-    // Switching the battery on or off restarts the board.
-    let needs_restart = move || {
-        draft
-            .get()
-            .zip(ui.hid.get())
-            .is_some_and(|(d, h)| d.enabled != h.active)
-    };
-    let save = move |_| {
-        let Some(d) = draft.get_untracked() else {
-            return;
+    let edit = move |f: &dyn Fn(&mut HidSettings)| draft.update(|d| f(d));
+    let save = move |enabled: bool| {
+        let want = HidSettings {
+            enabled,
+            ..draft.get_untracked()
         };
-        let restart = needs_restart();
-        saving.set(true);
-        send(Command::Hid(HidUpdate {
-            enabled: Some(d.enabled),
-            on_battery: Some(d.on_battery),
-            warning_percent: Some(d.warning_percent),
-            shutdown_percent: Some(d.shutdown_percent),
-        }));
-        if restart {
-            restarting.set(true);
-            spawn_local(async move {
-                // The board answers, restarts, and comes back on USB (or,
-                // on the hotspot, on its WiFi).
-                TimeoutFuture::new(2500).await;
-                for _ in 0..20 {
-                    let connected = matches!(ui.conn.get_untracked(), Conn::Connected { .. });
-                    let applied = ui
-                        .hid
-                        .get_untracked()
-                        .is_some_and(|h| h.active == h.settings.enabled);
-                    if connected && applied {
-                        break;
-                    }
-                    if !connected {
-                        let _ = ui.connect(true).await;
-                    }
-                    TimeoutFuture::new(1500).await;
-                }
-                restarting.set(false);
+        ctx.run(async move {
+            let cmd = Command::Hid(HidUpdate {
+                enabled: Some(want.enabled),
+                on_battery: Some(want.on_battery),
+                warning_percent: Some(want.warning_percent),
+                shutdown_percent: Some(want.shutdown_percent),
             });
-        }
+            let has = move |ui: &Ui| ui.hid.get_untracked().is_some_and(|h| h.settings == want);
+            ui.change(cmd, has).await?;
+            // The computer reads it only when the board connects.
+            if ui
+                .hid
+                .get_untracked()
+                .is_some_and(|h| h.active != want.enabled)
+            {
+                ui.after_restart().await?;
+            }
+            Ok(())
+        });
     };
-    let revert = move |_| draft.set(ui.hid.get_untracked().map(|h| h.settings));
-
+    let mode = move || draft.get().on_battery;
     view! {
-        <section class="section">
-            <div class="section-head">
-                <h2>"Battery on the computer"</h2>
-                <p>"Over USB the board shows the pack to the computer it is plugged into: as a system battery on Windows, as a UPS on macOS and Linux. The computer then shows the charge and can warn and shut down before the pack runs flat. "
-                    <a class="small-link" href="https://github.com/PhilippMolitor/babel-bms#the-battery-on-your-computer" target="_blank" rel="noopener">"Linux needs a one-time setup"</a></p>
-            </div>
-            <div class="section-body">
-                {move || match (draft.get(), ui.hid.get()) {
-                    (Some(d), Some(h)) => {
-                        let (tone, title, detail) = shown_state(h.active, h.settings.enabled);
-                        let never = d.on_battery == OnBattery::Never;
-                        view! {
-                            <div class="row">
-                                <span class="row-label">"Battery"</span>
-                                <span class="row-value">
-                                    <span class=format!("state {}", tone.class())><i class="dot"></i>{title}</span>
-                                    <span class="muted-text">" " {detail}</span>
-                                </span>
-                            </div>
-                            <label class="check">
-                                <input
-                                    type="checkbox"
-                                    class="switch"
-                                    prop:checked=d.enabled
-                                    on:change=move |ev| { let on = event_target_checked(&ev); edit(&|s| s.enabled = on) }
-                                />
-                                "Show the pack as a battery"
-                            </label>
-                            <div hidden=!d.enabled>
-                                <fieldset class="choices">
-                                    <legend>"Tell the computer it runs on the pack"</legend>
-                                    {[OnBattery::WhenLow, OnBattery::Always, OnBattery::Never].into_iter().map(|m| {
-                                        let tag = match os.get() {
-                                            Some(o) if o.recommended() == m => Some(format!("Recommended for {}", o.label())),
-                                            None if m == OnBattery::default() => Some("Recommended".to_string()),
-                                            _ => None,
-                                        };
-                                        view! {
-                                            <label class="choice">
-                                                <input
-                                                    type="radio"
-                                                    name="on-battery"
-                                                    value=m.as_str()
-                                                    prop:checked=d.on_battery == m
-                                                    on:change=move |_| edit(&|s| s.on_battery = m)
-                                                />
-                                                <b>{mode_title(m)}{tag.map(|t| view! { <span class="tag">{t}</span> })}</b>
-                                                <small>{mode_detail(m)}</small>
-                                            </label>
-                                        }
-                                    }).collect_view()}
-                                </fieldset>
-                                <div class="fields" hidden=never>
-                                    <label class="field">
-                                        <span>"Low battery at"</span>
-                                        <input
-                                            type="number"
-                                            class="num"
-                                            min="2"
-                                            max=HidSettings::MAX_WARNING.to_string()
-                                            prop:value=d.warning_percent.to_string()
-                                            on:change=move |ev| {
-                                                if let Ok(v) = event_target_value(&ev).parse::<u8>() {
-                                                    edit(&|s| set_warning(s, v));
-                                                }
-                                            }
-                                        />
-                                        <small>{if d.on_battery == OnBattery::WhenLow {
-                                            "Percent. The computer warns and runs on battery from here."
-                                        } else {
-                                            "Percent. The computer warns from here."
-                                        }}</small>
-                                    </label>
-                                    <label class="field">
-                                        <span>"Shut down at"</span>
-                                        <input
-                                            type="number"
-                                            class="num"
-                                            min="1"
-                                            max=(HidSettings::MAX_WARNING - 1).to_string()
-                                            prop:value=d.shutdown_percent.to_string()
-                                            on:change=move |ev| {
-                                                if let Ok(v) = event_target_value(&ev).parse::<u8>() {
-                                                    edit(&|s| set_shutdown(s, v));
-                                                }
-                                            }
-                                        />
-                                        <small>"Percent. The board asks the computer to shut down."</small>
-                                    </label>
-                                </div>
-                            </div>
-                            {move || restarting.get().then(|| view! {
-                                <p class="status busy">
-                                    <span class="spinner" aria-hidden="true"></span>
-                                    "The board restarts so the computer picks up the change; reconnecting…"
-                                </p>
-                            })}
-                            <div class="actions">
-                                <button class="btn primary" on:click=save disabled=move || !changed() || saving.get() || restarting.get()>
-                                    {move || if saving.get() { "Saving…" } else if needs_restart() { "Save and restart" } else { "Save" }}
-                                </button>
-                                <button class="btn quiet" on:click=revert disabled=move || !changed()>"Undo changes"</button>
-                                {move || changed().then(|| view! { <span class="unsaved">"Unsaved changes"</span> })}
-                            </div>
-                            {move || needs_restart().then(|| view! {
-                                <p class="hint">{icon("info")}" The computer reads this only when the board connects, so saving restarts the board. It takes a few seconds."</p>
-                            })}
-                        }.into_any()
+        <p class="hint">
+            "Windows shows a system battery, macOS and Linux a UPS. The computer can warn you and shut down before the pack runs flat. "
+            <a class="small-link" href="https://github.com/PhilippMolitor/babel-bms#the-battery-on-your-computer" target="_blank" rel="noopener">"Linux needs a one-time setup"</a>
+        </p>
+        <fieldset class="choices">
+            <legend>"When should the computer see battery power?"</legend>
+            {[OnBattery::WhenLow, OnBattery::Always, OnBattery::Never].into_iter().map(|m| {
+                let tag = move || match os.get() {
+                    Some(o) if o.recommended() == m => Some(format!("Recommended for {}", o.label())),
+                    None if m == OnBattery::default() => Some("Recommended".to_string()),
+                    _ => None,
+                };
+                view! {
+                    <label class="choice">
+                        <input
+                            type="radio"
+                            name="on-battery"
+                            value=m.as_str()
+                            prop:checked=move || mode() == m
+                            on:change=move |_| edit(&|s| s.on_battery = m)
+                        />
+                        <b>{mode_title(m)}{move || tag().map(|t| view! { <span class="tag">{t}</span> })}</b>
+                        <small>{mode_detail(m)}</small>
+                    </label>
+                }
+            }).collect_view()}
+        </fieldset>
+        <div class="fields" hidden=move || mode() == OnBattery::Never>
+            <label class="field">
+                <span>"Low battery at"</span>
+                <input
+                    type="number"
+                    class="num"
+                    min="2"
+                    max=HidSettings::MAX_WARNING.to_string()
+                    prop:value=move || draft.get().warning_percent.to_string()
+                    on:change=move |ev| {
+                        if let Ok(v) = event_target_value(&ev).parse::<u8>() {
+                            edit(&|s| set_warning(s, v));
+                        }
                     }
-                    _ => view! {
-                        <div class="skeleton" aria-label="Reading the battery settings">
-                            <i style="width:60%"></i><i style="width:40%"></i><i style="width:100%;height:2.4rem"></i>
-                        </div>
-                    }.into_any(),
-                }}
-            </div>
-        </section>
+                />
+                <small>{move || if mode() == OnBattery::WhenLow {
+                    "Percent. The computer warns and runs on battery from here."
+                } else {
+                    "Percent. The computer warns from here."
+                }}</small>
+            </label>
+            <label class="field">
+                <span>"Shut down at"</span>
+                <input
+                    type="number"
+                    class="num"
+                    min="1"
+                    max=(HidSettings::MAX_WARNING - 1).to_string()
+                    prop:value=move || draft.get().shutdown_percent.to_string()
+                    on:change=move |ev| {
+                        if let Ok(v) = event_target_value(&ev).parse::<u8>() {
+                            edit(&|s| set_shutdown(s, v));
+                        }
+                    }
+                />
+                <small>"Percent. The board asks the computer to shut down."</small>
+            </label>
+        </div>
+        <Actions
+            ctx=ctx
+            on=on
+            save=move |()| save(true)
+            off=move |()| save(false)
+            note=Signal::derive(move || if on.get() { "" } else { RESTARTS })
+        />
     }
 }
 
@@ -353,7 +279,7 @@ mod tests {
 
     #[test]
     fn status_row() {
-        assert_eq!(shown_state(true, true).1, "Shown");
+        assert_eq!(shown_state(true, true).1, "On");
         assert_eq!(shown_state(false, false).1, "Off");
         assert_eq!(shown_state(true, false).1, "Restart pending");
         assert_eq!(shown_state(false, true).1, "Restart pending");

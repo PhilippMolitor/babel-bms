@@ -2,11 +2,10 @@
 //! (`xtask/src/firmware.rs` `BOARDS` names the feature per board). Each
 //! board's feature also picks its chip (`esp32s3` or `esp32c3`).
 //!
-//! Every board uses the same CAN (GPIO4/5) and BMS UART (GPIO6/7) pins, so
-//! the wiring is the same. The ESP32-S3 boards differ only in the WS2812
-//! status LED. The ESP32-C3 SuperMini has no USB device controller (no USB
-//! battery, setup over its USB-Serial-JTAG port), a one-colour LED, BOOT on
-//! GPIO9 and its log on GPIO21.
+//! Which pins a board brings out and what each may be used for is in the
+//! `board-pins` crate; the setup app shows the same tables. The ESP32-C3
+//! SuperMini has no USB device controller (no USB battery, setup over its
+//! USB-Serial-JTAG port) and a one-colour LED.
 //!
 //! | Board | Feature | LED | BOOT |
 //! |---|---|---|---|
@@ -34,14 +33,13 @@ compile_error!("enable a board feature: board-supermini, board-devkitc or board-
 #[cfg(all(feature = "esp32s3", feature = "esp32c3"))]
 compile_error!("one chip only: pick a board feature, not a chip feature");
 
-/// The board's name, as in the release image names (`babel-bms-<board>.bin`).
-/// The setup app reads it from `HELLO` to offer the right image.
-#[cfg(feature = "board-supermini")]
-pub const NAME: &str = "esp32s3-supermini";
-#[cfg(feature = "board-devkitc")]
-pub const NAME: &str = "esp32s3-devkitc";
+/// The board's pins.
 #[cfg(feature = "board-c3-supermini")]
-pub const NAME: &str = "esp32c3-supermini";
+pub use board_pins::ESP32C3_SUPERMINI as PINS;
+#[cfg(feature = "board-devkitc")]
+pub use board_pins::ESP32S3_DEVKITC as PINS;
+#[cfg(feature = "board-supermini")]
+pub use board_pins::ESP32S3_SUPERMINI as PINS;
 
 /// Whether the board shows the computer a USB battery (USB-OTG, ESP32-S3).
 pub const HID: bool = cfg!(feature = "esp32s3");
@@ -52,27 +50,6 @@ pub const HID: bool = cfg!(feature = "esp32s3");
 pub const CHIP_ID: u16 = onboard_web::update::CHIP_ID_ESP32S3;
 #[cfg(feature = "esp32c3")]
 pub const CHIP_ID: u16 = onboard_web::update::CHIP_ID_ESP32C3;
-
-/// The status LED's pin, taken out of the peripherals.
-#[cfg(feature = "board-supermini")]
-macro_rules! led_pin {
-    ($p:expr) => {
-        $p.GPIO48
-    };
-}
-#[cfg(feature = "board-devkitc")]
-macro_rules! led_pin {
-    ($p:expr) => {
-        $p.GPIO38
-    };
-}
-#[cfg(feature = "board-c3-supermini")]
-macro_rules! led_pin {
-    ($p:expr) => {
-        $p.GPIO8
-    };
-}
-pub(crate) use led_pin;
 
 /// The BOOT button's pin.
 #[cfg(feature = "esp32s3")]

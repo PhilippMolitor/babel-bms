@@ -92,6 +92,7 @@ dependencies = [
  "bms-ble",
  "bms-console",
  "bms-core",
+ "board-pins",
  "console_error_panic_hook",
  "gloo-timers",
  "js-sys",
@@ -151,6 +152,7 @@ dependencies = [
  "bms-ble",
  "bms-core",
  "bms-uart",
+ "board-pins",
  "heapless",
  "hid-power",
  "onboard-web",
@@ -197,6 +199,10 @@ dependencies = [
  "bms-jbd",
  "heapless",
 ]
+
+[[package]]
+name = "board-pins"
+version = "0.1.0"
 
 [[package]]
 name = "bumpalo"
