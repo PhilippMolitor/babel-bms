@@ -598,21 +598,22 @@ fn cells<C: Canvas>(c: &mut C, v: &View<'_>, r: Rect) {
         return;
     };
     let n = s.cell_mv.len() as i32;
-    let range = v.cell_range();
-    let (min, max) = (s.min_cell_mv(), s.max_cell_mv());
+    // Without colors by value, the lowest and highest cell stand out.
+    let marked = v.block.stops.is_empty() && s.min_cell_mv() != s.max_cell_mv();
     let gap = if r.w / n >= 6 { 2 } else { 1 };
     for (i, mv) in s.cell_mv.iter().enumerate() {
         let (a, b) = (i as i32 * r.w / n, (i as i32 + 1) * r.w / n - gap);
         let slot = Rect::new(r.x + a, r.y, (b - a).max(1), r.h);
-        let h = position(i32::from(*mv), range, r.h).max(1);
-        let level = Rect::new(slot.x, slot.bottom() - h, slot.w, h);
+        let level = v.cell_bar(*mv, slot);
         let balancing = s.balancing_cells & (1u64 << i.min(63)) != 0;
         let color = if balancing {
             v.palette.accent
-        } else if min != max && Some(*mv) == min {
+        } else if marked && Some(*mv) == s.min_cell_mv() {
             v.palette.warn
-        } else if min != max && Some(*mv) == max {
+        } else if marked && Some(*mv) == s.max_cell_mv() {
             v.palette.good
+        } else if v.is_delta() {
+            v.color_of(v.cell_offset(*mv).saturating_abs())
         } else {
             v.color_of(i32::from(*mv))
         };
@@ -627,6 +628,9 @@ fn cells<C: Canvas>(c: &mut C, v: &View<'_>, r: Rect) {
             radius,
             color,
         );
+    }
+    if v.is_delta() {
+        c.fill(Rect::new(r.x, r.y + r.h / 2, r.w, 1), v.palette.dim);
     }
 }
 

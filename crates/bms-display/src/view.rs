@@ -180,6 +180,43 @@ impl View<'_> {
         (lo - margin, hi + margin / 4)
     }
 
+    /// Whether a [`Kind::Cells`] block shows distances from the average.
+    pub fn is_delta(&self) -> bool {
+        self.block.kind == Kind::Cells && self.block.style == 1
+    }
+
+    /// How far a cell is from the average, in thousandths of a millivolt.
+    pub fn cell_offset(&self, mv: u16) -> i32 {
+        let cells = self.state.map_or(&[][..], |s| &s.cell_mv);
+        let sum: i64 = cells.iter().map(|c| i64::from(*c) * 1000).sum();
+        let mean = sum / (cells.len() as i64).max(1);
+        (i64::from(mv) * 1000 - mean) as i32
+    }
+
+    /// The offset that fills half the block: as set, or the largest there
+    /// is, but at least 5 mV, so that a balanced pack looks like one.
+    fn cell_reach(&self) -> i32 {
+        if let Some((lo, hi)) = self.block.range {
+            return lo.saturating_abs().max(hi.saturating_abs());
+        }
+        let cells = self.state.map_or(&[][..], |s| &s.cell_mv);
+        let offsets = cells.iter().map(|c| self.cell_offset(*c).saturating_abs());
+        offsets.max().unwrap_or(0).max(5_000)
+    }
+
+    /// The part of `slot` a cell's bar fills.
+    pub fn cell_bar(&self, mv: u16, slot: Rect) -> Rect {
+        if !self.is_delta() {
+            let h = position(i32::from(mv), self.cell_range(), slot.h).max(1);
+            return Rect::new(slot.x, slot.bottom() - h, slot.w, h);
+        }
+        let (above, below) = slot.split_top(slot.h / 2);
+        let (offset, reach) = (self.cell_offset(mv), (0, self.cell_reach()));
+        let up = position(offset, reach, above.h);
+        let down = position(offset.saturating_neg(), reach, below.h);
+        Rect::new(slot.x, below.y - up, slot.w, up + down)
+    }
+
     /// Lowest and highest value of a graph's scale: as set, or around its
     /// values.
     pub fn graph_range(&self) -> (i32, i32) {
@@ -270,6 +307,7 @@ impl<C: Canvas> Canvas for Clip<'_, C> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
     use crate::layout::Stop;
 
@@ -339,6 +377,56 @@ mod tests {
         assert_eq!(v.ink(), Ink::Text);
         assert_eq!(v.color(), palette.text);
         assert_eq!(v.color_of(3_600), palette.bad);
+    }
+
+    #[test]
+    fn delta_bars_start_in_the_middle() {
+        let state = BatteryState {
+            cell_mv: [3290, 3300, 3305, 3305].into_iter().collect(),
+            ..Default::default()
+        };
+        let theme = Theme::default();
+        let palette = theme.palette();
+        let bars = |range: Option<(i32, i32)>, state: &BatteryState| {
+            let block = Block {
+                kind: Kind::Cells,
+                style: 1,
+                range,
+                ..Block::default()
+            };
+            let v = View {
+                block: &block,
+                rect: Rect::default(),
+                value: None,
+                state: Some(state),
+                history: None,
+                theme: &theme,
+                palette: &palette,
+            };
+            let slot = Rect::new(0, 10, 4, 40);
+            let bars = state.cell_mv.iter().map(|mv| v.cell_bar(*mv, slot));
+            bars.map(|b| (b.y, b.bottom()))
+                .collect::<std::vec::Vec<_>>()
+        };
+        // 10 mV below the average fills the lower half.
+        assert_eq!(bars(None, &state), [(30, 50), (30, 30), (20, 30), (20, 30)]);
+        // A fixed scale of 5 mV cuts it off there.
+        assert_eq!(
+            bars(Some((0, 5_000)), &state),
+            [(30, 50), (30, 30), (10, 30), (10, 30)]
+        );
+        // The smallest differences don't fill the block.
+        let even = BatteryState {
+            cell_mv: [3300, 3302].into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(bars(None, &even), [(30, 34), (26, 30)]);
+        // Nonsense from a BMS stays inside.
+        let wild = BatteryState {
+            cell_mv: [0, u16::MAX].into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(bars(None, &wild), [(30, 50), (10, 30)]);
     }
 
     #[test]

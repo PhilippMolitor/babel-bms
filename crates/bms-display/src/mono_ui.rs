@@ -565,18 +565,19 @@ fn cells<C: Canvas>(c: &mut C, v: &View<'_>, r: Rect, p: Pens) {
         return frame(c, r, p.ink);
     };
     let n = s.cell_mv.len() as i32;
-    let range = v.cell_range();
     for (i, mv) in (0..).zip(&s.cell_mv) {
         let (a, b) = (i * r.w / n, (i + 1) * r.w / n);
         let w = (b - a - if r.w / n >= 3 { 1 } else { 0 }).max(1);
-        let h = position(i32::from(*mv), range, r.h).max(1);
-        let level = Rect::new(r.x + a, r.bottom() - h, w, h);
+        let level = v.cell_bar(*mv, Rect::new(r.x + a, r.y, w, r.h));
         if s.balancing_cells & (1u64 << i.min(63)) != 0 && w > 2 {
             // Hollow while it is being balanced.
             frame(c, level, p.ink);
         } else {
             c.fill(level, p.ink);
         }
+    }
+    if v.is_delta() {
+        c.fill(Rect::new(r.x, r.y + r.h / 2, r.w, 1), p.ink);
     }
 }
 

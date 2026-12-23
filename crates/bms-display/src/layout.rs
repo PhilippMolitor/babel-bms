@@ -99,6 +99,9 @@ impl Kind {
             Self::Bar => &["solid", "steps"],
             Self::Gauge => &["wide", "half"],
             Self::Graph => &["area", "line", "bars"],
+            // Voltages from the bottom, or distances from the average cell,
+            // up and down from the middle.
+            Self::Cells => &["level", "delta"],
             _ => &["plain"],
         }
     }

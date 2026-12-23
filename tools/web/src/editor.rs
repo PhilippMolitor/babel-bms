@@ -71,7 +71,9 @@ fn block_label(b: &Block) -> String {
 fn scale_metric(b: &Block) -> Metric {
     match b.kind {
         Kind::Battery => Metric::Soc,
-        Kind::Cells => Metric::CellAvg,
+        // Cell voltages, or distances from their average.
+        Kind::Cells if b.style == 0 => Metric::CellAvg,
+        Kind::Cells => Metric::CellSpread,
         _ => b.metric,
     }
 }
@@ -853,6 +855,8 @@ fn style_label(kind: Kind, style: &str) -> String {
     match (kind, style) {
         (Kind::Gauge, "wide") => "Three quarters",
         (Kind::Gauge, "half") => "Half circle",
+        (Kind::Cells, "level") => "Voltage",
+        (Kind::Cells, "delta") => "Difference from average",
         (_, "solid") => "Solid",
         (_, "steps") => "Segments",
         (_, "area") => "Filled area",
@@ -873,6 +877,13 @@ fn fields(
     color: bool,
 ) -> AnyView {
     let shows_number = !matches!(kind, Kind::Status | Kind::Text);
+    // The number on a cells block is their spread, whatever its bars show.
+    let usual = match kind {
+        Kind::Cells => Metric::CellSpread,
+        _ => metric,
+    };
+    // Up and down from the middle: the scale has one end to set.
+    let delta = kind == Kind::Cells && metric == Metric::CellSpread;
     let unit = metric.unit(false);
     let with_unit = move |s: &str| {
         if unit.is_empty() {
@@ -914,7 +925,14 @@ fn fields(
             "Look",
             looks.map(|(i, s)| (i, style_label(kind, s))).collect(),
             |b| b.style,
-            |b, s| b.style = s,
+            |b, s| {
+                let before = scale_metric(b);
+                b.style = s;
+                if scale_metric(b) != before {
+                    b.range = None;
+                    b.stops.clear();
+                }
+            },
         ));
     }
     if kind == Kind::Graph {
@@ -986,7 +1004,7 @@ fn fields(
         ));
     }
     if shows_number {
-        let mut decimals = vec![(None, format!("Usual ({})", metric.decimals()))];
+        let mut decimals = vec![(None, format!("Usual ({})", usual.decimals()))];
         decimals.extend((0..=3).map(|n| (Some(n), n.to_string())));
         main.push(choice(
             picked,
@@ -1060,10 +1078,10 @@ fn fields(
         };
         let bounds = ranged.then(|| {
             view! {
-                {number(picked, with_unit("From"), "", "any",
+                {(!delta).then(|| number(picked, with_unit("From"), "", "any",
                     move |b| b.range.map(|r| to_units(metric, r.0)).unwrap_or_default(),
-                    move |b, s| from_units(metric, s).zip(b.range).map(|(v, r)| b.range = Some((v, r.1))).is_some())}
-                {number(picked, with_unit("To"), "", "any",
+                    move |b, s| from_units(metric, s).zip(b.range).map(|(v, r)| b.range = Some((v, r.1))).is_some()))}
+                {number(picked, with_unit(if delta { "Up and down to" } else { "To" }), "", "any",
                     move |b| b.range.map(|r| to_units(metric, r.1)).unwrap_or_default(),
                     move |b, s| from_units(metric, s).zip(b.range).map(|(v, r)| b.range = Some((r.0, v))).is_some())}
             }
