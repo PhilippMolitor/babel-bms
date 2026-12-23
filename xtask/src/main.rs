@@ -19,8 +19,9 @@ const USAGE: &str = "usage: cargo xtask <command>
 
 gates:
   fix                      rustfmt and TOML format, in place
-  check                    fast gate (pre-commit): fmt, TOML, typos, actionlint, markers, clippy
+  check                    fast gate (pre-commit): fmt, TOML, typos, actionlint, zizmor, markers, clippy
   ci                       check + tests, no_std build, cargo-deny, cargo-shear, firmware build
+  advisories               security advisories for every lock file (weekly in CI)
   commit-msg <file>        check one commit message (commit-msg hook)
   commits <range>          check every commit in a range (CI on pull requests)
 
@@ -71,6 +72,7 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         Some("fix") => gates::fix(&repo),
         Some("check") => gates::check(&repo),
         Some("ci") => gates::ci(&repo),
+        Some("advisories") => gates::advisories(&repo),
         Some("commit-msg") => {
             let file = rest.first().context("commit-msg needs the message file")?;
             commits::message_file(Path::new(file))

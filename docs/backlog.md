@@ -2,10 +2,6 @@
 
 Later work. Each item has an id (used in commits), a why, and a complexity (S, M, L).
 
-## Tooling
-
-- **OPS-1 Commit `mise.lock` (S).** Run `mise install` with network access and commit the lock file so CI and hooks use checksummed tools.
-
 ## Bluetooth
 
 - **BLE-1 Phone app passthrough over the wired UART link (M).** The stand-in (`firmware/esp32/src/ble/relay.rs`) runs only while the board reaches the BMS over Bluetooth. JBD's UART protocol is the one its app speaks over Bluetooth, so a UART-wired JBD could get a stand-in too, giving its app a wireless link it never had.

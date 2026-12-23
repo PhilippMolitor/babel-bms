@@ -6,12 +6,7 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-  # To start the Pages workflow on main (see the last step).
-  actions: write
-  # To read the setup site's address (.github/scripts/pages-url.sh).
-  pages: read
+permissions: {} # each job names what it needs
 
 env:
   CARGO_TERM_COLOR: always
@@ -22,6 +17,9 @@ jobs:
     name: Build the on-board web app
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: read # the setup site's address (.github/scripts/pages-url.sh)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,6 +64,8 @@ jobs:
     name: Build ${{ matrix.board }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     strategy:
       matrix:
         board: [esp32s3-supermini, esp32s3-devkitc, esp32c3-supermini]
@@ -106,6 +106,9 @@ jobs:
     needs: [web, firmware]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write # creates the release
+      actions: write # starts the Pages workflow on main (last step)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

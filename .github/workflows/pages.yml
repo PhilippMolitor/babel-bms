@@ -17,11 +17,7 @@ on:
   # Also started by release.yml after each release.
   workflow_dispatch:
 
-permissions:
-  contents: read
-  # Deploys the site; also lets pages-url.sh read the custom domain.
-  pages: write
-  id-token: write
+permissions: {} # each job names what it needs
 
 concurrency:
   group: pages
@@ -34,6 +30,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: read # configure-pages, and the custom domain for pages-url.sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,17 +79,20 @@ jobs:
       - name: Build
         working-directory: tools/web
         run: trunk build --release
-      - uses: actions/configure-pages@v6
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: tools/web/dist
 
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write # deploys the site
+      id-token: write # proves to Pages that this workflow built it
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

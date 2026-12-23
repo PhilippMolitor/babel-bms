@@ -18,6 +18,7 @@ env:
   CARGO_INCREMENTAL: "0" # incremental artifacts only bloat the cache in CI
   CARGO_NET_RETRY: "10"
   CARGO_TERM_COLOR: always
+  MISE_LOCKED: "1" # a tool changed in mise.toml without `mise lock` fails instead of installing unchecked
 
 jobs:
   # The commit-msg hook checks commits as they are made; this catches any made without hooks.
@@ -56,23 +57,60 @@ jobs:
           cache: true
 
       # The Xtensa Rust toolchain and linker for the firmware (espup, through xtask).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: esp
+        with:
+          path: |
+            ~/.rustup/toolchains/esp
+            ~/.espressif
+            ~/export-esp.sh
+          # firmware.rs names the toolchain release, mise.lock the espup that picks the linker.
+          key: esp-toolchain-${{ runner.os }}-${{ hashFiles('xtask/src/firmware.rs', 'mise.lock') }}
+
       - name: cargo xtask setup
+        if: steps.esp.outputs.cache-hit != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }} # espup asks the GitHub API for releases
-        run: cargo xtask setup
+        # The firmware compiles `core` and `alloc` from the toolchain's sources. Installing gives
+        # them new timestamps, which Cargo takes for edits: it would rebuild every dependency.
+        run: |
+          cargo xtask setup
+          find ~/.rustup/toolchains/esp/lib/rustlib/src -type f -exec touch -d @1000000000 {} +
+
+      # Not rust-cache: it drops the `core` and `alloc` builds, which aren't in Cargo.lock, and
+      # every dependency is rebuilt with them (docs/pitfalls.md).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: firmware
+        with:
+          path: firmware/esp32/target
+          key: firmware-${{ runner.os }}-${{ hashFiles('firmware/esp32/Cargo.lock', 'firmware/esp32/Cargo.toml', 'firmware/esp32/.cargo/*.toml', 'xtask/src/firmware.rs') }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             . -> target
             tools/web -> target
-            firmware/esp32 -> target
           # Only main writes the cache, so a PR can never poison it; PRs restore main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
 
       - name: cargo xtask ci
         run: cargo xtask ci
+
+      # As with rust-cache above, only main writes.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.esp.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.rustup/toolchains/esp
+            ~/.espressif
+            ~/export-esp.sh
+          key: ${{ steps.esp.outputs.cache-primary-key }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.firmware.outputs.cache-hit != 'true'
+        with:
+          path: firmware/esp32/target
+          key: ${{ steps.firmware.outputs.cache-primary-key }}
 
       - name: Web app build
         working-directory: tools/web
