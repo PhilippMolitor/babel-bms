@@ -13,7 +13,7 @@ use bms_console::{HidSettings, HidStatus, HidUpdate, Reply};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, with_timeout};
 use embassy_usb::class::hid::ReportId;
 use embassy_usb::class::hid::device::{HidWriter, RequestHandler};
 use embassy_usb::control::OutResponse;
@@ -27,7 +27,7 @@ use crate::{STALE_AFTER, UPDATED, UsbDriver, console, current};
 static SETTINGS: Mutex<CriticalSectionRawMutex, Cell<HidSettings>> =
     Mutex::new(Cell::new(HidSettings::DEFAULT));
 /// Whether this boot shows the computer a battery (the descriptor in use).
-static ACTIVE: Mutex<CriticalSectionRawMutex, Cell<bool>> = Mutex::new(Cell::new(true));
+static ACTIVE: Mutex<CriticalSectionRawMutex, Cell<bool>> = Mutex::new(Cell::new(false));
 /// Shared by the Input reports and `GET_REPORT`, so both agree on the power source.
 static REPORTER: Mutex<CriticalSectionRawMutex, RefCell<Reporter>> =
     Mutex::new(RefCell::new(Reporter::new()));
@@ -108,15 +108,7 @@ pub async fn settings_task() {
                 "HID battery switched {}, restarting",
                 if next.enabled { "on" } else { "off" }
             );
-            // Over WiFi the browser waits for the board on its hotspot.
-            if crate::wifi::on()
-                && let Some(st) = STORAGE.lock().await.as_mut()
-            {
-                st.arm_hotspot();
-            }
-            // Let the reply reach the app.
-            Timer::after_millis(500).await;
-            esp_hal::system::software_reset()
+            crate::boot::restart_for_settings().await
         }
     }
 }

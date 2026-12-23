@@ -13,5 +13,9 @@ anyhow = "1"
 flate2 = "1"
 onboard-web = { path = "../crates/onboard-web", features = ["std"] }
 
+[dev-dependencies]
+# The boards' pin tables: every board here must have one.
+board-pins = { path = "../crates/board-pins" }
+
 [lints]
 workspace = true

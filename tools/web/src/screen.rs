@@ -42,6 +42,9 @@ pub(crate) struct Sync {
     load: Option<LayoutAction>,
     /// The board refused to tell its layout: it has no display.
     refused: bool,
+    /// Keep the edited layout when the board's is read: it restarted, and
+    /// lost what wasn't saved.
+    keep: bool,
 }
 
 impl Sync {
@@ -147,7 +150,7 @@ impl Sync {
             return None;
         }
         self.board = Some(l.clone());
-        Some(l)
+        (!std::mem::take(&mut self.keep)).then_some(l)
     }
 
     /// The board refused what was sent last: start over from what it has.
@@ -207,6 +210,15 @@ impl Screen {
         self.sync.set_value(Sync::default());
     }
 
+    /// The board answers again, perhaps after a restart: compare the layout
+    /// here with the one it has now.
+    pub(crate) fn reconnected(self) {
+        self.sync.set_value(Sync {
+            keep: self.layout.with_untracked(Option::is_some),
+            ..Sync::default()
+        });
+    }
+
     pub(crate) fn panel(self) -> Option<&'static Panel> {
         self.status.with(|s| s.as_ref()?.settings.panel)
     }
@@ -226,9 +238,9 @@ impl Screen {
         if !same {
             self.layout.set(None);
             self.sync.set_value(Sync::default());
-            if chosen {
-                self.pump();
-            }
+        }
+        if chosen {
+            self.pump();
         }
     }
 
@@ -345,11 +357,11 @@ pub(crate) fn fits(l: &Layout, w: u16, h: u16, color: bool) -> bool {
 pub(crate) fn state_text(s: DisplayState) -> (crate::view::Tone, &'static str, &'static str) {
     use crate::view::Tone;
     match s {
-        DisplayState::Off => (Tone::Muted, "Off", "Choose your display below."),
+        DisplayState::Off => (Tone::Muted, "Off", "Choose your display."),
         DisplayState::NoPins => (
             Tone::Warn,
-            "No pins set",
-            "The board doesn't know yet which pins the display is wired to. You can design its layout already.",
+            "No pins for it",
+            "The pins in use are for an I²C display, and this one is on SPI. Save its pins below.",
         ),
         DisplayState::Running => (Tone::Good, "On", "Changes show on it at once."),
         DisplayState::Failed => (
@@ -478,6 +490,24 @@ mod tests {
         };
         settle(&mut s, &mut b, &mut draft);
         assert_eq!(draft.as_ref(), Some(&b.saved));
+    }
+
+    #[test]
+    fn a_restarted_board_gets_the_edited_layout_again() {
+        let (mut s, mut b, mut draft) = (Sync::default(), Board::new(), None);
+        settle(&mut s, &mut b, &mut draft);
+        draft.as_mut().unwrap().blocks[0].smooth = 7;
+        settle(&mut s, &mut b, &mut draft);
+        let edited = draft.clone();
+        // It starts from its flash, where the edit never got.
+        b.engine.load(b.saved.clone());
+        s = Sync {
+            keep: true,
+            ..Sync::default()
+        };
+        settle(&mut s, &mut b, &mut draft);
+        assert_eq!(draft, edited);
+        assert_eq!(Some(b.engine.layout()), edited.as_ref());
     }
 
     #[test]

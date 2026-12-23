@@ -1,118 +1,97 @@
-//! The BMS link panel: Bluetooth or a wired UART, and the UART protocol.
+//! The wired UART link to the BMS: its protocol and pins.
 
 use bms_console::{Command, LinkSettings, LinkUpdate, UartProtocol};
+use board_pins::Feature;
 use leptos::prelude::*;
 
-use crate::board::send;
+use crate::setup::{Actions, Ctx, Info, RESTARTS, Slots, pin_list};
 use crate::state::Ui;
-use crate::view::icon;
+use crate::view::{icon, state_label, state_tone};
 
 pub(crate) fn protocol_label(p: UartProtocol) -> &'static str {
     match p {
         UartProtocol::Jbd => "JBD / Xiaoxiang",
-        UartProtocol::DalyA5 => "Daly (UART protocol)",
+        UartProtocol::DalyA5 => "Daly (older UART protocol)",
+    }
+}
+
+pub(crate) fn uart_info(ui: Ui) -> Info {
+    let wired = ui.link.with(|l| l.is_some_and(|l| l.wired));
+    match (pin_list(ui, Feature::Uart), ui.status.get()) {
+        (Some(pins), Some(s)) if wired => Info::On(
+            state_tone(s.state),
+            format!("{} · {pins}", state_label(s.state)),
+        ),
+        _ => Info::Off("JBD or older Daly, through an isolator. 2 pins.".into()),
     }
 }
 
 #[component]
-pub(crate) fn LinkPanel(ui: Ui) -> impl IntoView {
-    // The settings as edited here; `None` follows the board's.
-    let draft = RwSignal::new(None::<LinkSettings>);
-    let saving = RwSignal::new(false);
-    Effect::new(move || {
-        if let Some(l) = ui.link.get() {
-            if draft.get_untracked().is_none() || saving.get_untracked() {
-                draft.set(Some(l));
-            }
-            saving.set(false);
-        }
-    });
-    let edit = move |f: &dyn Fn(&mut LinkSettings)| {
-        draft.update(|d| {
-            if let Some(d) = d {
-                f(d);
-            }
-        })
-    };
-    let changed = move || draft.get().zip(ui.link.get()).is_some_and(|(d, l)| d != l);
-    let save = move |_| {
-        if let Some(d) = draft.get_untracked() {
-            saving.set(true);
+pub(crate) fn UartForm(ctx: Ctx) -> impl IntoView {
+    let ui = ctx.ui;
+    let on = Signal::derive(move || uart_info(ui).is_on());
+    let protocol = RwSignal::new(
+        ui.link
+            .get_untracked()
+            .map(|l| l.protocol)
+            .unwrap_or_default(),
+    );
+    let save = move |()| {
+        let want = LinkSettings {
+            wired: true,
+            protocol: protocol.get_untracked(),
+        };
+        ctx.run(async move {
+            // Pins last: with them the board restarts, into the new link.
+            let cmd = Command::Link(LinkUpdate {
+                wired: Some(true),
+                protocol: Some(want.protocol),
+            });
             ui.data.set(None);
-            send(Command::Link(LinkUpdate {
-                wired: Some(d.wired),
-                protocol: Some(d.protocol),
-            }));
-        }
+            ui.change(cmd, move |ui| ui.link.get_untracked() == Some(want))
+                .await?;
+            ctx.save_pins().await
+        });
     };
-    let revert = move |_| draft.set(ui.link.get_untracked());
-
+    let paired = move || {
+        ui.status
+            .with(|s| s.as_ref().is_some_and(|s| s.paired.is_some()))
+    };
     view! {
-        <section class="section">
-            <div class="section-head">
-                <h2>"Connection to the BMS"</h2>
-                <p>"Bluetooth works with every supported BMS and needs no wires. A wired UART link reads JBD and older Daly boards without their Bluetooth module."</p>
-            </div>
-            <div class="section-body">
-                {move || match draft.get() {
-                    Some(d) => view! {
-                        <div class="fields">
-                            <label class="field">
-                                <span>"Link"</span>
-                                <select
-                                    prop:value=if d.wired { "uart" } else { "ble" }
-                                    on:change=move |ev| {
-                                        let wired = event_target_value(&ev) == "uart";
-                                        edit(&|s| s.wired = wired);
-                                    }
-                                >
-                                    <option value="ble" selected=!d.wired>"Bluetooth"</option>
-                                    <option value="uart" selected=d.wired>"Wired UART"</option>
-                                </select>
-                            </label>
-                            <label class="field">
-                                <span>"UART protocol"</span>
-                                <select
-                                    disabled=!d.wired
-                                    prop:value=d.protocol.as_str()
-                                    on:change=move |ev| {
-                                        if let Some(p) = UartProtocol::parse(&event_target_value(&ev)) {
-                                            edit(&|s| s.protocol = p);
-                                        }
-                                    }
-                                >
-                                    {UartProtocol::ALL.iter().map(|p| view! {
-                                        <option value=p.as_str() selected=*p == d.protocol>{protocol_label(*p)}</option>
-                                    }).collect_view()}
-                                </select>
-                                <small>"9600 baud"</small>
-                            </label>
-                        </div>
-                        {d.wired.then(|| view! {
-                            <div class="alert warn">
-                                {icon("alert")}
-                                <p>
-                                    <b>"Use a digital isolator."</b>
-                                    " The BMS's UART ground is the pack's B−. If this computer or the VESC runs from the same pack, a direct wire bridges the BMS's protection switches. "
-                                    "Wire board GPIO6 (TX) and GPIO7 (RX) through an isolator such as an ADuM1201, powered on the BMS side from the BMS port or an isolated DC-DC converter."
-                                </p>
-                            </div>
-                        })}
-                        <div class="actions">
-                            <button class="btn primary" on:click=save disabled=move || !changed() || saving.get()>
-                                {move || if saving.get() { "Saving…" } else { "Save" }}
-                            </button>
-                            <button class="btn quiet" on:click=revert disabled=move || !changed()>"Undo changes"</button>
-                            {move || changed().then(|| view! { <span class="unsaved">"Unsaved changes"</span> })}
-                        </div>
-                    }.into_any(),
-                    None => view! {
-                        <div class="skeleton" aria-label="Reading the link settings">
-                            <i style="width:60%"></i><i style="width:100%;height:2.4rem"></i>
-                        </div>
-                    }.into_any(),
-                }}
-            </div>
-        </section>
+        <div class="alert warn">
+            {icon("alert")}
+            <p>
+                <b>"Put a digital isolator in between."</b>
+                " The UART ground is the pack's B−. A plain wire can bypass the BMS's protection."
+            </p>
+        </div>
+        <div class="fields">
+            <label class="field">
+                <span>"BMS"</span>
+                <select on:change=move |ev| {
+                    if let Some(p) = UartProtocol::parse(&event_target_value(&ev)) {
+                        protocol.set(p);
+                    }
+                }>
+                    {UartProtocol::ALL.into_iter().map(|p| view! {
+                        <option value=p.as_str() selected=move || protocol.get() == p>{protocol_label(p)}</option>
+                    }).collect_view()}
+                </select>
+            </label>
+        </div>
+        <Slots ctx=ctx />
+        <Actions
+            ctx=ctx
+            on=on
+            start=Signal::derive(move || if paired() { "Switch to UART" } else { "Turn on" })
+            ready=Signal::derive(move || ctx.pins_ready())
+            save=save
+            off=move |()| ctx.turn_off(Feature::Uart)
+            note=Signal::derive(move || match (on.get(), paired(), ctx.pins_changed()) {
+                (false, true, _) => "This replaces the Bluetooth link; the pairing is kept. The board restarts to apply this, about 3 seconds.",
+                (false, false, _) | (true, _, true) => RESTARTS,
+                (true, _, false) => "",
+            })
+        />
     }
 }

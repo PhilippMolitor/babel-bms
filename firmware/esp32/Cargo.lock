@@ -69,6 +69,7 @@ dependencies = [
  "bms-jbd",
  "bms-jk",
  "bms-uart",
+ "board-pins",
  "bt-hci",
  "critical-section",
  "defmt 1.2.0",
@@ -185,6 +186,7 @@ dependencies = [
  "bms-core",
  "bms-display",
  "bms-uart",
+ "board-pins",
  "defmt 1.2.0",
  "heapless 0.9.4",
  "hid-power",
@@ -247,6 +249,13 @@ dependencies = [
  "bms-jbd",
  "defmt 1.2.0",
  "heapless 0.9.4",
+]
+
+[[package]]
+name = "board-pins"
+version = "0.1.0"
+dependencies = [
+ "defmt 1.2.0",
 ]
 
 [[package]]

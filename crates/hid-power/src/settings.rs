@@ -60,12 +60,20 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// On, battery power only when low, warn at 20 %, shut down at 5 %.
+    /// Off until switched on in the setup app. Then: battery power only when
+    /// low, warn at 20 %, shut down at 5 %.
     pub const DEFAULT: Self = Self {
-        enabled: true,
+        enabled: false,
         on_battery: OnBattery::WhenLow,
         warning_percent: 20,
         shutdown_percent: 5,
+    };
+
+    /// What a board without saved settings did before the battery became
+    /// opt-in. A board set up back then keeps it.
+    pub const EARLIER_DEFAULT: Self = Self {
+        enabled: true,
+        ..Self::DEFAULT
     };
 
     pub const LEN: usize = 7;
@@ -152,6 +160,13 @@ mod tests {
         b[3] = 7;
         b[6] = checksum(&b[..6]);
         assert_eq!(Settings::from_bytes(&b), None);
+    }
+
+    #[test]
+    fn the_battery_is_opt_in() {
+        assert!(!Settings::default().enabled);
+        // Boards set up when it wasn't keep it.
+        assert!(Settings::EARLIER_DEFAULT.enabled && Settings::EARLIER_DEFAULT.is_valid());
     }
 
     #[test]

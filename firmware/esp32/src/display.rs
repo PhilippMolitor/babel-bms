@@ -17,6 +17,7 @@ use bms_console::{
 };
 use bms_display::panel::{self, Bus, Panel, PanelSettings};
 use bms_display::{Band, Block, Engine, Layout, Mono, defaults};
+use board_pins::DisplayPins;
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -34,6 +35,7 @@ use esp_hal::time::Rate;
 
 use crate::console;
 use crate::log::{info, warn};
+use crate::pins::take;
 use crate::storage::STORAGE;
 
 /// How often values are smoothed and changes drawn: the unit of a block's
@@ -65,32 +67,6 @@ static ASKS: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
 /// Queues a command; `Err` when the queue is full.
 pub fn command(ask: Ask) -> Result<(), ()> {
     ASKS.try_send(ask).map_err(|_| ())
-}
-
-/// The pins the display is wired to.
-#[allow(
-    dead_code,
-    reason = "nothing assigns pins until the pin settings arrive (DISP-1)"
-)]
-enum Pins {
-    Spi {
-        sclk: AnyPin<'static>,
-        mosi: AnyPin<'static>,
-        dc: AnyPin<'static>,
-        cs: Option<AnyPin<'static>>,
-        rst: Option<AnyPin<'static>>,
-        backlight: Option<AnyPin<'static>>,
-    },
-    I2c {
-        sda: AnyPin<'static>,
-        scl: AnyPin<'static>,
-        rst: Option<AnyPin<'static>>,
-    },
-}
-
-/// The pins chosen in the setup app.
-fn pins() -> Option<Pins> {
-    None
 }
 
 /// The panel, and what is on it.
@@ -305,7 +281,7 @@ fn engine(p: &Panel, (w, h): (u16, u16), layout: Option<Layout>) -> Box<Engine> 
 }
 
 #[embassy_executor::task]
-pub async fn display_task(mut p: Peripherals) {
+pub async fn display_task(mut p: Peripherals, wires: Option<DisplayPins>) {
     let mut screen = Screen::load().await;
     loop {
         let Some(panel) = screen.settings.panel else {
@@ -313,14 +289,15 @@ pub async fn display_task(mut p: Peripherals) {
             until_restart(&mut screen).await;
             continue;
         };
-        let ran = match pins() {
-            Some(Pins::Spi {
+        // Taken again for every try; the last one is done with them.
+        let ran = match wires {
+            Some(DisplayPins::Spi {
                 sclk,
                 mosi,
                 dc,
                 cs,
                 rst,
-                backlight,
+                bl,
             }) => {
                 let mode = match cs {
                     Some(_) => spi::Mode::_0,
@@ -334,12 +311,13 @@ pub async fn display_task(mut p: Peripherals) {
                 let bus = match Spi::new(p.spi.reborrow(), config) {
                     Ok(spi) => SpiBus {
                         spi: spi
-                            .with_sck(sclk)
-                            .with_mosi(mosi)
+                            .with_sck(take(sclk))
+                            .with_mosi(take(mosi))
                             .with_dma(p.dma.reborrow())
                             .into_async(),
-                        dc: Output::new(dc, Level::Low, OutputConfig::default()),
-                        cs: cs.map(|cs| Output::new(cs, Level::High, OutputConfig::default())),
+                        dc: Output::new(take(dc), Level::Low, OutputConfig::default()),
+                        cs: cs
+                            .map(|cs| Output::new(take(cs), Level::High, OutputConfig::default())),
                     },
                     Err(e) => {
                         warn!("display: SPI: {}", e);
@@ -347,14 +325,15 @@ pub async fn display_task(mut p: Peripherals) {
                         continue;
                     }
                 };
-                run(bus, rst, backlight, p.ledc.reborrow(), &mut screen, panel).await
+                let (rst, bl) = (rst.map(take), bl.map(take));
+                run(bus, rst, bl, p.ledc.reborrow(), &mut screen, panel).await
             }
             // LCDs have no I²C.
-            Some(Pins::I2c { sda, scl, rst }) if !panel.color => {
+            Some(DisplayPins::I2c { sda, scl, rst }) if !panel.color => {
                 let config = i2c::Config::default().with_frequency(Rate::from_khz(400));
                 let bus = match I2c::new(p.i2c.reborrow(), config) {
                     Ok(i2c) => I2cBus {
-                        i2c: i2c.with_sda(sda).with_scl(scl).into_async(),
+                        i2c: i2c.with_sda(take(sda)).with_scl(take(scl)).into_async(),
                         address: screen.settings.address,
                     },
                     Err(e) => {
@@ -363,6 +342,7 @@ pub async fn display_task(mut p: Peripherals) {
                         continue;
                     }
                 };
+                let rst = rst.map(take);
                 run(bus, rst, None, p.ledc.reborrow(), &mut screen, panel).await
             }
             _ => {

@@ -78,7 +78,6 @@ pub(crate) fn state_tone(s: LinkState) -> Tone {
 pub(crate) fn icon(name: &'static str) -> impl IntoView {
     let d = match name {
         "laptop" => "M4 5h16a1 1 0 0 1 1 1v10H3V6a1 1 0 0 1 1-1zM1 20h22",
-        "screen" => "M3 5h18v12H3zM8 21h8M12 17v4",
         "plug" => "M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8z",
         "bluetooth" => "m7 7 10 10-5 5V2l5 5L7 17",
         "battery" => {
@@ -112,6 +111,11 @@ pub(crate) fn icon(name: &'static str) -> impl IntoView {
         "wifi" => {
             "M12 20h.01M2 8.8a15 15 0 0 1 20 0M5 12.9a10 10 0 0 1 14 0M8.5 16.4a5 5 0 0 1 7 0"
         }
+        "display" => {
+            "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM7 9h6M7 13h10"
+        }
+        "phone" => "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2",
+        "light" => "M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z",
         "x" => "M18 6 6 18M6 6l12 12",
         "info" => "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01",
         _ => "",

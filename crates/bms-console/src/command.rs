@@ -11,8 +11,8 @@ use crate::codec::{
 };
 use crate::display::{DisplayUpdate, LayoutUpdate, parse_block, write_block};
 use crate::{
-    CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery, RelayName, RelayPin,
-    RelaySettings, UartProtocol, WifiName, WifiPass,
+    CanSettings, Error, HidSettings, Line, LinkSettings, OnBattery, PinsUpdate, RelayName,
+    RelayPin, RelaySettings, UartProtocol, WifiName, WifiPass,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +57,9 @@ pub enum Command {
     ReadBlock(u8),
     /// Set one block of the layout, or add it at the end.
     SetBlock(u8, Block),
+    /// `PINS` alone reads which pins the features use; with arguments it
+    /// changes them. A feature without pins is off.
+    Pins(PinsUpdate),
 }
 
 /// Changes to the Bluetooth passthrough settings; `None` keeps a setting
@@ -356,6 +359,7 @@ impl Command {
                     Self::SetBlock(n, parse_block(l).ok_or(Error::BadArgument)?)
                 }
             }
+            "PINS" => Self::Pins(PinsUpdate::parse(|k| arg(l, k)).ok_or(Error::BadArgument)?),
             _ => return Err(Error::UnknownCommand),
         })
     }
@@ -465,6 +469,10 @@ impl Command {
             }
             Self::ReadBlock(n) => write!(w, "BLOCK n={n}"),
             Self::SetBlock(n, b) => write_block(w, *n, b),
+            Self::Pins(u) => {
+                w.write_str("PINS")?;
+                u.write(w)
+            }
             Self::Link(u) => {
                 w.write_str("LINK")?;
                 if let Some(v) = u.wired {

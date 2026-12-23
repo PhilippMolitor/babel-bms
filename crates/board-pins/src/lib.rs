@@ -1,0 +1,699 @@
+//! Which feature uses which pin, on every board.
+//!
+//! One firmware image per board serves every wiring: features that need pins
+//! (CAN, the wired UART, a display, the debug log) start switched off, and
+//! giving one its pins in the setup app switches it on.
+//!
+//! - [`Board`]: the pins a board brings out, and what each may be used for.
+//! - [`Wiring`]: what a feature needs, as a list of [`Role`]s. A display
+//!   comes in two wirings, SPI and I²C.
+//! - [`Pins`]: the pins every feature has, as saved in flash and sent over
+//!   the setup protocol (`PINS`). [`Pins::check`] refuses a pin used twice
+//!   and pins the board needs itself.
+#![no_std]
+
+mod board;
+
+use core::fmt::{self, Write};
+
+pub use board::{
+    BOARDS, Board, ESP32C3_SUPERMINI, ESP32S3_DEVKITC, ESP32S3_SUPERMINI, Pad, Rule, UsbEnd, board,
+};
+
+/// The most pins one feature takes.
+pub const MAX_ROLES: usize = 6;
+
+/// Something that uses pins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Feature {
+    Can,
+    Uart,
+    Display,
+    Log,
+    /// The light on the board. Its pin is fixed.
+    Light,
+}
+
+impl Feature {
+    /// Short name, for a pin's label and for messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Can => "CAN",
+            Self::Uart => "UART",
+            Self::Display => "Display",
+            Self::Log => "Log",
+            Self::Light => "Light",
+        }
+    }
+}
+
+/// One wire of a feature.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Role {
+    pub name: &'static str,
+    /// What it connects to.
+    pub wire: &'static str,
+    pub optional: bool,
+}
+
+const fn role(name: &'static str, wire: &'static str) -> Role {
+    Role {
+        name,
+        wire,
+        optional: false,
+    }
+}
+
+const fn optional(name: &'static str, wire: &'static str) -> Role {
+    Role {
+        name,
+        wire,
+        optional: true,
+    }
+}
+
+const CAN: &[Role] = &[
+    role("TX", "To the transceiver's CTX (D)"),
+    role("RX", "From the transceiver's CRX (R)"),
+];
+const UART: &[Role] = &[
+    role("TX", "Through the isolator to the BMS's RX"),
+    role("RX", "Through the isolator from the BMS's TX"),
+];
+const SPI: &[Role] = &[
+    role("Clock", "SCL or SCK on the display"),
+    role("Data", "SDA or MOSI on the display"),
+    role("DC", "Data or command"),
+    optional("CS", "Optional: some modules tie it low"),
+    optional("Reset", "Optional"),
+    optional("Backlight", "Optional: lets the board dim it"),
+];
+const I2C: &[Role] = &[
+    role("SDA", "Data"),
+    role("SCL", "Clock"),
+    optional("Reset", "Optional"),
+];
+const LOG: &[Role] = &[role("TX", "To a serial adapter's RX, 115200 baud")];
+
+/// A set of wires a feature can be connected with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[repr(u8)]
+pub enum Wiring {
+    Can = 1,
+    Uart = 2,
+    Spi = 3,
+    I2c = 4,
+    Log = 5,
+}
+
+impl Wiring {
+    pub fn roles(self) -> &'static [Role] {
+        match self {
+            Self::Can => CAN,
+            Self::Uart => UART,
+            Self::Spi => SPI,
+            Self::I2c => I2C,
+            Self::Log => LOG,
+        }
+    }
+
+    pub fn feature(self) -> Feature {
+        match self {
+            Self::Can => Feature::Can,
+            Self::Uart => Feature::Uart,
+            Self::Spi | Self::I2c => Feature::Display,
+            Self::Log => Feature::Log,
+        }
+    }
+
+    /// Pins for this wiring on `board`: the usual ones where they are free
+    /// in `pins`, else free ones that need no care. An optional wire whose
+    /// usual pin is taken is left out. What `pins` holds for the same
+    /// feature counts as free.
+    pub fn suggest(self, board: &Board, pins: &Pins) -> Slots {
+        let mut usual: Slots = [None; MAX_ROLES];
+        let from: &[Option<u8>] = match self {
+            // The pins every board used before they could be chosen.
+            Self::Can => &[Some(4), Some(5)],
+            Self::Uart => &[Some(6), Some(7)],
+            Self::Spi => &board.spi,
+            Self::I2c => &board.i2c,
+            Self::Log => &[Some(board.log)],
+        };
+        for (to, from) in usual.iter_mut().zip(from) {
+            *to = *from;
+        }
+        let others = pins.without(self.feature());
+        let taken = |g: u8| others.owner(board, g).is_some();
+        let mut out: Slots = [None; MAX_ROLES];
+        for (i, role) in self.roles().iter().enumerate() {
+            let used = |g: u8, out: &Slots| taken(g) || out.contains(&Some(g));
+            let own = usual.get(i).copied().flatten().filter(|&g| !used(g, &out));
+            let pin = own.or_else(|| {
+                if role.optional {
+                    return None;
+                }
+                let free = |g: &u8| board.rule(*g) == Some(Rule::Free) && !used(*g, &out);
+                // Not another wire's usual pin, unless nothing else is left.
+                board
+                    .gpios()
+                    .find(|g| free(g) && !usual.contains(&Some(*g)))
+                    .or_else(|| board.gpios().find(free))
+            });
+            if let Some(slot) = out.get_mut(i) {
+                *slot = pin;
+            }
+        }
+        out
+    }
+}
+
+/// A pin per role, in the order of [`Wiring::roles`].
+pub type Slots = [Option<u8>; MAX_ROLES];
+
+/// A feature's wires, each required one with a pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Wires {
+    wiring: Wiring,
+    slots: Slots,
+}
+
+impl Wires {
+    /// `None` when a required wire has no pin or a slot without a role has one.
+    pub fn new(wiring: Wiring, slots: Slots) -> Option<Self> {
+        let roles = wiring.roles();
+        let ok = slots.iter().enumerate().all(|(i, pin)| match roles.get(i) {
+            Some(role) => role.optional || pin.is_some(),
+            None => pin.is_none(),
+        });
+        ok.then_some(Self { wiring, slots })
+    }
+
+    fn from_pins(wiring: Wiring, pins: &[u8]) -> Option<Self> {
+        let mut slots = [None; MAX_ROLES];
+        for (s, p) in slots.iter_mut().zip(pins) {
+            *s = Some(*p);
+        }
+        Self::new(wiring, slots)
+    }
+
+    pub fn wiring(&self) -> Wiring {
+        self.wiring
+    }
+
+    pub fn slots(&self) -> Slots {
+        self.slots
+    }
+
+    /// The pins in use, with the wire each one is.
+    pub fn iter(&self) -> impl Iterator<Item = (u8, &'static Role)> + '_ {
+        self.slots
+            .iter()
+            .zip(self.wiring.roles())
+            .filter_map(|(p, r)| p.map(|p| (p, r)))
+    }
+
+    /// The first two pins, for the wirings with exactly two (CAN and UART: TX, RX).
+    fn pair(&self) -> Option<(u8, u8)> {
+        match self.slots {
+            [Some(a), Some(b), ..] => Some((a, b)),
+            _ => None,
+        }
+    }
+
+    /// `4,5`, or `12,11,9,-,8,-` with optional wires left out.
+    fn write(&self, w: &mut impl Write) -> fmt::Result {
+        for (i, (pin, _)) in self.slots.iter().zip(self.wiring.roles()).enumerate() {
+            if i > 0 {
+                w.write_char(',')?;
+            }
+            match pin {
+                Some(p) => write!(w, "{p}")?,
+                None => w.write_char('-')?,
+            }
+        }
+        Ok(())
+    }
+
+    fn parse(wiring: Wiring, s: &str) -> Option<Self> {
+        let mut slots = [None; MAX_ROLES];
+        for (i, part) in s.split(',').enumerate() {
+            *slots.get_mut(i)? = match part {
+                "-" => None,
+                p => Some(p.parse().ok()?),
+            };
+        }
+        Self::new(wiring, slots)
+    }
+}
+
+/// A display's pins, for its driver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum DisplayPins {
+    Spi {
+        sclk: u8,
+        mosi: u8,
+        dc: u8,
+        cs: Option<u8>,
+        rst: Option<u8>,
+        bl: Option<u8>,
+    },
+    I2c {
+        sda: u8,
+        scl: u8,
+        rst: Option<u8>,
+    },
+}
+
+/// Why a set of pins can't be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum PinError {
+    /// Not on this board, or the board needs it itself.
+    Unavailable(u8),
+    /// Two wires on one pin.
+    Twice(u8),
+}
+
+/// At most 32 characters: the longest error the setup protocol carries.
+impl fmt::Display for PinError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(g) => write!(f, "GPIO{g} can't be used"),
+            Self::Twice(g) => write!(f, "GPIO{g} is already in use"),
+        }
+    }
+}
+
+/// The pins of every feature; a feature without pins is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Pins {
+    can: Option<Wires>,
+    uart: Option<Wires>,
+    display: Option<Wires>,
+    log: Option<Wires>,
+    /// The light on the board shows the state of the link.
+    pub light: bool,
+}
+
+/// What a board set up with earlier firmware had switched on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Earlier {
+    pub can: bool,
+    pub uart: bool,
+}
+
+/// A new board: every feature off. The light stays on, as the one sign of
+/// life a board without a computer has.
+impl Default for Pins {
+    fn default() -> Self {
+        Self {
+            can: None,
+            uart: None,
+            display: None,
+            log: None,
+            light: true,
+        }
+    }
+}
+
+const FEATURES: [Feature; 4] = [Feature::Can, Feature::Uart, Feature::Display, Feature::Log];
+
+impl Pins {
+    /// Bytes in flash (a multiple of 4: flash writes whole words).
+    pub const LEN: usize = 24;
+    const MAGIC: [u8; 3] = *b"PB1";
+
+    /// The pins for a board that has none saved: a new one, or one that ran
+    /// firmware from before they could be chosen (`earlier`). That one keeps
+    /// what it used.
+    pub fn first_start(board: &Board, earlier: Option<Earlier>) -> Self {
+        earlier.map_or_else(Self::default, |e| Self::legacy(board, e.can, e.uart))
+    }
+
+    /// The fixed pins of earlier firmware: CAN on GPIO4 and GPIO5 and the
+    /// UART on GPIO6 and GPIO7 where switched on, and the log always.
+    fn legacy(board: &Board, can: bool, uart: bool) -> Self {
+        let wires = |on: bool, w, pins: &[u8]| on.then(|| Wires::from_pins(w, pins)).flatten();
+        Self {
+            can: wires(can, Wiring::Can, &[4, 5]),
+            uart: wires(uart, Wiring::Uart, &[6, 7]),
+            display: None,
+            log: wires(true, Wiring::Log, &[board.log]),
+            light: true,
+        }
+    }
+
+    pub fn get(&self, f: Feature) -> Option<Wires> {
+        match f {
+            Feature::Can => self.can,
+            Feature::Uart => self.uart,
+            Feature::Display => self.display,
+            Feature::Log => self.log,
+            Feature::Light => None,
+        }
+    }
+
+    fn slot(&mut self, f: Feature) -> Option<&mut Option<Wires>> {
+        match f {
+            Feature::Can => Some(&mut self.can),
+            Feature::Uart => Some(&mut self.uart),
+            Feature::Display => Some(&mut self.display),
+            Feature::Log => Some(&mut self.log),
+            Feature::Light => None,
+        }
+    }
+
+    /// These pins with `wires` given to the feature they are for.
+    #[must_use]
+    pub fn with(mut self, wires: Wires) -> Self {
+        if let Some(s) = self.slot(wires.wiring.feature()) {
+            *s = Some(wires);
+        }
+        self
+    }
+
+    /// These pins without those of `f`.
+    #[must_use]
+    pub fn without(mut self, f: Feature) -> Self {
+        if let Some(s) = self.slot(f) {
+            *s = None;
+        }
+        self
+    }
+
+    /// CAN's TX and RX.
+    pub fn can(&self) -> Option<(u8, u8)> {
+        self.can?.pair()
+    }
+
+    /// The BMS UART's TX and RX.
+    pub fn uart(&self) -> Option<(u8, u8)> {
+        self.uart?.pair()
+    }
+
+    /// The debug log's TX.
+    pub fn log(&self) -> Option<u8> {
+        self.log?.slots[0]
+    }
+
+    pub fn display(&self) -> Option<DisplayPins> {
+        let w = self.display?;
+        match (w.wiring, w.slots) {
+            (Wiring::Spi, [Some(sclk), Some(mosi), Some(dc), cs, rst, bl]) => {
+                Some(DisplayPins::Spi {
+                    sclk,
+                    mosi,
+                    dc,
+                    cs,
+                    rst,
+                    bl,
+                })
+            }
+            (Wiring::I2c, [Some(sda), Some(scl), rst, ..]) => {
+                Some(DisplayPins::I2c { sda, scl, rst })
+            }
+            _ => None,
+        }
+    }
+
+    fn wires(&self) -> impl Iterator<Item = Wires> + '_ {
+        FEATURES.into_iter().filter_map(|f| self.get(f))
+    }
+
+    /// What uses `gpio`, and as which wire.
+    pub fn owner(&self, board: &Board, gpio: u8) -> Option<(Feature, &'static str)> {
+        self.wires()
+            .find_map(|w| {
+                w.iter()
+                    .find(|(p, _)| *p == gpio)
+                    .map(|(_, r)| (w.wiring.feature(), r.name))
+            })
+            .or_else(|| (self.light && board.led == gpio).then_some((Feature::Light, "")))
+    }
+
+    /// Whether `board` can run these pins.
+    pub fn check(&self, board: &Board) -> Result<(), PinError> {
+        let all = || {
+            self.wires()
+                .flat_map(|w| w.slots.into_iter().flatten())
+                .chain(self.light.then_some(board.led))
+        };
+        for (i, g) in all().enumerate() {
+            // The light's pin is always the board's own.
+            if !board.usable(g) && g != board.led {
+                return Err(PinError::Unavailable(g));
+            }
+            if all().take(i).any(|other| other == g) {
+                return Err(PinError::Twice(g));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether going from the pins taken at start-up to these needs a
+    /// restart. Pins are handed out once, at start-up. CAN, the UART and
+    /// the light can stop without one; the display and the log can't.
+    pub fn needs_restart(&self, running: &Pins) -> bool {
+        (self.light && !running.light)
+            || FEATURES
+                .into_iter()
+                .any(|f| match (self.get(f), running.get(f)) {
+                    (None, Some(_)) => matches!(f, Feature::Display | Feature::Log),
+                    (new, old) => new != old,
+                })
+    }
+
+    /// The `key=value` pairs of a `PINS` line.
+    pub fn write(&self, w: &mut impl Write) -> fmt::Result {
+        for (i, f) in FEATURES.into_iter().enumerate() {
+            if i > 0 {
+                w.write_char(' ')?;
+            }
+            write_change(w, f, self.get(f))?;
+        }
+        write!(w, " light={}", self.light as u8)
+    }
+
+    pub fn to_bytes(&self) -> [u8; Self::LEN] {
+        let mut b = [NONE; Self::LEN];
+        b[..3].copy_from_slice(&Self::MAGIC);
+        b[3] = self.light as u8;
+        let display = self.display.map_or([NONE; 7], |d| {
+            let mut out = [d.wiring as u8; 7];
+            for (o, p) in out[1..].iter_mut().zip(d.slots) {
+                *o = p.unwrap_or(NONE);
+            }
+            out
+        });
+        let (can, uart) = (self.can(), self.uart());
+        let two = |p: Option<(u8, u8)>| p.map_or([NONE; 2], |(a, b)| [a, b]);
+        b[4..6].copy_from_slice(&two(can));
+        b[6..8].copy_from_slice(&two(uart));
+        b[8..15].copy_from_slice(&display);
+        b[15] = self.log().unwrap_or(NONE);
+        let crc = checksum(&b[..Self::LEN - 1]);
+        b[Self::LEN - 1] = crc;
+        b
+    }
+
+    /// Whether these bytes are, or once were, a pins record: a damaged one
+    /// must not read as a board that never had one ([`Self::first_start`]).
+    pub fn is_record(b: &[u8; Self::LEN]) -> bool {
+        b[..3] == Self::MAGIC
+    }
+
+    /// `None` for erased, foreign or damaged bytes.
+    pub fn from_bytes(b: &[u8; Self::LEN]) -> Option<Self> {
+        if b[..3] != Self::MAGIC || b[Self::LEN - 1] != checksum(&b[..Self::LEN - 1]) || b[3] > 1 {
+            return None;
+        }
+        let pin = |b: u8| (b != NONE).then_some(b);
+        // All pins missing: the feature is off. Some missing: `Wires::new`
+        // refuses the record.
+        let wires = |wiring, bytes: &[u8]| -> Option<Option<Wires>> {
+            if bytes.iter().all(|&b| b == NONE) {
+                return Some(None);
+            }
+            let mut slots = [None; MAX_ROLES];
+            for (s, b) in slots.iter_mut().zip(bytes) {
+                *s = pin(*b);
+            }
+            Wires::new(wiring, slots).map(Some)
+        };
+        let display = match b[8] {
+            NONE => None,
+            d if d == Wiring::Spi as u8 => wires(Wiring::Spi, &b[9..15])?,
+            d if d == Wiring::I2c as u8 => wires(Wiring::I2c, &b[9..15])?,
+            _ => return None,
+        };
+        Some(Self {
+            can: wires(Wiring::Can, &b[4..6])?,
+            uart: wires(Wiring::Uart, &b[6..8])?,
+            display,
+            log: wires(Wiring::Log, &b[15..16])?,
+            light: b[3] == 1,
+        })
+    }
+}
+
+/// "No pin" in flash: also what erased flash reads as.
+const NONE: u8 = 0xFF;
+
+fn checksum(b: &[u8]) -> u8 {
+    b.iter().fold(0x3Du8, |a, &x| a.rotate_left(1) ^ x)
+}
+
+fn key(f: Feature) -> &'static str {
+    match f {
+        Feature::Can => "can",
+        Feature::Uart => "uart",
+        Feature::Display => "display",
+        Feature::Log => "log",
+        Feature::Light => "light",
+    }
+}
+
+fn write_change(w: &mut impl Write, f: Feature, wires: Option<Wires>) -> fmt::Result {
+    write!(w, "{}=", key(f))?;
+    match wires {
+        None => w.write_str("off"),
+        Some(x) => {
+            match x.wiring {
+                Wiring::Spi => w.write_str("spi:")?,
+                Wiring::I2c => w.write_str("i2c:")?,
+                _ => {}
+            }
+            x.write(w)
+        }
+    }
+}
+
+/// `off`, `4,5`, `spi:12,11,9,10,8,13` or `i2c:8,9,-`.
+fn parse_wires(f: Feature, s: &str) -> Option<Option<Wires>> {
+    if s == "off" {
+        return Some(None);
+    }
+    let (wiring, pins) = match f {
+        Feature::Can => (Wiring::Can, s),
+        Feature::Uart => (Wiring::Uart, s),
+        Feature::Log => (Wiring::Log, s),
+        Feature::Display => match s.split_once(':')? {
+            ("spi", p) => (Wiring::Spi, p),
+            ("i2c", p) => (Wiring::I2c, p),
+            _ => return None,
+        },
+        Feature::Light => return None,
+    };
+    Wires::parse(wiring, pins).map(Some)
+}
+
+/// Changes to the pins; `None` keeps a feature as it is, `Some(None)`
+/// switches it off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct PinsUpdate {
+    can: Option<Option<Wires>>,
+    uart: Option<Option<Wires>>,
+    display: Option<Option<Wires>>,
+    log: Option<Option<Wires>>,
+    light: Option<bool>,
+}
+
+impl PinsUpdate {
+    /// Gives the feature `wires` are for its pins.
+    pub fn assign(wires: Wires) -> Self {
+        let mut u = Self::default();
+        if let Some(s) = u.slot(wires.wiring.feature()) {
+            *s = Some(Some(wires));
+        }
+        u
+    }
+
+    /// Switches `f` off.
+    pub fn off(f: Feature) -> Self {
+        let mut u = Self::default();
+        match u.slot(f) {
+            Some(s) => *s = Some(None),
+            None => u.light = Some(false),
+        }
+        u
+    }
+
+    pub fn light(on: bool) -> Self {
+        Self {
+            light: Some(on),
+            ..Self::default()
+        }
+    }
+
+    fn slot(&mut self, f: Feature) -> Option<&mut Option<Option<Wires>>> {
+        match f {
+            Feature::Can => Some(&mut self.can),
+            Feature::Uart => Some(&mut self.uart),
+            Feature::Display => Some(&mut self.display),
+            Feature::Log => Some(&mut self.log),
+            Feature::Light => None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `pins` with these changes.
+    pub fn apply(&self, pins: Pins) -> Pins {
+        Pins {
+            can: self.can.unwrap_or(pins.can),
+            uart: self.uart.unwrap_or(pins.uart),
+            display: self.display.unwrap_or(pins.display),
+            log: self.log.unwrap_or(pins.log),
+            light: self.light.unwrap_or(pins.light),
+        }
+    }
+
+    /// Reads the `key=value` pairs of a `PINS` line through `arg`; `None`
+    /// for a malformed value.
+    pub fn parse<'a>(arg: impl Fn(&str) -> Option<&'a str>) -> Option<Self> {
+        let mut u = Self::default();
+        for f in FEATURES {
+            if let (Some(v), Some(slot)) = (arg(key(f)), u.slot(f)) {
+                *slot = Some(parse_wires(f, v)?);
+            }
+        }
+        u.light = match arg(key(Feature::Light)) {
+            None => None,
+            Some("0") => Some(false),
+            Some("1") => Some(true),
+            Some(_) => return None,
+        };
+        Some(u)
+    }
+
+    /// The changes as ` key=value` pairs, each with a space in front.
+    pub fn write(&self, w: &mut impl Write) -> fmt::Result {
+        for (f, change) in [
+            (Feature::Can, self.can),
+            (Feature::Uart, self.uart),
+            (Feature::Display, self.display),
+            (Feature::Log, self.log),
+        ] {
+            if let Some(c) = change {
+                w.write_char(' ')?;
+                write_change(w, f, c)?;
+            }
+        }
+        match self.light {
+            Some(on) => write!(w, " light={}", on as u8),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

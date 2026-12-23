@@ -2,7 +2,7 @@
 
 Entry point for agents and contributors. Hard rules are here; load the rest as the task needs it.
 
-BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 board that reads a battery management system (JBD, JK, Daly or ANT over Bluetooth; JBD or older Daly over an isolated UART) and translates it: to the computer as a USB HID Power Device (the OS shows a battery; ESP32-S3 only, the C3 has no USB device), to a VESC motor controller as a VESC BMS on CAN, and to a small OLED or LCD. A web app (`tools/web`) sets the board up over USB, or from the board itself over a WiFi hotspot (three quick resets).
+BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 board that reads a battery management system (JBD, JK, Daly or ANT over Bluetooth; JBD or older Daly over an isolated UART) and translates it: to the computer as a USB HID Power Device (the OS shows a battery; ESP32-S3 only, the C3 has no USB device), to a VESC motor controller as a VESC BMS on CAN, and to a small OLED or LCD. A web app (`tools/web`) sets the board up over USB, or from the board itself over a WiFi hotspot (three quick resets). Every feature is off until someone switches it on there, Bluetooth pairing included.
 
 ## Where to read next
 
@@ -18,12 +18,13 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 | On-board web UI: hotspot, web server, updates over WiFi | `firmware/esp32/src/wifi.rs`, `web.rs`, `crates/onboard-web` |
 | VESC CAN packets and how a BMS maps onto them | `crates/vesc-can/src/lib.rs` |
 | Displays: layout, components, panels | `crates/bms-display/src/lib.rs`, `panel.rs`, `firmware/esp32/src/display.rs` |
-| Firmware pins, tasks, flash layout | `firmware/esp32/src/main.rs`, `firmware/esp32/partitions.csv` |
+| Which pins a board has, which feature uses which | `crates/board-pins/src/lib.rs`, `firmware/esp32/src/pins.rs` |
+| Firmware tasks, flash layout | `firmware/esp32/src/main.rs`, `firmware/esp32/partitions.csv` |
 
 ## Layout
 
 - `crates/*`: `no_std` logic, tested on the host. One generic `bms_core::BatteryState`; each BMS crate fills it, each output (`hid-power`, `vesc-can`, `bms-display`) reads it. A new BMS or output touches only its own crate plus the wiring in the firmware.
-- `firmware/esp32`: its own Cargo workspace on the `esp` toolchain (Xtensa for the ESP32-S3, RISC-V for the ESP32-C3). Boards are listed in `xtask/src/firmware.rs` (`BOARDS`); each row names a Cargo feature of the firmware and its chip, and `firmware/esp32/src/board.rs` gives that feature its board name and pins. A new board is a row, a feature (which enables its chip's feature) and its pins. Chip differences sit behind the `esp32s3` / `esp32c3` features.
+- `firmware/esp32`: its own Cargo workspace on the `esp` toolchain (Xtensa for the ESP32-S3, RISC-V for the ESP32-C3). Boards are listed in `xtask/src/firmware.rs` (`BOARDS`); each row names a Cargo feature of the firmware and its chip, and `firmware/esp32/src/board.rs` gives that feature its pin table from `crates/board-pins`. A new board is a row, a feature (which enables its chip's feature) and a pin table. Chip differences sit behind the `esp32s3` / `esp32c3` features.
 - `tools/web`: its own workspace, Leptos CSR on wasm32, built with Trunk.
 - `xtask`: every gate and build command.
 

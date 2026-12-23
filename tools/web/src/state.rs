@@ -2,8 +2,9 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, DisplayAddr, DisplayUpdate, HidStatus, HidUpdate, LinkSettings,
-    LinkUpdate, LogLine, RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
+    CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate, LinkSettings, LinkUpdate,
+    LogLine, PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status, WifiStatus,
+    WifiUpdate,
 };
 use bms_core::BatteryState;
 use gloo_timers::future::TimeoutFuture;
@@ -12,8 +13,10 @@ use wasm_bindgen::prelude::*;
 
 use crate::board::{BOARD, js_err, make_link, send};
 use crate::screen::Screen;
+use crate::settings::Tab;
+use crate::setup::{Row, tick};
 use crate::usb;
-use crate::view::{kind_label, pair_error};
+use crate::view::pair_error;
 
 /// Said when "Connect board" picks a board in its download mode.
 const DOWNLOAD_MODE: &str = "That board is in its download mode, waiting for firmware. \
@@ -43,18 +46,42 @@ pub(crate) struct Device {
     pub(crate) name: String,
 }
 
+/// How the pairing asked for last went.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PairUi {
     None,
-    Busy(String),
-    Done(String),
-    Failed(String),
+    Busy,
+    Done,
+    Failed(&'static str),
+}
+
+/// What the connected board is and can do, from its `HELLO`. Kept while it
+/// restarts for a setting, so the page stays as it is.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Caps {
+    /// Such as `esp32s3-supermini`.
+    pub(crate) board: String,
+    /// It can be a USB battery.
+    pub(crate) hid: bool,
+    /// Its features get their pins here (`PINS`).
+    pub(crate) pins: bool,
 }
 
 /// Everything the page shows; all `Copy` handles.
 #[derive(Clone, Copy)]
 pub(crate) struct Ui {
     pub(crate) conn: RwSignal<Conn>,
+    pub(crate) caps: RwSignal<Option<Caps>>,
+    /// Which feature uses which pins.
+    pub(crate) pins: RwSignal<Option<PinsStatus>>,
+    /// The firmware can drive a display.
+    pub(crate) display: RwSignal<bool>,
+    /// The tab picked, and the feature opened on the Setup tab.
+    pub(crate) tab: RwSignal<Tab>,
+    pub(crate) open: RwSignal<Option<Row>>,
+    /// Counts the `RELAY` and `WIFI` replies: a changed PIN or password
+    /// doesn't show in them.
+    pub(crate) answers: RwSignal<u32>,
     pub(crate) status: RwSignal<Option<Status>>,
     pub(crate) devices: RwSignal<Vec<Device>>,
     pub(crate) scanning: RwSignal<bool>,
@@ -76,8 +103,8 @@ pub(crate) struct Ui {
     pub(crate) log: RwSignal<Vec<String>>,
     /// The firmware's log (`LOG` lines).
     pub(crate) logs: RwSignal<Vec<LogLine>>,
-    /// The board restarts after a setting the computer reads only at start
-    /// (the battery on or off); the page reconnects by itself.
+    /// The board restarts after a setting it reads only at start (pins, the
+    /// USB battery); the page reconnects by itself.
     pub(crate) restarting: RwSignal<bool>,
     /// The board serves this page over its WiFi hotspot.
     pub(crate) onboard: RwSignal<bool>,
@@ -119,6 +146,7 @@ impl Ui {
                 hid,
                 relay,
                 display,
+                pins,
             } => {
                 // Boards without the USB battery (ESP32-C3) answer `HID`
                 // with an error; don't ask them.
@@ -128,18 +156,29 @@ impl Ui {
                 if relay {
                     send(Command::Relay(RelayUpdate::default()));
                 }
+                self.display.set(display);
                 if display {
+                    self.screen.reconnected();
                     send(Command::Display(DisplayUpdate::default()));
+                }
+                if pins {
+                    send(Command::Pins(PinsUpdate::default()));
                 }
                 if logs {
                     // The board sends the lines it kept first: start afresh.
                     self.logs.set(Vec::new());
                     send(Command::Log(true));
                 }
+                let board = crate::firmware::board_or_legacy(&board).to_string();
+                self.caps.set(Some(Caps {
+                    board: board.clone(),
+                    hid,
+                    pins,
+                }));
                 self.conn.set(Conn::Connected {
                     version: version.to_string(),
                     link: link.to_string(),
-                    board: crate::firmware::board_or_legacy(&board).to_string(),
+                    board,
                     logs,
                 })
             }
@@ -159,19 +198,21 @@ impl Ui {
                 })
             }),
             Reply::ScanDone { .. } => self.scanning.set(false),
-            Reply::Paired { kind, addr, pin } => self.pair.set(PairUi::Done(format!(
-                "Paired with the {} BMS {}{}. Live data follows below.",
-                kind_label(kind),
-                DisplayAddr(addr),
-                if pin { ", PIN saved" } else { "" }
-            ))),
-            Reply::PairFailed(e) => self.pair.set(PairUi::Failed(pair_error(e).into())),
+            Reply::Paired { .. } => self.pair.set(PairUi::Done),
+            Reply::PairFailed(e) => self.pair.set(PairUi::Failed(pair_error(e))),
             Reply::Data(s) => self.data.set(Some(s)),
             Reply::Can(c) => self.can.set(Some(c)),
-            Reply::Wifi(w) => self.wifi.set(Some(w)),
+            Reply::Wifi(w) => {
+                self.wifi.set(Some(w));
+                self.answers.update(|n| *n = n.wrapping_add(1));
+            }
             Reply::Link(l) => self.link.set(Some(l)),
             Reply::Hid(h) => self.hid.set(Some(h)),
-            Reply::Relay(r) => self.relay.set(Some(r)),
+            Reply::Relay(r) => {
+                self.relay.set(Some(r));
+                self.answers.update(|n| *n = n.wrapping_add(1));
+            }
+            Reply::Pins(p) => self.pins.set(Some(p)),
             Reply::Display(d) => self.screen.on_display(d),
             Reply::Layout(l) => self.screen.on_layout(&l),
             Reply::Block(n, b) => self.screen.on_block(n, b),
@@ -179,9 +220,121 @@ impl Ui {
             Reply::Err(m) => {
                 self.scanning.set(false);
                 self.screen.on_error();
+                if self.pair.get_untracked() == PairUi::Busy {
+                    self.pair.set(PairUi::None);
+                }
                 self.error.set(format!("The board says: {m}"));
             }
         }
+    }
+
+    /// The board went away: so does what the page knew about it.
+    fn forget_board(&self) {
+        self.caps.set(None);
+        self.status.set(None);
+        self.data.set(None);
+        self.can.set(None);
+        self.wifi.set(None);
+        self.link.set(None);
+        self.hid.set(None);
+        self.relay.set(None);
+        self.pins.set(None);
+        self.display.set(false);
+        self.screen.clear();
+        self.open.set(None);
+        self.scanning.set(false);
+        self.pair.set(PairUi::None);
+    }
+
+    /// Asks a board that just appeared who it is and how it is set up.
+    fn greet(&self) {
+        send(Command::Hello);
+        send(Command::Status);
+        send(Command::Watch(true));
+        send(Command::Can(CanUpdate::default()));
+        send(Command::Wifi(WifiUpdate::default()));
+        send(Command::Link(LinkUpdate::default()));
+    }
+
+    /// Sends a change and waits until `done`, or for the board's complaint.
+    pub(crate) async fn change(
+        self,
+        cmd: Command,
+        done: impl Fn(&Ui) -> bool,
+    ) -> Result<(), String> {
+        self.error.set(String::new());
+        send(cmd);
+        // 5 s: the board writes to flash, and may be busy with the BMS.
+        for _ in 0..100 {
+            if done(&self) {
+                return Ok(());
+            }
+            let e = self.error.get_untracked();
+            if !e.is_empty() {
+                // Shown where the change was made instead.
+                self.error.set(String::new());
+                return Err(e);
+            }
+            tick().await;
+        }
+        Err("The board didn't answer. Check the connection and try again.".into())
+    }
+
+    /// Changes the board's pins, and waits for its restart if it needs one.
+    pub(crate) async fn change_pins(self, update: PinsUpdate) -> Result<(), String> {
+        let now = self
+            .pins
+            .get_untracked()
+            .ok_or("The board didn't say which pins it uses.")?;
+        let want = update.apply(now.pins);
+        if want == now.pins {
+            return Ok(());
+        }
+        let has = move |ui: &Ui| ui.pins.get_untracked().is_some_and(|p| p.pins == want);
+        self.change(Command::Pins(update), has).await?;
+        if self.pins.get_untracked().is_some_and(|p| p.restart) {
+            self.after_restart().await?;
+        }
+        Ok(())
+    }
+
+    /// Waits for the board while it restarts, and connects again.
+    pub(crate) async fn after_restart(self) -> Result<(), String> {
+        self.restarting.set(true);
+        self.data.set(None);
+        // Until it says HELLO again.
+        self.conn.set(Conn::Connecting);
+        TimeoutFuture::new(2500).await;
+        for _ in 0..20 {
+            match self.conn.get_untracked() {
+                Conn::Connected { .. } => break,
+                // The port never closed: the ESP32-C3 can come back on it.
+                Conn::Connecting => {
+                    self.greet();
+                    TimeoutFuture::new(1500).await;
+                    if self.conn.get_untracked() == Conn::Connecting {
+                        self.conn.set(Conn::Silent);
+                    }
+                }
+                Conn::Disconnected | Conn::Silent => {
+                    let _ = self.connect(true).await;
+                    if !matches!(self.conn.get_untracked(), Conn::Connected { .. }) {
+                        TimeoutFuture::new(1000).await;
+                    }
+                }
+            }
+        }
+        self.restarting.set(false);
+        self.error.set(String::new());
+        if matches!(self.conn.get_untracked(), Conn::Connected { .. }) {
+            return Ok(());
+        }
+        self.forget_board();
+        // The panel that asked is gone with the board, so say it on the page.
+        const GONE: &str =
+            "The board didn't come back after restarting. Unplug it, plug it in again and connect.";
+        self.error.set(GONE.into());
+        Err(GONE.into())
     }
 
     pub(crate) async fn connect(self, reuse: bool) -> Result<(), String> {
@@ -192,15 +345,10 @@ impl Ui {
         let on_close = Closure::<dyn FnMut()>::new(move || {
             BOARD.with(|b| b.borrow_mut().take());
             ui.conn.set(Conn::Disconnected);
-            ui.status.set(None);
-            ui.data.set(None);
-            ui.can.set(None);
-            ui.wifi.set(None);
-            ui.link.set(None);
-            ui.hid.set(None);
-            ui.relay.set(None);
-            ui.screen.clear();
-            ui.scanning.set(false);
+            // Restarting, it is back in a moment, with the same settings.
+            if !ui.restarting.get_untracked() {
+                ui.forget_board();
+            }
         });
         let board = make_link(
             self.onboard.get_untracked(),
@@ -230,12 +378,7 @@ impl Ui {
             }
         }
         BOARD.with(|b| *b.borrow_mut() = Some(board));
-        send(Command::Hello);
-        send(Command::Status);
-        send(Command::Watch(true));
-        send(Command::Can(CanUpdate::default()));
-        send(Command::Wifi(WifiUpdate::default()));
-        send(Command::Link(LinkUpdate::default()));
+        self.greet();
         TimeoutFuture::new(1500).await;
         if self.conn.get_untracked() == Conn::Connecting {
             self.conn.set(Conn::Silent);

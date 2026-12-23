@@ -61,6 +61,7 @@ dependencies = [
  "bms-core",
  "bms-display",
  "bms-uart",
+ "board-pins",
  "defmt",
  "heapless",
  "hid-power",
@@ -123,6 +124,13 @@ dependencies = [
  "bms-jbd",
  "defmt",
  "heapless",
+]
+
+[[package]]
+name = "board-pins"
+version = "0.1.0"
+dependencies = [
+ "defmt",
 ]
 
 [[package]]
@@ -362,6 +370,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "board-pins",
  "flate2",
  "onboard-web",
 ]

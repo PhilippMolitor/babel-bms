@@ -1,5 +1,5 @@
-//! Restarting into the ROM's download mode, for firmware updates from the
-//! setup app (esptool over Web Serial).
+//! Restarts: with new settings, and into the ROM's download mode for
+//! firmware updates from the setup app (esptool over Web Serial).
 //!
 //! The ROM serves download mode on the built-in USB-Serial-JTAG port. On
 //! the ESP32-S3 this firmware has switched the USB PHY to the USB-OTG
@@ -8,7 +8,22 @@
 //! the next boot, as Arduino-ESP32 and TinyUSB do for their "reset into
 //! bootloader". The ESP32-C3 never leaves USB-Serial-JTAG.
 
+use embassy_time::Timer;
 use esp_hal::peripherals::LPWR;
+
+/// Restarts to apply a setting read only at start-up. The setup app
+/// reconnects by itself.
+pub async fn restart_for_settings() -> ! {
+    // Over WiFi the browser waits for the board on its hotspot.
+    if crate::wifi::on()
+        && let Some(s) = crate::storage::STORAGE.lock().await.as_mut()
+    {
+        s.arm_hotspot();
+    }
+    // Let the reply reach the app.
+    Timer::after_millis(500).await;
+    esp_hal::system::software_reset()
+}
 
 pub fn restart_into_download_mode() -> ! {
     #[cfg(feature = "esp32s3")]

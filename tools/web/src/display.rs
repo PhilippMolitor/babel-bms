@@ -1,22 +1,50 @@
-//! The display tab: which display is connected and how it sits, and its
-//! layout (`editor.rs`).
+//! The display: which one is connected, its pins, how it sits, and its layout
+//! (`editor.rs`).
 
-use bms_console::DisplayUpdate;
+use bms_console::{DisplayState, DisplayUpdate};
 use bms_display::panel::{PANELS, Panel, PanelSettings};
+use board_pins::{Feature, Wiring};
 use leptos::prelude::*;
 
 use crate::editor::Editor;
+use crate::pinmap::Draft;
 use crate::screen::state_text;
+use crate::setup::{Actions, Ctx, Info, RESTARTS, Slots, pin_list};
 use crate::state::Ui;
-use crate::view::icon;
+use crate::view::{Tone, icon};
+
+/// How a display is usually wired: LCDs have only SPI, OLEDs mostly come
+/// with I²C.
+pub(crate) fn wiring_for(panel: Option<&Panel>, saved: Option<Wiring>) -> Wiring {
+    match panel {
+        Some(p) if p.color => Wiring::Spi,
+        Some(_) => saved.unwrap_or(Wiring::I2c),
+        None => saved.unwrap_or(Wiring::Spi),
+    }
+}
+
+pub(crate) fn display_info(ui: Ui) -> Info {
+    if pin_list(ui, Feature::Display).is_none() {
+        return Info::Off("A small OLED or color LCD that shows your pack. 2 to 6 pins.".into());
+    }
+    let Some(panel) = ui.screen.panel() else {
+        return Info::On(Tone::Warn, "Choose which display it is".into());
+    };
+    let state = ui.screen.status.with(|s| s.as_ref().map(|s| s.state));
+    let (tone, title, _) = state_text(state.unwrap_or(DisplayState::Off));
+    Info::On(tone, format!("{title} · {}", panel.name))
+}
 
 #[component]
-pub(crate) fn DisplayPanel(ui: Ui) -> impl IntoView {
+pub(crate) fn DisplayForm(ctx: Ctx) -> impl IntoView {
+    let ui = ctx.ui;
     let screen = ui.screen;
     let panel = Memo::new(move |_| screen.panel());
-    let ready = Memo::new(move |_| screen.layout.with(Option::is_some));
+    let on = Memo::new(move |_| pin_list(ui, Feature::Display).is_some());
+    let read = Memo::new(move |_| screen.layout.with(Option::is_some));
     let state = move || {
-        screen.status.with(|s| s.as_ref().map(|s| s.state)).map(|s| {
+        let state = screen.status.with(|s| s.as_ref().map(|s| s.state));
+        state.filter(|_| on.get() && panel.get().is_some()).map(|s| {
             let (tone, title, detail) = state_text(s);
             view! {
                 <div class="row">
@@ -37,48 +65,73 @@ pub(crate) fn DisplayPanel(ui: Ui) -> impl IntoView {
             })
             .collect_view()
     };
+    let pins = move || ui.pins.get_untracked().map(|p| p.pins).unwrap_or_default();
+    let wiring = Memo::new(move |_| ctx.draft.get().map(|d| d.wiring));
+    let wire = move |w: Wiring| {
+        if wiring.get_untracked() != Some(w) {
+            ctx.draft.set(Some(Draft::new(w, ctx.board, &pins())));
+        }
+    };
+    let segment = move |w: Wiring, label: &'static str| {
+        view! {
+            <button type="button" class="segment" aria-pressed=move || (wiring.get() == Some(w)).to_string()
+                on:click=move |_| wire(w)>{label}</button>
+        }
+    };
     view! {
-        <section class="section">
-            <div class="section-head">
-                <h2>"Display"</h2>
-                <p>"A small screen on the board that shows your pack: a color LCD on SPI, or an OLED on I²C or SPI. Changes here apply at once."</p>
-            </div>
-            <div class="section-body">
-                {state}
-                <label class="field">
-                    <span>"Connected display"</span>
-                    <select on:change=move |ev| {
-                        let chosen = Panel::find(&event_target_value(&ev));
-                        screen.set_panel(DisplayUpdate { panel: Some(chosen), ..DisplayUpdate::default() });
-                    }>
-                        <option value="" selected=move || panel.get().is_none()>"None"</option>
-                        <optgroup label="Color LCD">{options(true)}</optgroup>
-                        <optgroup label="Monochrome OLED">{options(false)}</optgroup>
-                    </select>
-                </label>
-                {move || panel.get().map(|p| view! { <PanelFields ui=ui panel=p /> })}
-            </div>
-        </section>
-        <Show when=move || panel.get().is_some()>
-            <section class="section stacked">
-                <div class="section-head">
-                    <h2>"Layout"</h2>
-                    <p>"This is what the display shows, pixel by pixel. Move the blocks around, and pick one to change it."</p>
+        {state}
+        <label class="field">
+            <span>"Your display"</span>
+            <select disabled=move || ctx.saving() on:change=move |ev| {
+                let Some(chosen) = Panel::find(&event_target_value(&ev)) else {
+                    return;
+                };
+                screen.set_panel(DisplayUpdate { panel: Some(Some(chosen)), ..DisplayUpdate::default() });
+                wire(wiring_for(Some(chosen), pins().get(Feature::Display).map(|w| w.wiring())));
+            }>
+                <option value="" disabled=true selected=move || panel.get().is_none()>"Choose yours"</option>
+                <optgroup label="Color LCD">{options(true)}</optgroup>
+                <optgroup label="Monochrome OLED">{options(false)}</optgroup>
+            </select>
+        </label>
+        {move || panel.get().map(|p| view! {
+            {(!p.color).then(|| view! {
+                <h3>"Connection"</h3>
+                <p class="hint">"Four pins on the module: I²C. Six or more: SPI."</p>
+                <div class="segmented" role="group" aria-label="Display connection">
+                    {segment(Wiring::I2c, "I²C")}
+                    {segment(Wiring::Spi, "SPI")}
                 </div>
-                <div class="section-body">
-                    <Show
-                        when=move || ready.get()
-                        fallback=|| view! {
-                            <div class="skeleton" aria-label="Reading the layout">
-                                <i style="width:100%;height:12rem"></i><i style="width:40%"></i>
-                            </div>
-                        }
-                    >
-                        <Editor ui=ui />
-                    </Show>
-                </div>
-            </section>
-        </Show>
+            })}
+            <Slots ctx=ctx />
+        })}
+        <Actions
+            ctx=ctx
+            on=on
+            ready=Signal::derive(move || panel.get().is_some() && ctx.pins_ready())
+            save=move |()| ctx.run_open(ctx.save_pins())
+            off=move |()| ctx.turn_off(Feature::Display)
+            note=Signal::derive(move || if ctx.pins_changed() || !on.get() { RESTARTS } else { "" })
+        />
+        {move || panel.get().map(|p| view! {
+            <h3>"Picture"</h3>
+            <p class="hint">"Changes here and in the layout show on the display at once."</p>
+            <PanelFields ui=ui panel=p />
+            <h3>"Layout"</h3>
+            <p class="hint">"This is what the display shows, pixel by pixel. Move the blocks around, and pick one to change it."</p>
+            <div class="osd-box">
+                <Show
+                    when=move || read.get()
+                    fallback=|| view! {
+                        <div class="skeleton" aria-label="Reading the layout">
+                            <i style="width:100%;height:12rem"></i><i style="width:40%"></i>
+                        </div>
+                    }
+                >
+                    <Editor ui=ui />
+                </Show>
+            </div>
+        })}
     }
 }
 
@@ -224,5 +277,22 @@ fn PanelFields(ui: Ui, panel: &'static Panel) -> impl IntoView {
                 </label>
             })}
         </details>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wires_a_display_the_way_it_is_sold() {
+        let lcd = Panel::find("st7789-284x76");
+        let oled = Panel::find("ssd1306-128x64");
+        assert!(lcd.is_some() && oled.is_some());
+        // An LCD has no I²C, also when the last display did.
+        assert_eq!(wiring_for(lcd, Some(Wiring::I2c)), Wiring::Spi);
+        assert_eq!(wiring_for(oled, None), Wiring::I2c);
+        assert_eq!(wiring_for(oled, Some(Wiring::Spi)), Wiring::Spi);
+        assert_eq!(wiring_for(None, Some(Wiring::I2c)), Wiring::I2c);
     }
 }

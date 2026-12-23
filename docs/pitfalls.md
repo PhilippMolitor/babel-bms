@@ -20,6 +20,7 @@ Mistakes made once, so they aren't made twice. Add one when something cost time.
 - **USB-Serial-JTAG has no DTR to tell whether anyone listens.** With no host reading, a write waits forever. The C3 console gives each line 100 ms, then stops the `DATA` and log streams until the app asks again.
 - **TrouBLE 0.7 is built on embassy-sync 0.8, the firmware on 0.9.** A mutex type for TrouBLE (its attribute table) must come from `trouble_host::__export::embassy_sync`, or the trait bounds don't match.
 - **The ESP32-C3 has no atomic read-modify-write** (`riscv32imc`, no A extension): `fetch_add`, `swap` and `compare_exchange` don't exist on its atomics. Use `load`/`store`, or a critical section.
+- **A new default changes boards that never saved that setting.** Records are only written when something is changed, so a missing record means "the default", and switching a default to off would have switched the feature off on boards in use. When a default changes, write the old one down for boards that are already set up (`keep_earlier_defaults` in `firmware/esp32/src/storage.rs`).
 
 ## Computer (USB HID)
 

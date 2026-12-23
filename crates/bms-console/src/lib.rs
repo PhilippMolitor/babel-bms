@@ -12,11 +12,11 @@
 //!
 //! | Line | Does |
 //! |---|---|
-//! | `HELLO` | → `HELLO version=.. link=ble\|uart board=esp32s3-supermini logs=1 hid=1 relay=1 display=1` (`link`: the link in use; `logs=1`: it knows `LOG`; `hid=0`: no USB battery, no `HID`; `relay=1`: it knows `RELAY`; `display=1`: it knows `DISP`, `LAYOUT` and `BLOCK`) |
+//! | `HELLO` | → `HELLO version=.. link=ble\|uart board=esp32s3-supermini logs=1 hid=1 relay=1 pins=1 display=1` (`link`: the link in use; `logs=1`: it knows `LOG`; `hid=0`: no USB battery, no `HID`; `relay=1`: it knows `RELAY`; `pins=1`: it knows `PINS`; `display=1`: it knows `DISP`, `LAYOUT` and `BLOCK`) |
 //! | `STATUS` | → `STATUS ..` (also sent on every change) |
 //! | `SCAN secs=8` | scan for BMSes: one `DEV ..` per BMS, then `SCAN count=N` |
 //! | `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456` | connect, unlock, read once; on success save → `PAIR ok=1 ..` or `PAIR ok=0 reason=..` |
-//! | `FORGET` | drop the pairing and stop pairing automatically until the next `PAIR` or reboot |
+//! | `FORGET` | drop the pairing; the board stays unpaired until the next `PAIR` |
 //! | `WATCH on=1` | send `DATA ..` lines with every reading (`on=0` stops) |
 //! | `LOG on=1` | send the firmware log: the lines kept, then each new one, as `LOG t=<ms since start> lvl=info\|warn\|error msg=..` (`on=0` stops) |
 //! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
@@ -26,6 +26,8 @@
 //! | `LINK via=uart proto=daly` | change and save either; takes effect at once → `LINK ..` (also sent to every link) |
 //! | `HID` | → `HID on=0\|1 when=always\|low\|never warn=20 shut=5 active=0\|1`: the battery the computer sees (`active`: shown since start-up; `on` applies at the next one) |
 //! | `HID on=1 when=low warn=20 shut=5` | change and save any of those; `when` and the levels apply at once, `on` restarts the board → `HID ..` |
+//! | `PINS` | → `PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 light=1 restart=0`: the GPIOs each feature uses; `off`: none, and the feature is off. CAN and UART: TX,RX. Display: `spi:` clock,data,DC,CS,reset,backlight or `i2c:` SDA,SCL,reset, with `-` for an optional wire left out. `light`: the light on the board. The pins of each board are in `crates/board-pins` |
+//! | `PINS can=4,5 log=off light=0` | change and save any of those → `PINS ..`, or `ERR` for a pin used twice or one the board can't spare. `restart=1`: the board restarts right after to use them. `can=off` also switches CAN off (`CAN on=0`), `uart=off` the link to Bluetooth |
 //! | `RELAY` | → `RELAY on=0\|1 name=.. custom=0\|1 pin=none\|bms\|own adv=0\|1 app=0\|1`: the Bluetooth passthrough for phone apps: its name, whether the name was set, where a JBD app's PIN comes from, whether it advertises now and whether an app is connected |
 //! | `RELAY on=1 name=Pack pin=123456` | change and save any of those (empty `name` = default, empty `pin` = the BMS's own); applies at once → `RELAY ..` |
 //! | `DISP` | → `DISP panel=none\|st7789-284x76 rot=1 bright=80 inv=auto\|0\|1 bgr=auto\|0\|1 mirror=0 offset=auto\|<x>,<y> mhz=0 addr=3c bl-low=0 state=off\|no-pins\|running\|failed`: the display (`crates/bms-display`, `panel.rs` lists the panels): quarter turns, brightness in percent, what differs from the usual module (`auto`, `mhz=0`: as usual), the I²C address, whether the backlight is on while its pin is low |
@@ -47,6 +49,7 @@
 
 pub use bms_ble::relay::{Name as RelayName, PinSource, RelayPin, RelaySettings};
 pub use bms_uart::{LinkSettings, Protocol as UartProtocol};
+pub use board_pins::{Pins, PinsUpdate};
 use heapless::String;
 pub use hid_power::{OnBattery, Settings as HidSettings};
 pub use onboard_web::wifi::{Name as WifiName, Pass as WifiPass};
@@ -91,7 +94,8 @@ pub use display::{
 pub use line_reader::LineReader;
 pub use log::{Level, LogLine, LogRing, MsgWriter};
 pub use reply::{
-    CanBus, CanStatus, HidStatus, LinkState, PairError, RelayStatus, Reply, Status, WifiStatus,
+    CanBus, CanStatus, HidStatus, LinkState, PairError, PinsStatus, RelayStatus, Reply, Status,
+    WifiStatus,
 };
 
 #[cfg(test)]
@@ -321,7 +325,7 @@ mod tests {
         .apply(&saved);
         assert_eq!(changed.pin, "654321");
         assert_eq!(changed.name, saved.name);
-        assert!(changed.enabled);
+        assert_eq!(changed.enabled, saved.enabled);
         roundtrip_reply(Reply::Relay(RelayStatus {
             enabled: true,
             name: "BabelBMS 1A2B".try_into().unwrap(),
@@ -330,6 +334,41 @@ mod tests {
             advertising: true,
             app: false,
         }));
+    }
+
+    #[test]
+    fn pins() {
+        use board_pins::{BOARDS, Feature, Wires, Wiring};
+        roundtrip_cmd(Command::Pins(PinsUpdate::default()));
+        roundtrip_cmd(Command::Pins(PinsUpdate::off(Feature::Can)));
+        roundtrip_cmd(Command::Pins(PinsUpdate::light(true)));
+        for board in BOARDS {
+            for wiring in [
+                Wiring::Can,
+                Wiring::Uart,
+                Wiring::Spi,
+                Wiring::I2c,
+                Wiring::Log,
+            ] {
+                let wires = Wires::new(wiring, wiring.suggest(board, &Pins::default())).unwrap();
+                roundtrip_cmd(Command::Pins(PinsUpdate::assign(wires)));
+                for restart in [false, true] {
+                    roundtrip_reply(Reply::Pins(PinsStatus {
+                        pins: Pins::default().with(wires),
+                        restart,
+                    }));
+                }
+            }
+        }
+        assert_eq!(Command::parse("PINS can=4"), Err(Error::BadArgument));
+        assert_eq!(Command::parse("PINS light=x"), Err(Error::BadArgument));
+        // What the documentation shows.
+        assert!(matches!(
+            Reply::parse(
+                "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 light=1 restart=0"
+            ),
+            Some(Reply::Pins(_))
+        ));
     }
 
     #[test]
@@ -375,6 +414,8 @@ mod tests {
                 hid: true,
                 relay: false,
                 display: false,
+                // Nor `pins=`: they were fixed.
+                pins: false,
             })
         );
     }
@@ -389,6 +430,7 @@ mod tests {
             hid: true,
             relay: false,
             display: false,
+            pins: false,
         });
         roundtrip_reply(Reply::Hello {
             version: Name::try_from("v0.4.0").unwrap(),
@@ -398,6 +440,7 @@ mod tests {
             hid: false,
             relay: true,
             display: true,
+            pins: true,
         });
         roundtrip_reply(Reply::Log(LogLine {
             ms: 123_456,

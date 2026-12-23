@@ -9,6 +9,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | Path | What | Builds on |
 | --- | --- | --- |
 | `crates/bms-core` | The generic battery state everything shares | `no_std`, host-tested |
+| `crates/board-pins` | Every board's pins and what each can do, which feature uses which pin (`Pins`, saved in flash and sent as `PINS`), conflict checks and suggestions. Shared by the firmware and the setup app | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly, register parsing, and the PIN handshake from both sides (unlocking a module, answering an app) | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
 | `crates/bms-daly` | Daly BLE (Modbus style) frames, D2 and 0x81 variants; the older `A5` UART protocol (`a5`) | `no_std`, host-tested (BLE on real captures, `A5` on frames built from the documented layout) |
@@ -47,7 +48,7 @@ The ESP32-S3 and ESP32-C3 have a USB download mode in ROM, so no programmer is n
 
 The setup app shows the firmware log in its Log tab under "Device log", over USB and over WiFi (the tab's "Messages" view lists the raw protocol lines and the installer's output): the board keeps its latest 40 lines and streams new ones to every link that sent `LOG on=1` (`firmware/esp32/src/log.rs`). Log with `crate::log::{info, warn, error}`, which take `core::fmt` arguments and also write to defmt. `defmt::debug!` stays on UART only, so command echoes with PINs never reach a page.
 
-The full defmt log, debug lines included, goes to UART0 on GPIO43 (GPIO21 on the ESP32-C3) at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board: its port marked UART carries the logs, the port marked USB the battery and setup port.
+The full defmt log, debug lines included, goes out on a UART pin once **Debug log on a pin** is set up in the setup app (suggested: GPIO43, GPIO21 on the ESP32-C3), at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board, on GPIO43: with that pin its port marked UART carries the logs, the port marked USB the battery and setup port.
 
 ## Boards
 
@@ -57,15 +58,21 @@ The full defmt log, debug lines included, goes to UART0 on GPIO43 (GPIO21 on the
 | ESP32-S3-DevKitC-1 v1.1 | `esp32s3-devkitc` | ESP32-S3 | 8 MB or more | WS2812, GPIO38 |
 | ESP32-C3 SuperMini | `esp32c3-supermini` | ESP32-C3 | 4 MB | blue, GPIO8 |
 
-Each board is a Cargo feature of the firmware (`board-supermini`, `board-devkitc`, `board-c3-supermini`) that also picks its chip (`esp32s3`, `esp32c3`); `firmware/esp32/src/board.rs` sets its name and LED and BOOT pins, and xtask builds it for the chip's Rust target (`xtensa-esp32s3-none-elf`, `riscv32imc-unknown-none-elf`). CAN and the BMS UART are wired the same everywhere.
+Each board is a Cargo feature of the firmware (`board-supermini`, `board-devkitc`, `board-c3-supermini`) that also picks its chip (`esp32s3`, `esp32c3`); `firmware/esp32/src/board.rs` picks its pin table from `crates/board-pins` (name, pads, LED), and xtask builds it for the chip's Rust target (`xtensa-esp32s3-none-elf`, `riscv32imc-unknown-none-elf`). A new board also needs a pin table there; an xtask test checks that each one has it.
 
 The ESP32-C3 has no USB device controller, so it has no HID battery. Its setup console runs on the chip's USB-Serial-JTAG port, the same USB ID (303A:1001) its ROM download mode uses: the setup app asks a port with that ID `HELLO` and treats one that doesn't answer as download mode. `HELLO` says `hid=0`, so the app hides the battery settings. Before it writes an image, the app checks that the chip esptool finds matches the chip in the image's header. The firmware reports its board in `HELLO`, and the setup app picks that board's image. All use the 4 MB flash layout, so a bigger chip leaves the rest unused. The DevKitC-1 v1.0 had its LED on GPIO48: with the DevKitC-1 image it stays dark, the rest works.
 
 ## How pairing works
 
-With no saved BMS, the board scans for about 8 seconds, then tries the BMSes it recognised (JBD, JK, Daly, ANT), closest first, ignoring anything weaker than -85 dBm. The first one that answers with valid data is saved. Password-protected JBD modules are tried with the PIN saved from the setup app, else the factory PINs `123456`, `123123` and `000000`. JK, Daly and ANT need no PIN to read.
+Pairing is always started by hand. With no saved BMS the board does nothing over Bluetooth. `SCAN` lists the BMSes it recognises nearby (JBD, JK, Daly, ANT); `PAIR` connects to the one picked in the setup app and saves it once it answers with valid data. Password-protected JBD modules are tried with the PIN saved from the setup app, else the factory PINs `123456`, `123123` and `000000`. JK, Daly and ANT need no PIN to read.
 
 JK support covers the JK02 protocol: firmware 10.x (24S layout) and 11.x or newer (32S layout). The old JK04 active balancers are not supported.
+
+## Features and pins
+
+Every feature is off on a new board. `PINS` (`crates/board-pins`, `firmware/esp32/src/pins.rs`) says which pins CAN, the wired UART and the debug log use; a feature without pins doesn't run. The board checks each change (no pin twice, none the board needs itself), saves it, and restarts by itself when a running driver would have to move: esp-hal gives each pin away once, at start. Changes that need no restart, such as switching a feature off, apply at once.
+
+A board that was set up before pins could be chosen has no pin record. At its first start the firmware writes one from what it finds: CAN and UART on their old pins if they were in use, and the computer battery and phone app link as they were, if any setting was ever saved (`firmware/esp32/src/storage.rs`). An erased board gets everything off.
 
 ## VESC CAN
 
@@ -89,7 +96,7 @@ The hotspot is open by default. The setup app can rename it and set a WPA2 passw
 
 ## Setup protocol
 
-The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `CAN on=1 id=10 kbps=500 hz=10`, `WIFI name=Garage%20pack pass=secret123`, `BOOTLOADER`.
+The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 id=10 kbps=500 hz=10`, `WIFI name=Garage%20pack pass=secret123`, `BOOTLOADER`.
 
 ## Releases
 

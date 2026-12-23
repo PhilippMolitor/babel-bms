@@ -1,8 +1,8 @@
 //! The flash: settings, the quick-reset counter, and the partitions the
 //! on-board web UI reads (`web`) and updates write (the other app slot).
 //!
-//! Settings (the paired BMS, the CAN, hotspot, link, battery, Bluetooth
-//! passthrough and display settings) live in the `nvs` data
+//! Settings (the paired BMS, the pins, the CAN, hotspot, link, battery,
+//! Bluetooth passthrough and display settings) live in the `nvs` data
 //! partition (`partitions.csv`: 64 KiB at the end of flash), one 4 KiB sector
 //! each, in our own format rather than ESP-IDF's NVS. Updates over USB write
 //! from offset 0 up to the end of the `web` partition, and updates over WiFi
@@ -13,9 +13,11 @@
 use crate::log::{info, warn};
 use bms_ble::Pairing;
 use bms_ble::relay::RelaySettings;
+use bms_console::Pins;
 use bms_display::Layout as DisplayLayout;
 use bms_display::panel::PanelSettings;
 use bms_uart::LinkSettings;
+use board_pins::{Board, Earlier};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use esp_bootloader_esp_idf::ota::OtaImageState;
@@ -63,6 +65,8 @@ enum Record {
     Hid = 5,
     /// The Bluetooth passthrough for phone apps (`bms_ble::relay`).
     Relay = 6,
+    /// Which feature uses which pins (`board_pins::Pins`).
+    Pins = 7,
     /// Which display is connected (`bms_display::panel`).
     Panel = 8,
     /// What the display shows (`bms_display::Layout`).
@@ -299,10 +303,88 @@ impl Storage {
         }
     }
 
+    /// The pins, for this start-up. The first start with firmware that has
+    /// them decides whether the board is new (every feature off) or was set
+    /// up before features became opt-in (it keeps what it did), and saves it.
+    pub fn load_pins(&mut self, board: &Board) -> Pins {
+        // Unreadable flash: every feature off, and nothing overwritten.
+        let Some(record) = self.read::<{ Pins::LEN }>(Record::Pins) else {
+            return Pins::default();
+        };
+        if let Some(pins) = Pins::from_bytes(&record) {
+            return pins;
+        }
+        if Pins::is_record(&record) {
+            warn!("the saved pins are damaged: every feature is off");
+            return Pins::default();
+        }
+        let earlier = self.earlier();
+        info!(
+            "first start with pin settings: {}",
+            match earlier {
+                Some(_) => "keeping what this board did",
+                None => "new board, every feature off",
+            }
+        );
+        if earlier.is_some() {
+            self.keep_earlier_defaults();
+        }
+        let pins = Pins::first_start(board, earlier);
+        // Last: cut off before this, the next start does it all again.
+        self.save_pins(&pins);
+        pins
+    }
+
+    /// What earlier firmware had switched on; `None` when it saved nothing.
+    fn earlier(&mut self) -> Option<Earlier> {
+        let can = self.saved_can();
+        let link = self.saved_link();
+        #[cfg(feature = "esp32s3")]
+        let hid = self.saved_hid().is_some();
+        #[cfg(not(feature = "esp32s3"))]
+        let hid = false;
+        let any = can.is_some()
+            || link.is_some()
+            || hid
+            || self.load_pairing().is_some()
+            || self.saved_relay().is_some()
+            || self.saved_wifi().is_some();
+        any.then_some(Earlier {
+            can: can.is_some_and(|c| c.enabled),
+            uart: link.is_some_and(|l| l.wired),
+        })
+    }
+
+    /// The battery and the passthrough were on unless switched off. Saves
+    /// that for a board that never saved either.
+    fn keep_earlier_defaults(&mut self) {
+        #[cfg(feature = "esp32s3")]
+        if self.saved_hid().is_none() {
+            self.save_hid(&HidSettings::EARLIER_DEFAULT);
+        }
+        if self.saved_relay().is_none() {
+            self.save_relay(&RelaySettings::earlier_default());
+        }
+    }
+
+    pub fn save_pins(&mut self, p: &Pins) -> bool {
+        let bytes = p.to_bytes();
+        if self.read(Record::Pins) == Some(bytes) {
+            return true;
+        }
+        let ok = self.write(Record::Pins, &bytes);
+        if ok {
+            info!("pins saved");
+        }
+        ok
+    }
+
+    fn saved_wifi(&mut self) -> Option<WifiSettings> {
+        WifiSettings::from_bytes(&self.read::<{ WifiSettings::LEN }>(Record::Wifi)?)
+    }
+
     pub fn load_wifi(&mut self) -> WifiSettings {
-        self.read::<{ WifiSettings::LEN }>(Record::Wifi)
-            .and_then(|b| WifiSettings::from_bytes(&b))
-            .unwrap_or_default()
+        self.saved_wifi().unwrap_or_default()
     }
 
     pub fn save_wifi(&mut self, s: &WifiSettings) -> bool {
@@ -316,10 +398,12 @@ impl Storage {
         ok
     }
 
+    fn saved_link(&mut self) -> Option<LinkSettings> {
+        LinkSettings::from_bytes(&self.read::<{ LinkSettings::LEN }>(Record::Link)?)
+    }
+
     pub fn load_link(&mut self) -> LinkSettings {
-        self.read::<{ LinkSettings::LEN }>(Record::Link)
-            .and_then(|b| LinkSettings::from_bytes(&b))
-            .unwrap_or_default()
+        self.saved_link().unwrap_or_default()
     }
 
     pub fn save_link(&mut self, s: &LinkSettings) -> bool {
@@ -334,10 +418,13 @@ impl Storage {
     }
 
     #[cfg(feature = "esp32s3")]
+    fn saved_hid(&mut self) -> Option<HidSettings> {
+        HidSettings::from_bytes(&self.read::<{ HidSettings::LEN }>(Record::Hid)?)
+    }
+
+    #[cfg(feature = "esp32s3")]
     pub fn load_hid(&mut self) -> HidSettings {
-        self.read::<{ HidSettings::LEN }>(Record::Hid)
-            .and_then(|b| HidSettings::from_bytes(&b))
-            .unwrap_or_default()
+        self.saved_hid().unwrap_or_default()
     }
 
     #[cfg(feature = "esp32s3")]
@@ -352,10 +439,12 @@ impl Storage {
         ok
     }
 
+    fn saved_relay(&mut self) -> Option<RelaySettings> {
+        RelaySettings::from_bytes(&self.read::<{ RelaySettings::LEN }>(Record::Relay)?)
+    }
+
     pub fn load_relay(&mut self) -> RelaySettings {
-        self.read::<{ RelaySettings::LEN }>(Record::Relay)
-            .and_then(|b| RelaySettings::from_bytes(&b))
-            .unwrap_or_default()
+        self.saved_relay().unwrap_or_default()
     }
 
     pub fn save_relay(&mut self, s: &RelaySettings) -> bool {
@@ -410,10 +499,12 @@ impl Storage {
         ok
     }
 
+    fn saved_can(&mut self) -> Option<CanSettings> {
+        CanSettings::from_bytes(&self.read::<{ CanSettings::LEN }>(Record::Can)?)
+    }
+
     pub fn load_can(&mut self) -> CanSettings {
-        self.read::<{ CanSettings::LEN }>(Record::Can)
-            .and_then(|b| CanSettings::from_bytes(&b))
-            .unwrap_or_default()
+        self.saved_can().unwrap_or_default()
     }
 
     pub fn save_can(&mut self, s: &CanSettings) {

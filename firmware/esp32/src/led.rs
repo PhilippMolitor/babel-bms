@@ -5,10 +5,10 @@
 //!
 //! | LED | Meaning |
 //! |---|---|
-//! | blue, fast blink | looking for a BMS to pair with |
+//! | blue, fast blink | scanning or pairing for the setup app |
 //! | yellow, slow blink | paired, connecting to the BMS |
 //! | green | connected, data flowing |
-//! | short white flash every 3 s | idle (no BMS found yet, or forgotten) |
+//! | short white flash every 3 s | no BMS set up |
 //! | red | the BMS is password protected and no PIN worked |
 //!
 //! While the WiFi hotspot is on, each pattern starts with a short cyan
@@ -19,13 +19,18 @@
 //! steadily in colour, so there "locked" is three quick flashes and a pause,
 //! and a firmware update over WiFi is a fast flicker.
 //!
+//! The light can be switched off in the setup app (`pins.rs`), which frees
+//! its pin.
+//!
 //! Holding the BOOT button (GPIO0; GPIO9 on the ESP32-C3) for 3 s forgets
-//! the paired BMS and looks for a new one.
+//! the paired BMS. Pairing with another one takes the setup app.
 
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::log::info;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::gpio::{AnyPin, Input, InputConfig, Pull};
 
 #[derive(Clone, Copy, PartialEq, Eq, defmt::Format)]
@@ -39,11 +44,21 @@ pub enum Status {
 }
 
 static STATUS: AtomicU8 = AtomicU8::new(Status::Idle as u8);
+/// Switched on in the setup app.
+static ON: AtomicBool = AtomicBool::new(true);
+/// Raised when [`ON`] changes, to go dark at once.
+static SWITCHED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static UPDATING: AtomicBool = AtomicBool::new(false);
 
 /// A firmware update over WiFi is being written.
 pub fn set_updating(on: bool) {
     UPDATING.store(on, Ordering::Relaxed);
+}
+
+/// Switches the light on or off.
+pub fn set_on(on: bool) {
+    ON.store(on, Ordering::Relaxed);
+    SWITCHED.signal(());
 }
 
 pub fn set(status: Status) {
@@ -108,6 +123,11 @@ const UPDATING_STEPS: Steps = if RGB {
 /// Shows the status patterns on `show` forever.
 async fn run(mut show: impl FnMut(Rgb)) {
     loop {
+        if !ON.load(Ordering::Relaxed) {
+            show(OFF);
+            SWITCHED.wait().await;
+            continue;
+        }
         if UPDATING.load(Ordering::Relaxed) {
             for &(c, ms) in UPDATING_STEPS {
                 show(c);
@@ -123,7 +143,12 @@ async fn run(mut show: impl FnMut(Rgb)) {
         }
         for &(c, ms) in steps(get()) {
             show(c);
-            Timer::after_millis(ms).await;
+            if with_timeout(Duration::from_millis(ms), SWITCHED.wait())
+                .await
+                .is_ok()
+            {
+                break;
+            }
         }
     }
 }
@@ -193,19 +218,19 @@ pub async fn led_task(pin: AnyPin<'static>) {
 const FORGET_HOLD: Duration = Duration::from_secs(3);
 
 /// Watches the BOOT button; a long press asks the BLE task to forget the
-/// pairing and pair with the nearest BMS again.
+/// pairing.
 #[embassy_executor::task]
 pub async fn button_task(pin: AnyPin<'static>) {
     let mut button = Input::new(pin, InputConfig::default().with_pull(Pull::Up));
     loop {
         button.wait_for_falling_edge().await;
         let pressed = Instant::now();
-        let held = embassy_time::with_timeout(FORGET_HOLD, button.wait_for_rising_edge())
+        let held = with_timeout(FORGET_HOLD, button.wait_for_rising_edge())
             .await
             .is_err();
         if held && pressed.elapsed() >= FORGET_HOLD {
             info!("BOOT held: forgetting the paired BMS");
-            crate::ble::request_repair();
+            crate::ble::request_forget();
             button.wait_for_high().await;
         }
     }

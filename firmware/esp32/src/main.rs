@@ -9,31 +9,26 @@
 //!   (TWAI + SN65HVD230 transceiver, `can.rs`), and
 //! - shows it on a small OLED or LCD, if one is set up (`display.rs`).
 //!
-//! Plug and play: on first start the board scans for BMSes, picks the
-//! closest one it recognises, checks that it answers, and remembers it in flash. Later
-//! boots connect straight to that BMS. Holding BOOT for 3 s forgets it.
+//! A new board does nothing until it is set up: every feature is switched on
+//! in the setup app, and so is pairing with a BMS. The board remembers both
+//! in flash. Holding BOOT for 3 s forgets the BMS.
 //!
 //! A USB serial port (next to the battery; the ESP32-C3's own
 //! USB-Serial-JTAG port) takes setup commands from the web
-//! app: scan for BMSes, pair with a PIN, show live data, CAN settings,
-//! firmware updates (see `console.rs`).
+//! app: scan for BMSes, pair with a PIN, show live data, choose pins, CAN
+//! settings, firmware updates (see `console.rs`).
 //!
 //! Three quick resets in a row start a WiFi hotspot with the same setup app
 //! served by the board itself, firmware updates included (`wifi.rs`,
 //! `web.rs`).
 //!
-//! Pins (every board, except the LED, BOOT, USB and log; see `board.rs`):
+//! Features get their pins in the setup app (`pins.rs`). Fixed are only:
 //!
 //! | Pin | Use |
 //! |---|---|
-//! | GPIO19 / GPIO20 | USB D- / D+ (the S3 SuperMini's USB-C port, the DevKitC-1's port marked USB; GPIO18 / GPIO19 on the ESP32-C3) |
-//! | GPIO4 | CAN TX → SN65HVD230 D (TXD) |
-//! | GPIO5 | CAN RX ← SN65HVD230 R (RXD) |
-//! | GPIO6 | BMS UART TX → isolator → BMS RX (wired link only) |
-//! | GPIO7 | BMS UART RX ← isolator ← BMS TX (wired link only) |
-//! | GPIO48 (S3 SuperMini), GPIO38 (DevKitC-1), GPIO8 (C3 SuperMini) | Status LED |
+//! | GPIO19 / GPIO20 (GPIO18 / GPIO19 on the ESP32-C3) | USB D- / D+ |
 //! | GPIO0 (GPIO9 on the ESP32-C3) | BOOT button: hold 3 s to forget the BMS |
-//! | GPIO43 (GPIO21 on the ESP32-C3) | UART0 TX: debug log (defmt, 115200 baud; the DevKitC-1's port marked UART) |
+//! | GPIO48 (S3 SuperMini), GPIO38 (DevKitC-1), GPIO8 (C3 SuperMini) | Status LED, free when switched off |
 #![no_std]
 #![no_main]
 // picoserve names its router type through `impl Trait` in an associated type.
@@ -55,6 +50,7 @@ mod hid;
 mod led;
 mod link;
 mod log;
+mod pins;
 mod storage;
 mod uart;
 #[cfg(feature = "esp32c3")]
@@ -146,27 +142,32 @@ async fn main(spawner: Spawner) -> ! {
     let hotspot = onboard_web::boots::hotspot(quick_boots);
     info!("quick boots before this one: {}", quick_boots);
 
-    #[cfg(feature = "esp32s3")]
-    spawner.spawn(
-        led::led_task(p.RMT, p.RMT_CH0, board::led_pin!(p).into()).unwrap_or_else(spawn_failed),
-    );
+    let wiring = pins::load().await;
+    let pair = |w: Option<(u8, u8)>| w.map(|(tx, rx)| (pins::take(tx), pins::take(rx)));
+    pins::route_log(wiring.log());
+    spawner.spawn(pins::settings_task(wiring).unwrap_or_else(spawn_failed));
     #[cfg(feature = "esp32c3")]
     spawner.spawn(uart_log::drain_task().unwrap_or_else(spawn_failed));
-    #[cfg(feature = "esp32c3")]
-    spawner.spawn(led::led_task(board::led_pin!(p).into()).unwrap_or_else(spawn_failed));
+    if wiring.light {
+        let led = pins::take(board::PINS.led);
+        #[cfg(feature = "esp32s3")]
+        spawner.spawn(led::led_task(p.RMT, p.RMT_CH0, led).unwrap_or_else(spawn_failed));
+        #[cfg(feature = "esp32c3")]
+        spawner.spawn(led::led_task(led).unwrap_or_else(spawn_failed));
+    }
     spawner.spawn(led::button_task(board::button_pin!(p).into()).unwrap_or_else(spawn_failed));
     let controller = ble::init(p.BT);
     spawner.spawn(link::settings_task().unwrap_or_else(spawn_failed));
     spawner.spawn(ble::ble_task(controller).unwrap_or_else(spawn_failed));
-    spawner.spawn(uart::uart_task(p.UART1, p.GPIO6, p.GPIO7).unwrap_or_else(spawn_failed));
-    spawner.spawn(can::can_task(p.TWAI0, p.GPIO4, p.GPIO5).unwrap_or_else(spawn_failed));
+    spawner.spawn(uart::uart_task(p.UART1, pair(wiring.uart())).unwrap_or_else(spawn_failed));
+    spawner.spawn(can::can_task(p.TWAI0, pair(wiring.can())).unwrap_or_else(spawn_failed));
     let wires = display::Peripherals {
         spi: p.SPI2,
         dma: p.DMA_CH0,
         i2c: p.I2C0,
         ledc: p.LEDC,
     };
-    spawner.spawn(display::display_task(wires).unwrap_or_else(spawn_failed));
+    spawner.spawn(display::display_task(wires, wiring.display()).unwrap_or_else(spawn_failed));
     spawner.spawn(boot_counter_task(hotspot).unwrap_or_else(spawn_failed));
     spawner.spawn(wifi::settings_task().unwrap_or_else(spawn_failed));
     if hotspot {
