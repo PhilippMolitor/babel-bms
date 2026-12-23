@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 description = "no_std BLE discovery and pairing logic: finds JBD, JK, Daly and ANT BMSes in advertisements"
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]

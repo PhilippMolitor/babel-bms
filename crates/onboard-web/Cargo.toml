@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 description = "no_std pieces of the BabelBMS on-board web UI: asset bundle, WiFi update stream, captive DNS, quick-reset counter"
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]

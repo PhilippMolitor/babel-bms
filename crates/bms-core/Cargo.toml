@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Hardware-independent battery state model shared by BMS parsers and HID reporting"
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]

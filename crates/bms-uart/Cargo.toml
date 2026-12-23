@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 description = "no_std wired UART link to a BMS: link settings and the poll cycle for JBD and Daly A5"
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]

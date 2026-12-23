@@ -16,7 +16,8 @@ version = 2
 confidence-threshold = 0.9
 # The list is a policy, not an inventory: an allowed license nobody uses yet is fine.
 unused-allowed-license = "allow"
-# Permissive or file-level copyleft only, so the project license can still be chosen freely.
+# Permissive or file-level copyleft only: strong copyleft (GPL) forbids adding the noncommercial
+# limit of the project license (LICENSE.md).
 allow = [
   "MIT",
   "MIT-0",
