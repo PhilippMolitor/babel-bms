@@ -1,6 +1,6 @@
 # Development
 
-How the code is laid out, how to build and flash it, and how releases work. The rules for contributors are in [`AGENTS.md`](../AGENTS.md).
+How the code is laid out, how to build and flash it, and how releases work. How to contribute is in [`CONTRIBUTING.md`](../CONTRIBUTING.md), the rules for the code are in [`AGENTS.md`](../AGENTS.md).
 
 ## Layout
 

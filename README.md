@@ -77,6 +77,10 @@ The warning level (default 20 %) and the shutdown level (default 5 %) are set th
 - **Locked JBD modules** are unlocked with the PIN you set in the app, or with the common factory PINs. JK, Daly and ANT need no PIN.
 - **VESC defaults:** node ID 10, 500 kbit/s, 10 updates per second.
 
+## Contributing
+
+Help is welcome: hardware tests, bug reports, BMS captures, docs and code, written by hand or with an AI agent as long as you have verified it. [Contributing](CONTRIBUTING.md) explains how. Pull requests go against `main`.
+
 ## More
 
 - [Wiring](docs/wiring.md): which pins you can use, the CAN transceiver and the LED colours
