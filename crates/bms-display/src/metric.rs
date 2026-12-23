@@ -195,7 +195,11 @@ impl Metric {
             Self::Current => s.current_ma,
             Self::Power => clamp(s.power_mw()),
             Self::Remaining => milli(s.remaining_mah),
-            Self::Energy => clamp(i64::from(s.remaining_mah) * i64::from(s.voltage_mv) / 1000),
+            // In u64: the product of two `u32` doesn't fit an `i64`.
+            Self::Energy => {
+                let mwh = u64::from(s.remaining_mah) * u64::from(s.voltage_mv) / 1000;
+                i32::try_from(mwh).unwrap_or(i32::MAX)
+            }
             Self::Capacity => milli(s.full_charge_mah),
             Self::TimeLeft => milli(s.time_to_empty_s().or_else(|| s.time_to_full_s())?),
             Self::CellMin => i32::from(s.min_cell_mv()?),

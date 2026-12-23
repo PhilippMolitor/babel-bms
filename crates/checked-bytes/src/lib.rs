@@ -8,6 +8,9 @@
 //! past the end is `None`, and a parser passes that on with `?`.
 #![no_std]
 
+#[cfg(any(feature = "garbage", test))]
+pub mod garbage;
+
 use heapless::String;
 
 /// Reads at a byte offset. Past the end is `None`.

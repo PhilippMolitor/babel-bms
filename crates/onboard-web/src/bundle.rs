@@ -328,4 +328,26 @@ mod tests {
         assert_eq!(mime("index.html"), "text/html; charset=utf-8");
         assert_eq!(mime("noext"), "application/octet-stream");
     }
+
+    #[test]
+    fn garbage_never_panics() {
+        let bundle = sample();
+        checked_bytes::garbage::feed(&[&bundle], |input| {
+            let Some(h) = Header::parse(input) else {
+                return;
+            };
+            // What the board does with a header it accepted: check the
+            // contents against it and look every file up.
+            let mut checker = h.checker();
+            checker.update(input.get(HEADER_LEN..).unwrap_or_default());
+            let _ = (checker.remaining(), checker.ok());
+            for i in 0..=h.count {
+                let at = h.entry_offset(i).map_or(usize::MAX, |at| at as usize);
+                let entry = input.get(at..).and_then(|b| Entry::parse(b, h.len));
+                if let Some(e) = entry {
+                    let _ = (e.path(), e.serves("/"), mime(e.path()));
+                }
+            }
+        });
+    }
 }

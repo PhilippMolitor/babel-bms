@@ -23,5 +23,9 @@ hid-power.workspace = true
 onboard-web.workspace = true
 vesc-can.workspace = true
 
+[dev-dependencies]
+bms-core = { workspace = true, features = ["garbage"] }
+checked-bytes = { workspace = true, features = ["garbage"] }
+
 [lints]
 workspace = true

@@ -9,7 +9,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | Path | What | Builds on |
 | --- | --- | --- |
 | `crates/bms-core` | The generic battery state everything shares | `no_std`, host-tested |
-| `crates/checked-bytes` | Reads and writes on byte buffers that return `None` instead of panicking, the checksums and the text cleaner more than one BMS protocol uses | `no_std`, host-tested |
+| `crates/checked-bytes` | Reads and writes on byte buffers that return `None` instead of panicking, the checksums and the text cleaner more than one BMS protocol uses. With its `garbage` feature: hostile input for the tests of the other crates | `no_std`, host-tested |
 | `crates/board-pins` | Every board's pins and what each can do, which feature uses which pin (`Pins`, saved in flash and sent as `PINS`), conflict checks and suggestions. Shared by the firmware and the setup app | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly, register parsing, and the PIN handshake from both sides (unlocking a module, answering an app) | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
@@ -26,7 +26,10 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
 | `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
 
-Bytes from outside never crash the board (hard rule 1). `b[i]` and `b[a..b]` don't pass the gate in the crates, the firmware or the setup app (`clippy::indexing_slicing`). Read with `get`, slice patterns, `first_chunk` or `checked_bytes::ReadBytes`, and pass a missing byte on with `?`. Tests may index.
+Bytes from outside never crash the board (hard rule 1), and two things hold the code to it:
+
+- `b[i]` and `b[a..b]` don't pass the gate in the crates, the firmware or the setup app (`clippy::indexing_slicing`). Read with `get`, slice patterns, `first_chunk` or `checked_bytes::ReadBytes`, and pass a missing byte on with `?`. Tests may index.
+- Every crate that reads bytes or text from outside has a `garbage_never_panics` test: `checked_bytes::garbage::feed` hands it its valid frames cut short, with every bit flipped and mixed with noise. Every output has a test on `bms_core::garbage::states`, battery states with each number at the ends of its range. The lint doesn't see arithmetic, and these tests run with overflow checks: a new parser or output gets the same test.
 
 ## Building
 

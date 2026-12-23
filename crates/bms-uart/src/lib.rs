@@ -587,14 +587,22 @@ mod tests {
 
     #[test]
     fn hostile_bytes_never_panic() {
-        for protocol in Protocol::ALL {
-            let mut p = Poller::new(protocol);
-            for seed in 0..50u32 {
-                let junk: StdVec<u8> = (0..300u32)
-                    .map(|i| (i.wrapping_mul(seed + 7) % 256) as u8)
-                    .collect();
-                let _ = cycle(&mut p, |_| Some(junk.clone()));
-            }
+        let daly = bms_daly_frames().concat();
+        let settings = LinkSettings {
+            wired: true,
+            protocol: Protocol::DalyA5,
         }
+        .to_bytes();
+        let valid: [&[u8]; 4] = [&JBD_BASIC, &JBD_CELLS, &daly, &settings];
+        checked_bytes::garbage::feed(&valid, |input| {
+            // One poller per protocol, kept across inputs: what one answer
+            // leaves behind meets the next.
+            for protocol in Protocol::ALL {
+                let mut p = Poller::new(protocol);
+                let _ = cycle(&mut p, |_| Some(input.to_vec()));
+                let _ = cycle(&mut p, |_| Some(input.to_vec()));
+            }
+            let _ = LinkSettings::from_bytes(input);
+        });
     }
 }

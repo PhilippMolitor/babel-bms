@@ -15,5 +15,9 @@ defmt = ["dep:defmt", "bms-core/defmt"]
 bms-core.workspace = true
 defmt = { workspace = true, optional = true }
 
+[dev-dependencies]
+bms-core = { workspace = true, features = ["garbage"] }
+checked-bytes = { workspace = true, features = ["garbage"] }
+
 [lints]
 workspace = true

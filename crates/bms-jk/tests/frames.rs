@@ -216,3 +216,41 @@ fn settings_balancer_switch() {
     c.apply(&mut s);
     assert_eq!(s.balancer_enabled, Some(false));
 }
+
+/// Every decoder, as for a frame whose checksum happened to hold.
+fn decode(f: Frame<'_>) {
+    let _ = DeviceInfo::parse(f).map(|d| d.layout_hint());
+    if let Some(s) = Settings::parse(f) {
+        s.apply(&mut BatteryState::default());
+    }
+    for hint in [None, Some(Layout::Jk02_24S), Some(Layout::Jk02_32S)] {
+        let _ = Layout::detect(f, hint);
+    }
+    for layout in [Layout::Jk02_24S, Layout::Jk02_32S] {
+        if let Some(c) = CellInfo::parse(f, layout) {
+            c.apply(&mut BatteryState::default());
+        }
+    }
+}
+
+#[test]
+fn garbage_never_panics() {
+    let valid: [&[u8]; 6] = [CELL_24S, CELL_32S, DEV_32S, SETTINGS_24S, DEV_READY, ACK_AT];
+    checked_bytes::garbage::feed(&valid, |input| {
+        let mut asm = Assembler::new();
+        for chunk in input.chunks(20) {
+            asm.push(chunk, decode);
+        }
+        // Straight into the decoders too, as each kind of frame: noise
+        // rarely gets past the preamble and the checksum.
+        let mut raw = [0u8; FRAME_LEN];
+        for (dst, &src) in raw.iter_mut().zip(input) {
+            *dst = src;
+        }
+        decode(Frame { raw: &raw });
+        for kind in 1..=3 {
+            raw[4] = kind;
+            decode(Frame { raw: &raw });
+        }
+    });
+}

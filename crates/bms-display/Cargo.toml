@@ -19,5 +19,9 @@ embedded-graphics = "0.8.1"
 heapless.workspace = true
 onboard-web.workspace = true
 
+[dev-dependencies]
+bms-core = { workspace = true, features = ["garbage"] }
+checked-bytes = { workspace = true, features = ["garbage"] }
+
 [lints]
 workspace = true

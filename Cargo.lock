@@ -64,6 +64,7 @@ dependencies = [
  "bms-display",
  "bms-uart",
  "board-pins",
+ "checked-bytes",
  "defmt",
  "heapless",
  "hid-power",
@@ -75,6 +76,7 @@ dependencies = [
 name = "bms-core"
 version = "0.1.0"
 dependencies = [
+ "checked-bytes",
  "defmt",
  "heapless",
 ]
@@ -94,6 +96,7 @@ name = "bms-display"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "defmt",
  "embedded-graphics",
  "heapless",
@@ -127,6 +130,7 @@ dependencies = [
  "bms-core",
  "bms-daly",
  "bms-jbd",
+ "checked-bytes",
  "defmt",
  "heapless",
 ]
@@ -135,6 +139,7 @@ dependencies = [
 name = "board-pins"
 version = "0.1.0"
 dependencies = [
+ "checked-bytes",
  "defmt",
 ]
 
@@ -265,6 +270,7 @@ name = "hid-power"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "defmt",
 ]
 
@@ -374,6 +380,7 @@ name = "vesc-can"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "defmt",
  "heapless",
 ]

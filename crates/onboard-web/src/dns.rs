@@ -127,4 +127,18 @@ mod tests {
         let (q, n) = query(TYPE_A);
         assert_eq!(answer(&q[..n], [1; 4], &mut out[..20]), None);
     }
+
+    #[test]
+    fn garbage_never_panics() {
+        let (a, a_len) = query(TYPE_A);
+        let (aaaa, aaaa_len) = query(28);
+        checked_bytes::garbage::feed(&[&a[..a_len], &aaaa[..aaaa_len]], |input| {
+            // Into buffers too small for an answer, and one with room.
+            for room in [0, 12, 40, 512] {
+                let mut out = [0u8; 512];
+                let len = answer(input, [192, 168, 4, 1], &mut out[..room]);
+                assert!(len.is_none_or(|len| len <= room));
+            }
+        });
+    }
 }

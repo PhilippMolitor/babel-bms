@@ -1,7 +1,7 @@
 //! Decodes real captures (see `fixtures/README.md`).
 
 use bms_core::{BatteryState, DeciCelsius};
-use bms_daly::{Assembler, Error, Status, Variant};
+use bms_daly::{Assembler, Error, Status, Variant, parse_rated_d2, parse_rated_p81};
 
 const D2_STATUS: &[u8] = include_bytes!("fixtures/d2_status.bin");
 const D2_VERSION: &[u8] = include_bytes!("fixtures/d2_version.bin");
@@ -131,13 +131,44 @@ fn hostile_input_never_panics() {
         Status::parse_p81(&cells, &[0; 124]),
         Err(Error::TooManyCells(40))
     );
-    for len in 0..140 {
-        let junk: Vec<u8> = (0..len).map(|i| (i * 37) as u8).collect();
-        let _ = Status::parse_d2(&junk);
-        let _ = Status::parse_p81(&junk, &junk);
-        let mut asm = Assembler::new();
-        asm.push(Variant::D2, &junk, |_| {});
-    }
+    // Whole frames through the assembler, and the registers of each answer
+    // as if its checksum had held.
+    let d2 = one(Variant::D2, D2_STATUS);
+    let p81_cells = one(Variant::P81, P81_CELLS);
+    let p81_status = one(Variant::P81, P81_STATUS);
+    let valid = [
+        D2_STATUS,
+        D2_VERSION,
+        P81_CELLS,
+        P81_STATUS,
+        P81_VERSION,
+        &d2,
+        &p81_cells,
+        &p81_status,
+    ];
+    checked_bytes::garbage::feed(&valid, |input| {
+        let decode = |regs: &[u8]| {
+            let parsed = [
+                Status::parse_d2(regs),
+                Status::parse_p81(regs, regs),
+                Status::parse_p81(regs, &p81_status),
+                Status::parse_p81(&p81_cells, regs),
+            ];
+            for st in parsed.into_iter().flatten() {
+                st.apply(None, &mut BatteryState::default());
+                st.apply(Some(1), &mut BatteryState::default());
+            }
+            let _ = parse_rated_d2(regs);
+            let _ = parse_rated_p81(regs);
+        };
+        for variant in [Variant::D2, Variant::P81] {
+            let mut asm = Assembler::new();
+            for chunk in input.chunks(20) {
+                asm.push(variant, chunk, decode);
+            }
+        }
+        decode(input);
+    });
     // A frame header that claims more bytes than ever arrive.
     let mut asm = Assembler::new();
     for _ in 0..10 {

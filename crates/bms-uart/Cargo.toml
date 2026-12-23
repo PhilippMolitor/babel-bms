@@ -18,5 +18,8 @@ bms-jbd.workspace = true
 defmt = { workspace = true, optional = true }
 heapless.workspace = true
 
+[dev-dependencies]
+checked-bytes = { workspace = true, features = ["garbage"] }
+
 [lints]
 workspace = true

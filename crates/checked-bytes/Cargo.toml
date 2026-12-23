@@ -8,6 +8,10 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# `garbage`: hostile inputs for the parser tests of other crates. Needs std.
+garbage = []
+
 [dependencies]
 heapless.workspace = true
 

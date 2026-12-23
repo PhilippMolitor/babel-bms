@@ -14,5 +14,8 @@ defmt = ["dep:defmt"]
 [dependencies]
 defmt = { workspace = true, optional = true }
 
+[dev-dependencies]
+checked-bytes = { workspace = true, features = ["garbage"] }
+
 [lints]
 workspace = true

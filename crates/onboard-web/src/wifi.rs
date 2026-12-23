@@ -166,4 +166,24 @@ mod tests {
         assert!(!s("", "").secured());
         assert!(s("", "12345678").secured());
     }
+
+    #[test]
+    fn garbage_never_panics() {
+        let saved = s("My Pack", "correct horse").to_bytes();
+        checked_bytes::garbage::feed(&[&saved], |input| {
+            let _ = WifiSettings::from_bytes(input);
+            // Then with a checksum that holds, whatever the rest says.
+            let mut sealed = [0u8; WifiSettings::LEN];
+            for (to, &from) in sealed.iter_mut().zip(input) {
+                *to = from;
+            }
+            let (body, crc) = sealed.split_at_mut(WifiSettings::CRC_AT);
+            crc.copy_from_slice(&Crc32::of(body).to_le_bytes());
+            if let Some(w) = WifiSettings::from_bytes(&sealed) {
+                assert!(valid_name(&w.name) && valid_pass(&w.pass));
+            }
+            let text = core::str::from_utf8(input).unwrap_or_default();
+            let _ = (valid_name(text), valid_pass(text));
+        });
+    }
 }
