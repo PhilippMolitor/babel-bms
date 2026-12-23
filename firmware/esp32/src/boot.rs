@@ -26,6 +26,8 @@ pub async fn restart_for_settings() -> ! {
 }
 
 pub fn restart_into_download_mode() -> ! {
+    // The ROM feeds no watchdog while it waits for the installer.
+    crate::watchdog::stop();
     #[cfg(feature = "esp32s3")]
     {
         use esp_hal::peripherals::USB_DEVICE;

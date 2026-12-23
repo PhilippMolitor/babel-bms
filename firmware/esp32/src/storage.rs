@@ -140,13 +140,18 @@ impl Storage {
         }
     }
 
-    /// Counts this boot towards the quick resets; returns the quick boots
-    /// before it (`onboard_web::boots`).
-    pub fn count_boot(&mut self) -> usize {
+    /// Returns the quick boots before this one (`onboard_web::boots`) and,
+    /// with `mark`, counts this boot towards the quick resets. A boot
+    /// without a mark writes nothing: in a crash loop the marks, and the
+    /// erase that clears them once a boot lasts, would wear the sector out.
+    pub fn count_boot(&mut self, mark: bool) -> usize {
         let Some(record) = self.read::<{ boots::LEN }>(Record::Boots) else {
             return 0;
         };
         let before = boots::count(&record);
+        if !mark {
+            return before;
+        }
         match boots::mark_at(&record) {
             Some(at) => {
                 // Flash writes are word sized: clear the byte inside its word.
