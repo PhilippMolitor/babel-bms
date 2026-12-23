@@ -191,6 +191,8 @@ pub enum CanBus {
     Off,
     /// On, but no BMS data to send yet.
     Waiting,
+    /// Waiting for the autopilot to give the board a node ID.
+    NoId,
     /// Telemetry goes out and is acknowledged.
     Ok,
     /// Frames aren't acknowledged: nothing else on the bus, wrong bitrate,
@@ -201,9 +203,10 @@ pub enum CanBus {
 }
 
 impl CanBus {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Off,
         Self::Waiting,
+        Self::NoId,
         Self::Ok,
         Self::NoAck,
         Self::BusOff,
@@ -213,6 +216,7 @@ impl CanBus {
         match self {
             Self::Off => "off",
             Self::Waiting => "waiting",
+            Self::NoId => "no-id",
             Self::Ok => "ok",
             Self::NoAck => "no-ack",
             Self::BusOff => "bus-off",
@@ -230,6 +234,8 @@ impl CanBus {
 pub struct CanStatus {
     pub settings: CanSettings,
     pub bus: CanBus,
+    /// The node ID the autopilot gave the board, if it asked for one.
+    pub given_id: Option<u8>,
     /// Another device on the bus sends with our node ID.
     pub id_conflict: bool,
     /// Devices of the chosen protocol heard on the bus.
@@ -452,22 +458,29 @@ impl Reply {
             ),
             Self::PairFailed(e) => write!(w, "PAIR ok=0 reason={}", e.as_str()),
             Self::Data(s) => write_data(w, s),
-            Self::Can(c) => write!(
-                w,
-                "CAN on={} proto={} id={} kbps={} hz={} chgdv={} disdv={} chgda={} disda={} bus={} conflict={} heard={}",
-                c.settings.enabled as u8,
-                c.settings.protocol.as_str(),
-                c.settings.node_id,
-                c.settings.kbps,
-                c.settings.rate_hz,
-                c.settings.limits.charge_dv,
-                c.settings.limits.discharge_dv,
-                c.settings.limits.charge_da,
-                c.settings.limits.discharge_da,
-                c.bus.as_str(),
-                c.id_conflict as u8,
-                c.heard
-            ),
+            Self::Can(c) => {
+                write!(
+                    w,
+                    "CAN on={} proto={} id={} kbps={} hz={} batt={} chgdv={} disdv={} chgda={} disda={} bus={} conflict={} heard={}",
+                    c.settings.enabled as u8,
+                    c.settings.protocol.as_str(),
+                    c.settings.node_id,
+                    c.settings.kbps,
+                    c.settings.rate_hz,
+                    c.settings.battery,
+                    c.settings.limits.charge_dv,
+                    c.settings.limits.discharge_dv,
+                    c.settings.limits.charge_da,
+                    c.settings.limits.discharge_da,
+                    c.bus.as_str(),
+                    c.id_conflict as u8,
+                    c.heard
+                )?;
+                match c.given_id {
+                    Some(id) => write!(w, " given={id}"),
+                    None => Ok(()),
+                }
+            }
             Self::Wifi(s) => {
                 write!(w, "WIFI on={} ssid=", s.on as u8)?;
                 encode_into(w, &s.ssid)?;
@@ -627,6 +640,7 @@ impl Reply {
                     node_id: arg(l, "id")?.parse().ok()?,
                     kbps: arg(l, "kbps")?.parse().ok()?,
                     rate_hz: arg(l, "hz")?.parse().ok()?,
+                    battery: arg(l, "batt")?.parse().ok()?,
                     limits: CanLimits {
                         charge_dv: arg(l, "chgdv")?.parse().ok()?,
                         discharge_dv: arg(l, "disdv")?.parse().ok()?,
@@ -635,6 +649,7 @@ impl Reply {
                     },
                 },
                 bus: CanBus::parse(arg(l, "bus")?)?,
+                given_id: arg(l, "given").map(str::parse).transpose().ok()?,
                 id_conflict: parse_bool(arg(l, "conflict")?)?,
                 heard: arg(l, "heard")?.parse().ok()?,
             }),

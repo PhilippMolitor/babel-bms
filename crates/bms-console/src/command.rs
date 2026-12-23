@@ -254,12 +254,13 @@ impl BthomeUpdate {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CanUpdate {
     pub enabled: Option<bool>,
-    /// Also sets the protocol's usual bitrate and node ID, unless `kbps` and
-    /// `node_id` say others.
+    /// Also sets the protocol's usual bitrate, node ID and rate, unless
+    /// `kbps`, `node_id` and `rate_hz` say others.
     pub protocol: Option<CanProtocol>,
     pub node_id: Option<u8>,
     pub kbps: Option<u16>,
     pub rate_hz: Option<u8>,
+    pub battery: Option<u8>,
     /// Tenths of a volt or an amp, as in [`CanLimits`].
     pub charge_dv: Option<u16>,
     pub discharge_dv: Option<u16>,
@@ -274,9 +275,11 @@ impl CanUpdate {
 
     /// `settings` with these changes, if the result is valid.
     pub fn apply(&self, settings: CanSettings) -> Option<CanSettings> {
-        let (kbps, node_id) = match self.protocol {
-            Some(p) if p != settings.protocol => (p.default_kbps(), p.default_node_id()),
-            _ => (settings.kbps, settings.node_id),
+        let (kbps, node_id, rate_hz) = match self.protocol {
+            Some(p) if p != settings.protocol => {
+                (p.default_kbps(), p.default_node_id(), p.rates_hz().0)
+            }
+            _ => (settings.kbps, settings.node_id, settings.rate_hz),
         };
         let limits = settings.limits;
         let s = CanSettings {
@@ -284,7 +287,8 @@ impl CanUpdate {
             protocol: self.protocol.unwrap_or(settings.protocol),
             node_id: self.node_id.unwrap_or(node_id),
             kbps: self.kbps.unwrap_or(kbps),
-            rate_hz: self.rate_hz.unwrap_or(settings.rate_hz),
+            rate_hz: self.rate_hz.unwrap_or(rate_hz),
+            battery: self.battery.unwrap_or(settings.battery),
             limits: CanLimits {
                 charge_dv: self.charge_dv.unwrap_or(limits.charge_dv),
                 discharge_dv: self.discharge_dv.unwrap_or(limits.discharge_dv),
@@ -416,6 +420,7 @@ impl Command {
                     node_id: num(l, "id")?,
                     kbps: num(l, "kbps")?,
                     rate_hz: num(l, "hz")?,
+                    battery: num(l, "batt")?,
                     charge_dv: num(l, "chgdv")?,
                     discharge_dv: num(l, "disdv")?,
                     charge_da: num(l, "chgda")?,
@@ -573,6 +578,7 @@ impl Command {
                 }
                 for (key, value) in [
                     ("hz", u.rate_hz.map(u16::from)),
+                    ("batt", u.battery.map(u16::from)),
                     ("chgdv", u.charge_dv),
                     ("disdv", u.discharge_dv),
                     ("chgda", u.charge_da),

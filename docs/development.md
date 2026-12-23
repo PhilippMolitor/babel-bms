@@ -131,7 +131,7 @@ The chips have one CAN controller, so the bus runs one protocol at a time (`can_
 
 **Solar inverter.** The board sends the six frames of Pylontech's low voltage protocol once a second and listens for the inverter's `0x305`. The charge and discharge limits come from the user and have no defaults; without them the inverter output can't be switched on. A charge or discharge current limit goes to zero while the BMS's switch for it is open or one of its protections blocks it. Details are in `crates/inverter-can/src/lib.rs`.
 
-**DroneCAN.** The board is a node with a fixed ID. Once a second it sends its status, `BatteryInfo` and ArduPilot's `BatteryInfoAux` with the cells, and it answers `GetNodeInfo`. With stale BMS data only the status goes out, with a warning. Details are in `crates/dronecan-battery/src/lib.rs`.
+**DroneCAN.** The board asks the autopilot for a node ID (`allocation.rs`), or has a fixed one from the settings. Once a second it sends its status, and up to 10 times a second `BatteryInfo` and ArduPilot's `BatteryInfoAux` with the cells; it also answers `GetNodeInfo`. The usual rate is once a second, as often as the BMS is read. If another node turns up with the ID the autopilot gave, the board asks for a new one. With stale BMS data only the status goes out, with a warning. Details are in `crates/dronecan-battery/src/lib.rs`.
 
 ## Display
 

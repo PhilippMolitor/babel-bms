@@ -21,7 +21,8 @@
 //! | `LOG on=1` | send the firmware log: the lines kept, then each new one, as `LOG t=<ms since start> lvl=info\|warn\|error msg=..` (`on=0` stops) |
 //! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
 //! | `CAN` | → `CAN ..`: what the CAN bus is for, its settings and its state |
-//! | `CAN on=1 proto=vesc id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..`. `proto`: what is connected, `vesc`, `inverter` or `dronecan`; changing it sets its usual bitrate and node ID unless they are given |
+//! | `CAN on=1 proto=vesc id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..`. `proto`: what is connected, `vesc`, `inverter` or `dronecan`; changing it sets its usual bitrate, node ID and rate unless they are given |
+//! | `CAN proto=dronecan id=0 batt=0 hz=1` | for an autopilot: `id=0` asks it for a node ID, which the answer has as `given=125` once there is one (`bus=no-id` until then); `batt`: which of the vehicle's batteries this is |
 //! | `CAN proto=inverter chgdv=560 disdv=480 chgda=500 disda=1000` | an inverter's limits: charge and discharge voltage and current, in tenths. It can't be switched on without all four |
 //! | `LINK` | → `LINK via=ble\|uart proto=jbd\|daly`: how the board reaches the BMS, and the protocol for UART |
 //! | `LINK via=uart proto=daly` | change and save either; takes effect at once → `LINK ..` (also sent to every link) |
@@ -165,6 +166,7 @@ mod tests {
             node_id: Some(42),
             kbps: Some(250),
             rate_hz: Some(20),
+            battery: Some(1),
             protocol: Some(CanProtocol::Inverter),
             charge_dv: Some(560),
             discharge_dv: Some(480),
@@ -693,9 +695,24 @@ mod tests {
         roundtrip_reply(Reply::Can(CanStatus {
             settings: CanSettings::default(),
             bus: CanBus::NoAck,
+            given_id: None,
             id_conflict: true,
             heard: 2,
         }));
+        roundtrip_reply(Reply::Can(CanStatus {
+            settings: update_can("CAN proto=dronecan batt=2"),
+            bus: CanBus::Ok,
+            given_id: Some(125),
+            id_conflict: false,
+            heard: 1,
+        }));
+    }
+
+    fn update_can(line: &str) -> CanSettings {
+        let Ok(Command::Can(u)) = Command::parse(line) else {
+            panic!("{line}");
+        };
+        u.apply(CanSettings::default()).unwrap()
     }
 
     #[test]
@@ -717,9 +734,12 @@ mod tests {
         assert_eq!(ready.kbps, 500);
         let slow = CanSettings { kbps: 250, ..ready };
         assert_eq!(start.apply(slow), Some(slow));
-        // ArduPilot is node 10, the default for a VESC.
+        // The autopilot gives the node ID unless one is set.
         let drone = update("CAN proto=dronecan").apply(slow).unwrap();
-        assert_eq!((drone.kbps, drone.node_id), (1000, 50));
+        assert_eq!((drone.kbps, drone.node_id, drone.rate_hz), (1000, 0, 1));
+        assert!(drone.has_auto_node_id());
+        let fixed = update("CAN proto=dronecan id=50 hz=5").apply(slow).unwrap();
+        assert_eq!((fixed.node_id, fixed.rate_hz), (50, 5));
     }
 
     #[test]

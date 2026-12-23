@@ -62,10 +62,11 @@ The board needs the same transceiver, wired to it the same way, and its CANH and
 
 Wire the transceiver as for a VESC, and its CANH, CANL and GND to one of the autopilot's CAN ports. The bus needs 120 Ω at both ends.
 
-- In the setup app's **CAN** tab, choose **Drone**. The bus runs at 1000 kbit/s. The board is node 50 unless you change it. ArduPilot itself is node 10 and hands out IDs from 125 downwards, so stay clear of those.
-- In ArduPilot, set `CAN_P1_DRIVER` to 1 and `CAN_D1_PROTOCOL` to 1 for the first port, and `BATT_MONITOR` to 8, then restart it. In PX4, switch on `UAVCAN_ENABLE` and `UAVCAN_SUB_BAT`.
-- While the BMS reports a fault or can't be reached, the board says so in its node status, and ArduPilot refuses to arm ("Node 50 unhealthy!").
-- The board reads the BMS once a second, which is slower than a power module. It hasn't been tried on an autopilot yet: keep the power module, and don't let a failsafe depend on this battery until you have checked it.
+- In the setup app's **CAN** tab, choose **Drone**. The bus runs at 1000 kbit/s. The autopilot gives the board its node ID, and the app shows which. If you'd rather set one, switch the automatic node ID off: ArduPilot itself is node 10 and hands out IDs from 125 downwards, so stay clear of those.
+- In ArduPilot, set `CAN_P1_DRIVER` to 1 and `CAN_D1_PROTOCOL` to 1 for the first port, and `BATT_MONITOR` to 8, then restart it. In PX4, set `UAVCAN_ENABLE` to 2, so that it hands out node IDs, and switch on `UAVCAN_SUB_BAT`.
+- With several packs, give each board its own battery number. In ArduPilot, set `BATT_SERIAL_NUM` of each battery monitor to the number of the pack it should read (-1 takes any).
+- While the BMS reports a fault or can't be reached, the board says so in its node status, and ArduPilot refuses to arm ("Node 125 unhealthy!").
+- The board reads the BMS about once a second, which is slower than a power module. More updates per second only repeat the last values. It hasn't been tried on an autopilot yet: keep the power module, and don't let a failsafe depend on this battery until you have checked it.
 
 ## Wired UART to the BMS (optional)
 

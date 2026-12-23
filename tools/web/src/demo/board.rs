@@ -36,6 +36,8 @@ const MAC: [u8; 6] = [0x24, 0x58, 0x7C, 0xD0, 0x1A, 0x2B];
 /// The node ID of what is on the demo's CAN bus: a VESC, or the inverter or
 /// autopilot once that is chosen.
 const OTHER_ID: u8 = 1;
+/// The node ID its autopilot gives the board: the first one ArduPilot does.
+const GIVEN_ID: u8 = 125;
 
 /// How long things take on a real board, more or less.
 const CONNECT_MS: u64 = 1_200;
@@ -706,6 +708,7 @@ impl DemoBoard {
         Reply::Can(CanStatus {
             settings: self.can,
             bus,
+            given_id: (running && heard && self.can.has_auto_node_id()).then_some(GIVEN_ID),
             id_conflict: running
                 && heard
                 && self.can.protocol.node_ids().is_some()
@@ -1036,6 +1039,18 @@ mod tests {
         };
         assert_eq!(set(10, 250), (CanBus::NoAck, false));
         assert_eq!(set(OTHER_ID, 500), (CanBus::Ok, true));
+    }
+
+    #[test]
+    fn a_drone_gives_the_board_its_node_id() {
+        let mut b = Bench::new();
+        let mut given = |line: &str| match b.send(Command::parse(line).unwrap()) {
+            Reply::Can(c) => c.given_id,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(given("CAN proto=dronecan"), Some(GIVEN_ID));
+        assert_eq!(given("CAN id=50"), None);
+        assert_eq!(given("CAN id=0 kbps=500"), None);
     }
 
     #[test]
