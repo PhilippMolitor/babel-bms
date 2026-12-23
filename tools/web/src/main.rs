@@ -176,6 +176,9 @@ fn App() -> impl IntoView {
                         _ if ui.restarting.get() => view! {
                             <span class="conn"><i class="dot busy"></i>"Restarting…"</span>
                         }.into_any(),
+                        Conn::Disconnected if serial_available() && !onboard() && !is_demo() => view! {
+                            <button class="btn" on:click=connect>{icon("plug")}"Connect board"</button>
+                        }.into_any(),
                         Conn::Disconnected => view! {
                             <span class="conn"><i class="dot muted"></i>"No board"</span>
                         }.into_any(),
@@ -190,6 +193,7 @@ fn App() -> impl IntoView {
                             <span class="conn">
                                 <i class="dot good"></i>
                                 <span class="conn-board">{if is_demo() { "Demo board " } else { "Board " }} {version}</span>
+                                {is_demo().then(|| view! { <span class="conn-demo" aria-hidden="true">"Demo"</span> })}
                                 <span class="conn-sub">
                                     {move || wired().map(|w| if w { "wired UART" } else { "Bluetooth" })}
                                     {move || onboard().then_some(", over WiFi")}
@@ -243,37 +247,7 @@ fn App() -> impl IntoView {
                         </p>
                     </div>
                 }.into_any(),
-                // The demo's board answers at once.
-                _ if is_demo() => ().into_any(),
-                c => {
-                    let busy = c == Conn::Connecting;
-                    view! {
-                        <div class="intro" id="connect">
-                            <h2>"Connect your board"</h2>
-                            <p>
-                                "Plug the BabelBMS board into this computer with a USB data cable. "
-                                "From here you pair it with your BMS, choose what the board does with the data, watch the pack and update the firmware."
-                            </p>
-                            {if serial_available() {
-                                view! {
-                                    <button class="btn primary" on:click=connect disabled=busy>
-                                        {icon("plug")}
-                                        {if busy { "Connecting…" } else { "Connect board" }}
-                                    </button>
-                                    <p class="hint">"In the browser's list, pick “BabelBMS Battery”. A new board needs its firmware first, see below."</p>
-                                }.into_any()
-                            } else {
-                                view! {
-                                    <p class="status warn">{icon("info")}"This browser can't reach USB devices. Open this page in Chrome or Edge on a computer."</p>
-                                }.into_any()
-                            }}
-                            <p class="hint">
-                                "To use a phone instead, press the board's RESET button three times in a row "
-                                "and join its WiFi “BabelBMS-…”. The board then serves this page itself."
-                            </p>
-                        </div>
-                    }.into_any()
-                }
+                _ => ().into_any(),
             }}
 
             <Show when=connected>

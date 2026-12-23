@@ -55,6 +55,7 @@ fn version() -> &'static str {
 
 /// Switches the board on, for as long as the page is open.
 pub(crate) fn start(ui: Ui) {
+    document().set_title("BabelBMS demo");
     DEMO.with(|d| {
         d.replace(Some(Demo {
             board: DemoBoard::new(version()),
@@ -103,9 +104,9 @@ pub(crate) fn Notice(ui: Ui) -> impl IntoView {
         <aside class="demo" aria-label="Demo">
             <p>
                 <b>"This is a demo with a simulated board and battery."</b>
-                " Try anything, nothing real is switched. See what the board does for "
+                " Try anything, nothing real is switched. Choose what "
                 {go(Tab::Computer, None, "your computer")} ", " {go(Tab::Vesc, None, "a VESC")} " and "
-                {go(Tab::Display, None, "a display")} ", or " {go(Tab::Bms, Some(Row::Bluetooth), "pair another BMS")} "."
+                {go(Tab::Display, None, "a display")} " get, or " {go(Tab::Bms, Some(Row::Bluetooth), "pair another BMS")} "."
             </p>
             <a class="btn" href="./">{icon("x")}"Leave the demo"</a>
         </aside>

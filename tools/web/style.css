@@ -152,6 +152,10 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .topbar .btn.quiet { color: var(--shell-ink-2); }
 .topbar .btn.quiet:hover:not(:disabled) { color: var(--shell-ink); background: rgb(255 255 255 / 0.08); }
 .topbar .conn-sub { color: var(--shell-ink-2); }
+/* Outlined: the page's own first step is the green one. */
+.topbar .btn:not(.quiet) { background: transparent; border-color: var(--shell-ink-2); color: var(--shell-ink); }
+.topbar .btn:not(.quiet):hover { background: rgb(255 255 255 / 0.08); }
+.conn-demo { display: none; }
 .topbar a:focus-visible, .topbar .btn:focus-visible { box-shadow: 0 0 0 2px var(--shell-ink); }
 .glance { display: inline-flex; align-items: center; gap: 0.7rem; margin-left: 1rem; padding: 0.3rem 0.5rem; border-radius: var(--r); color: inherit; font-size: var(--t-sm); text-decoration: none; white-space: nowrap; }
 .glance:hover, .update:hover { background: rgb(255 255 255 / 0.08); }
@@ -520,7 +524,7 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .tab:hover { color: var(--ink); }
 .tab:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-.tabpanel[hidden] { display: none; }
+.tabpanel[hidden], .tabs[hidden] { display: none; }
 .tabpanel > .section:last-child { border-bottom: 0; }
 .tabpanel > .section:first-child { border-top: 0; }
 
@@ -836,6 +840,10 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 
 @media (max-width: 860px) {
   .topbar .conn-sub { display: none; }
+  .conn-demo { display: inline; }
+  /* All seven tabs in one row. */
+  .tabs { gap: 0; padding: 0 0.5rem; }
+  .tab { padding-inline: 0.5rem; }
   .glance { margin-left: 0; min-width: 0; }
   .topbar-inner:has(.glance) .topbar-right { flex: none; }
   /* The graph gives way first when the bar runs out of room. */
@@ -981,13 +989,17 @@ input[type="range"] { padding: 0; border: 0; background: none; cursor: pointer; 
 @media (max-resolution: 1.5dppx) { .reader canvas { image-rendering: auto; } }
 .readers figcaption { margin-top: 0.75rem; }
 .does { display: flex; flex-direction: column; gap: 1rem; padding-top: 2rem; border-top: 1px solid var(--rule); }
-.does p { max-width: 44rem; color: var(--ink-2); }
-.does .hint { color: var(--ink-3); }
+.does > p, .does > ol { max-width: 39rem; }
+.does p, .does li { color: var(--ink-2); text-wrap: pretty; }
+.does ol { margin: 0; padding-left: 1.4rem; }
+.does li + li { margin-top: 0.4rem; }
+.does > h2:not(:first-child) { margin-top: 1rem; }
 .does-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem 3.5rem; margin-bottom: 1.25rem; }
 .does-list h3 { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.3rem; }
 .does-list h3 .icon { color: var(--ink-3); }
 
-/* Always in view above the demo's figures, so nobody takes them for real. */
+/* Above the demo's figures, so nobody takes them for real; the top bar says
+   "Demo" too, and stays in view. */
 .demo { display: flex; align-items: center; gap: 0.75rem 2rem; padding: 0.75rem 1rem; border: 1px solid var(--rule-strong); border-radius: var(--r); background: var(--surface); font-size: var(--t-sm); color: var(--ink-2); }
 .demo p { flex: 1; }
 .demo b { color: var(--ink); }

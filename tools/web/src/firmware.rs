@@ -225,10 +225,13 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
     view! {
         <section class="section">
             <div class="section-head">
-                <h2>"Firmware"</h2>
+                <h2>{move || if ui.caps.with(Option::is_some) { "Firmware" } else { "Install the firmware" }}</h2>
                 <p>"Installs over USB. Pairing and settings stay on the board."</p>
             </div>
             <div class="section-body">
+                {(!is_demo() && !serial_available()).then(|| view! {
+                    <p class="status muted">{icon("info")}"Installing needs Chrome or Edge on a computer."</p>
+                })}
                 {move || match index.get() {
                     None => view! {
                         <div class="skeleton" aria-label="Loading releases"><i style="width:50%"></i><i style="width:100%;height:2.4rem"></i></div>
@@ -280,7 +283,8 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
                 {move || if is_demo() {
                     view! { <p class="status muted">{icon("info")}"With a real board, this installs a new version over USB and keeps your settings. The demo has no board to update."</p> }.into_any()
                 } else if !serial_available() {
-                    view! { <p class="status bad">{icon("alert")}"Installing needs Chrome or Edge on a computer."</p> }.into_any()
+                    // Said above.
+                    ().into_any()
                 } else if matches!(ui.conn.get(), Conn::Connected { .. }) && state.get() == FwUi::Idle {
                     view! {
                         <div class="actions">
