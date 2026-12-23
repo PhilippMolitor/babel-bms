@@ -4,9 +4,9 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 
 ## Bluetooth
 
-- **BLE-1 Phone app passthrough over the wired UART link (M).** The stand-in (`firmware/esp32/src/ble/relay.rs`) runs only while the board reaches the BMS over Bluetooth. JBD's UART protocol is the one its app speaks over Bluetooth, so a UART-wired JBD could get a stand-in too, giving its app a wireless link it never had.
 - **BLE-2 Copy the BMS's manufacturer data into the stand-in's advertisement (S).** Apps that pick devices by manufacturer data rather than service UUID or name (possibly JK's) won't list the stand-in. The board would keep the BMS's advertisement from discovery and reuse that field, if real apps turn out to need it.
 - **BLE-3 Drop the vendored TrouBLE (S).** `firmware/esp32/vendor/trouble-host` is TrouBLE 0.7.0 with the connection parameter fix of embassy-rs/trouble#731, without which a JK BMS drops the link every 30 s. Once esp-radio speaks the bt-hci of a TrouBLE release that has the fix, move to that release and delete the folder and its `[patch.crates-io]`.
+- **BLE-4 Phone app passthrough for a wired Daly (M).** Only a wired JBD gets a stand-in. The UART link reads a Daly with its older `A5` frames, while the board speaks another protocol (`D2`) to a Daly over Bluetooth, so what Daly's app sends would probably need translating. Needs a capture of the app and a check whether the wired port answers `D2` frames as well.
 
 ## BMS controls
 

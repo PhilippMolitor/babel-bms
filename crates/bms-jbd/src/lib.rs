@@ -36,6 +36,8 @@ const WRITE: u8 = 0x5A;
 pub const REG_MOS_CONTROL: u8 = 0xE1;
 /// Frame overhead: start, reg/status, len, checksum (2), end, plus one header byte.
 const OVERHEAD: usize = 7;
+/// The longest frame in either direction: the length field is one byte.
+pub const MAX_FRAME: usize = u8::MAX as usize + OVERHEAD;
 
 /// Readable registers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,12 +144,23 @@ pub struct Frame<'a> {
 /// Returns the frame and the number of bytes it occupied. Use [`find_frame`]
 /// when the buffer may start with garbage.
 pub fn parse_frame(buf: &[u8]) -> Result<(Frame<'_>, usize), Error> {
+    let total = frame_len(buf)?;
+    let [_, register, status, _] = buf.array_at(0).ok_or(Error::Incomplete)?;
+    if status != 0 {
+        return Err(Error::Status(status));
+    }
+    let data = buf.get(4..total - 3).ok_or(Error::Incomplete)?;
+    Ok((Frame { register, data }, total))
+}
+
+/// The length of the valid frame at the start of `buf`, a request or a
+/// response (of any status): both have the same layout and checksum.
+fn frame_len(buf: &[u8]) -> Result<usize, Error> {
     if *buf.first().ok_or(Error::Incomplete)? != START {
         return Err(Error::BadStart);
     }
-    let [_, register, status, len] = buf.array_at(0).ok_or(Error::Incomplete)?;
+    let [_, _, _, len] = buf.array_at(0).ok_or(Error::Incomplete)?;
     let len = len as usize;
-    let total = len + OVERHEAD;
     // What the checksum covers, the checksum and the end byte.
     let covered = buf.get(2..4 + len).ok_or(Error::Incomplete)?;
     let [hi, lo, end] = buf.array_at(4 + len).ok_or(Error::Incomplete)?;
@@ -159,11 +172,7 @@ pub fn parse_frame(buf: &[u8]) -> Result<(Frame<'_>, usize), Error> {
     if expected != actual {
         return Err(Error::Checksum { expected, actual });
     }
-    if status != 0 {
-        return Err(Error::Status(status));
-    }
-    let data = covered.get(2..).ok_or(Error::Incomplete)?;
-    Ok((Frame { register, data }, total))
+    Ok(len + OVERHEAD)
 }
 
 /// Scans `buf` for the first valid frame, skipping leading noise.
@@ -333,8 +342,24 @@ impl<const N: usize> Reassembler<N> {
     }
 
     /// Feeds one notification and calls `on_frame` for every complete,
-    /// checksum-valid frame. Corrupt frames and noise are skipped.
+    /// checksum-valid frame. Corrupt frames and noise are skipped, and so
+    /// are answers with an error status.
     pub fn push(&mut self, data: &[u8], mut on_frame: impl FnMut(Frame<'_>)) {
+        self.push_raw(data, |raw| {
+            if let Ok((frame, _)) = parse_frame(raw) {
+                on_frame(frame);
+            }
+        });
+    }
+
+    /// Whether the start of a frame is waiting for the rest.
+    pub fn is_partial(&self) -> bool {
+        !self.buf.is_empty()
+    }
+
+    /// Like [`push`](Self::push), but hands out the whole frame's bytes,
+    /// and takes requests and answers with an error status too.
+    pub fn push_raw(&mut self, data: &[u8], mut on_frame: impl FnMut(&[u8])) {
         for &b in data {
             if self.buf.is_empty() && b != START {
                 continue;
@@ -349,17 +374,12 @@ impl<const N: usize> Reassembler<N> {
                 let _ = self.buf.push(b);
             }
             loop {
-                match parse_frame(&self.buf) {
-                    Ok((frame, n)) => {
-                        on_frame(frame);
+                match frame_len(&self.buf) {
+                    Ok(n) => {
+                        on_frame(self.buf.get(..n).unwrap_or_default());
                         self.consume(n);
                     }
                     Err(Error::Incomplete) => break,
-                    Err(Error::Status(_)) => {
-                        // Valid frame with an error status: drop it whole.
-                        let n = self.buf.get(3).map_or(1, |&l| l as usize + OVERHEAD);
-                        self.consume(n);
-                    }
                     Err(_) => self.resync(),
                 }
                 if self.buf.is_empty() {

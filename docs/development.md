@@ -15,7 +15,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
 | `crates/bms-daly` | Daly BLE (Modbus style) frames, D2 and 0x81 variants; the older `A5` UART protocol (`a5`) | `no_std`, host-tested (BLE on real captures, `A5` on frames built from the documented layout) |
 | `crates/bms-ant` | ANT BLE frames (2021+ protocol) | `no_std`, host-tested on real captures |
-| `crates/bms-uart` | The wired UART link: link settings (Bluetooth or UART, protocol) and the poll cycle for JBD and Daly `A5` | `no_std`, host-tested |
+| `crates/bms-uart` | The wired UART link: link settings (Bluetooth or UART, protocol), the poll cycle for JBD and Daly `A5`, and a phone app's requests to a wired JBD (`app`) | `no_std`, host-tested |
 | `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing, the rules a live link follows (when to give up, PIN order), the phone app passthrough (`relay`: its settings, advertisement and what crosses) | `no_std`, host-tested |
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
 | `crates/onboard-web` | On-board web UI: asset bundle format, WiFi update checks, captive DNS, quick-reset counter | `no_std`, host-tested |
