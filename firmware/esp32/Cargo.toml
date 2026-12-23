@@ -12,6 +12,7 @@ default = ["board-supermini"]
 # built per board by `cargo xtask dist`. Each board picks its chip.
 board-c3-supermini = ["esp32c3"]
 board-devkitc = ["esp32s3"]
+board-s3-lcd-147 = ["esp32s3"]
 board-s3-zero = ["esp32s3"]
 board-supermini = ["esp32s3"]
 # The chip, picked by the board. The ESP32-C3 has no USB device controller,

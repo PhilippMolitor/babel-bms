@@ -87,6 +87,13 @@ pub const BOARDS: &[Board] = &[
         chip: &ESP32S3,
     },
     Board {
+        name: "esp32s3-lcd-147",
+        description: "Waveshare ESP32-S3-LCD-1.47 (USB-A plug, 16 MB flash), Bluetooth BMS, USB battery, VESC CAN, built-in display",
+        flash_size: "16mb",
+        feature: "board-s3-lcd-147",
+        chip: &ESP32S3,
+    },
+    Board {
         name: "esp32s3-devkitc",
         description: "ESP32-S3-DevKitC-1 (8 MB flash or more), Bluetooth BMS, USB battery, VESC CAN",
         flash_size: "8mb",

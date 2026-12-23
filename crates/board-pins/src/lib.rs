@@ -23,8 +23,8 @@ use core::fmt::{self, Write};
 #[cfg(any(test, feature = "example"))]
 pub use board::EXAMPLE;
 pub use board::{
-    BOARDS, Board, BuiltIn, ESP32C3_SUPERMINI, ESP32S3_DEVKITC, ESP32S3_SUPERMINI, ESP32S3_ZERO,
-    Hold, Light, Pad, Rule, UsbEnd, board,
+    BOARDS, Board, BuiltIn, ESP32C3_SUPERMINI, ESP32S3_DEVKITC, ESP32S3_LCD_147, ESP32S3_SUPERMINI,
+    ESP32S3_ZERO, Hold, Light, Pad, Rule, UsbEnd, board,
 };
 
 /// The most pins one feature takes.
