@@ -1,10 +1,10 @@
-//! The VESC motor controller on the CAN bus: pins, settings and bus state.
+//! The CAN bus: what is connected to it, pins, settings and bus state.
 
-use bms_console::{CanBus, CanSettings, CanUpdate, Command};
+use bms_console::{CanBus, CanLimits, CanProtocol, CanSettings, CanStatus, CanUpdate, Command};
 use board_pins::{Feature, PinsUpdate};
 use leptos::prelude::*;
 
-use crate::number::NumberField;
+use crate::number::{NumberField, TenthsField};
 use crate::setup::{Actions, Ctx, Info, Power, RESTARTS, Slots, pin_list};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
@@ -39,7 +39,7 @@ pub(crate) fn can_info(ui: Ui) -> Info {
             None => "Needs 2 pins.",
         };
         return Info::Off(format!(
-            "Sends the battery data to your VESC over CAN. {needs}"
+            "Sends the battery data to a VESC, a solar inverter or a drone. {needs}"
         ));
     };
     if c.id_conflict {
@@ -49,12 +49,42 @@ pub(crate) fn can_info(ui: Ui) -> Info {
         );
     }
     let (tone, title, _) = bus_state(c.bus);
-    let heard = match c.vescs {
-        0 => String::new(),
-        1 => ", 1 VESC heard".into(),
-        n => format!(", {n} VESCs heard"),
-    };
+    let heard = heard(&c);
     Info::On(tone, format!("{title}{heard} ({pins})"))
+}
+
+/// What answers on the bus, for the line under the tab's name.
+fn heard(c: &CanStatus) -> String {
+    match (c.settings.protocol, c.heard) {
+        (_, 0) => String::new(),
+        (CanProtocol::Vesc, 1) => ", 1 VESC heard".into(),
+        (CanProtocol::Vesc, n) => format!(", {n} VESCs heard"),
+        (CanProtocol::Inverter, _) => ", inverter heard".into(),
+        (CanProtocol::DroneCan, 1) => ", 1 device heard".into(),
+        (CanProtocol::DroneCan, n) => format!(", {n} devices heard"),
+    }
+}
+
+fn protocol_name(p: CanProtocol) -> &'static str {
+    match p {
+        CanProtocol::Vesc => "VESC",
+        CanProtocol::Inverter => "Solar inverter",
+        CanProtocol::DroneCan => "Drone",
+    }
+}
+
+/// What still keeps an inverter from being switched on.
+fn limits_missing(l: &CanLimits) -> Option<&'static str> {
+    if l.charge_dv != 0 && l.discharge_dv != 0 && l.discharge_dv >= l.charge_dv {
+        return Some("The lowest voltage has to be below the highest.");
+    }
+    (!l.is_complete()).then_some("Enter all four limits.")
+}
+
+/// A pack voltage in tenths as volts per cell, to check a limit against the
+/// cells' datasheet.
+fn per_cell(dv: u16, cells: usize) -> Option<String> {
+    (dv > 0 && cells > 0).then(|| format!("{:.2} V per cell", f64::from(dv) / 10.0 / cells as f64))
 }
 
 /// Sends `settings` and waits until the board has them, then gives CAN
@@ -75,9 +105,14 @@ async fn start(
 pub(crate) fn can_power(ctx: Ctx) -> Power {
     let ui = ctx.ui;
     // A transceiver on the board has its pins: nothing to choose first.
-    let first = ctx.board.built_in(Feature::Can).is_none();
+    let pins = ctx.board.built_in(Feature::Can).is_none();
+    let limits = move || {
+        let s = ui.can.get().map(|c| c.settings)?;
+        (s.protocol == CanProtocol::Inverter && !s.limits.is_complete())
+            .then_some("Enter the limits for the inverter")
+    };
     Power {
-        first: Signal::stored(first.then_some("Choose its pins")),
+        first: Signal::derive(move || pins.then_some("Choose its pins").or_else(limits)),
         on: Callback::new(move |()| {
             let update = CanUpdate {
                 enabled: Some(true),
@@ -110,11 +145,29 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
         let d = draft.get_untracked();
         let update = CanUpdate {
             enabled: Some(d.enabled),
+            protocol: Some(d.protocol),
             node_id: Some(d.node_id),
             kbps: Some(d.kbps),
             rate_hz: Some(d.rate_hz),
+            charge_dv: Some(d.limits.charge_dv),
+            discharge_dv: Some(d.limits.discharge_dv),
+            charge_da: Some(d.limits.charge_da),
+            discharge_da: Some(d.limits.discharge_da),
         };
         ctx.run(start(ctx, update, move |s| s == d));
+    };
+    let protocol = Memo::new(move |_| draft.get().protocol);
+    let limits = Memo::new(move |_| draft.get().limits);
+    let missing = move || {
+        (protocol.get() == CanProtocol::Inverter)
+            .then(|| limits_missing(&limits.get()))
+            .flatten()
+    };
+    let cells = Memo::new(move |_| ui.data.with(|d| d.as_ref().map_or(0, |s| s.cell_mv.len())));
+    let cell_hint = move |dv: fn(&CanLimits) -> u16, usual: &'static str| {
+        Signal::derive(move || {
+            per_cell(limits.with(dv), cells.get()).unwrap_or_else(|| usual.into())
+        })
     };
     let changed = move || ctx.pins_changed() || board.get().is_some_and(|s| s != draft.get());
     view! {
@@ -131,8 +184,62 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
             }
         })}
         {ctx.board.built_in(Feature::Can).is_none().then(|| view! {
-            <p class="hint">"Needs a CAN transceiver, such as an SN65HVD230, between the board and the VESC."</p>
+            <p class="hint">"Needs a CAN transceiver, such as an SN65HVD230, on these pins."</p>
         })}
+        <h3>"Connected device"</h3>
+        <div class="segmented" role="group" aria-label="Connected device">
+            {CanProtocol::ALL.map(|p| view! {
+                <button type="button" class="segment" aria-pressed=move || (protocol.get() == p).to_string()
+                    on:click=move |_| edit(&|s| {
+                        if s.protocol != p {
+                            s.protocol = p;
+                            s.kbps = p.default_kbps();
+                            s.node_id = p.default_node_id();
+                        }
+                    })>
+                    {protocol_name(p)}
+                </button>
+            }).collect_view()}
+        </div>
+        <Show when=move || protocol.get() == CanProtocol::DroneCan>
+            <p class="hint segmented-hint">"The autopilot sees a DroneCAN smart battery. In ArduPilot, set BATT_MONITOR to 8."</p>
+        </Show>
+        <Show when=move || protocol.get() == CanProtocol::Inverter>
+            <p class="hint segmented-hint">"The inverter sees a Pylontech battery. Set its battery type to Pylontech or lithium over CAN."</p>
+            <h3>"Limits for the inverter"</h3>
+            <p class="hint">"The inverter charges and discharges your pack up to these limits. Take them from the datasheets of your cells and BMS, and use the lower one."</p>
+            <div class="fields">
+                <TenthsField
+                    label="Highest voltage (V)"
+                    hint=cell_hint(|l| l.charge_dv, "Charging stops here")
+                    max=CanLimits::MAX_DV
+                    value=Signal::derive(move || limits.get().charge_dv)
+                    set=move |v| edit(&|s| s.limits.charge_dv = v)
+                />
+                <TenthsField
+                    label="Lowest voltage (V)"
+                    hint=cell_hint(|l| l.discharge_dv, "Discharging stops here")
+                    max=CanLimits::MAX_DV
+                    value=Signal::derive(move || limits.get().discharge_dv)
+                    set=move |v| edit(&|s| s.limits.discharge_dv = v)
+                />
+                <TenthsField
+                    label="Charge current (A)"
+                    hint="At most".to_string()
+                    max=CanLimits::MAX_DA
+                    value=Signal::derive(move || limits.get().charge_da)
+                    set=move |v| edit(&|s| s.limits.charge_da = v)
+                />
+                <TenthsField
+                    label="Discharge current (A)"
+                    hint="At most".to_string()
+                    max=CanLimits::MAX_DA
+                    value=Signal::derive(move || limits.get().discharge_da)
+                    set=move |v| edit(&|s| s.limits.discharge_da = v)
+                />
+            </div>
+            {move || missing().map(|m| view! { <p class="status">{icon("info")}<span>{m}</span></p> })}
+        </Show>
         <Slots ctx=ctx />
         <h3>"Bus"</h3>
         <div class="fields">
@@ -143,21 +250,28 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                         edit(&|s| s.kbps = k);
                     }
                 }>
-                    {vesc_can::BITRATES_KBPS.iter().map(|&k| view! {
+                    {can_bus::BITRATES_KBPS.iter().map(|&k| view! {
                         <option value=k.to_string() selected=move || draft.get().kbps == k>{format!("{k} kbit/s")}</option>
                     }).collect_view()}
                 </select>
-                <small>"VESC Tool default: 500"</small>
+                <small>{move || match protocol.get() {
+                    CanProtocol::Vesc => "VESC Tool default: 500",
+                    CanProtocol::Inverter => "Pylontech uses 500",
+                    CanProtocol::DroneCan => "DroneCAN uses 1000",
+                }}</small>
             </label>
-            <NumberField
-                label="Node ID"
-                hint="Unique on the bus".to_string()
-                min=0
-                max=254
-                value=Signal::derive(move || draft.get().node_id)
-                set=move |id| edit(&|s| s.node_id = id)
-                valid=id_ok
-            />
+            {move || protocol.get().node_ids().map(|(min, max)| view! {
+                <NumberField
+                    label="Node ID"
+                    hint=format!("{min} to {max}, unique on the bus")
+                    min=min
+                    max=max
+                    value=Signal::derive(move || draft.get().node_id)
+                    set=move |id| edit(&|s| s.node_id = id)
+                    valid=id_ok
+                />
+            })}
+            <Show when=move || protocol.get() == CanProtocol::Vesc>
             <NumberField
                 label="Updates per second"
                 hint=format!("1 to {}", CanSettings::MAX_RATE_HZ)
@@ -167,14 +281,50 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                 set=move |hz| edit(&|s| s.rate_hz = hz)
                 valid=rate_ok
             />
+            </Show>
         </div>
         <Actions
             ctx=ctx
             on=on
             changed=Signal::derive(changed)
-            ready=Signal::derive(move || ctx.pins_ready() && id_ok.get() && rate_ok.get())
+            ready=Signal::derive(move || ctx.pins_ready() && match protocol.get() {
+                CanProtocol::Vesc => id_ok.get() && rate_ok.get(),
+                CanProtocol::Inverter => missing().is_none(),
+                CanProtocol::DroneCan => id_ok.get(),
+            })
             save=save
             note=Signal::derive(move || if ctx.pins_changed() || !on.get() { RESTARTS } else { "" })
         />
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_which_limits_are_missing() {
+        let l = CanLimits {
+            charge_dv: 560,
+            discharge_dv: 480,
+            charge_da: 500,
+            discharge_da: 1000,
+        };
+        assert_eq!(limits_missing(&l), None);
+        let none = limits_missing(&CanLimits::default());
+        assert_eq!(none, Some("Enter all four limits."));
+        let swapped = CanLimits {
+            charge_dv: 480,
+            discharge_dv: 560,
+            ..l
+        };
+        assert!(limits_missing(&swapped).is_some_and(|m| m.contains("below")));
+    }
+
+    #[test]
+    fn shows_a_limit_per_cell() {
+        assert_eq!(per_cell(560, 16).as_deref(), Some("3.50 V per cell"));
+        assert_eq!(per_cell(0, 16), None);
+        assert_eq!(per_cell(560, 0), None);
     }
 }

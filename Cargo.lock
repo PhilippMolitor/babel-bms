@@ -75,12 +75,12 @@ dependencies = [
  "bms-display",
  "bms-uart",
  "board-pins",
+ "can-bus",
  "checked-bytes",
  "defmt",
  "heapless",
  "hid-power",
  "onboard-web",
- "vesc-can",
 ]
 
 [[package]]
@@ -173,6 +173,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
+name = "can-bus"
+version = "0.1.0"
+dependencies = [
+ "checked-bytes",
+ "defmt",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -223,6 +231,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
 dependencies = [
  "thiserror",
+]
+
+[[package]]
+name = "dronecan-battery"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "checked-bytes",
+ "defmt",
+ "heapless",
 ]
 
 [[package]]
@@ -295,6 +314,16 @@ dependencies = [
  "bms-core",
  "checked-bytes",
  "defmt",
+]
+
+[[package]]
+name = "inverter-can"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "can-bus",
+ "defmt",
+ "heapless",
 ]
 
 [[package]]
@@ -410,6 +439,7 @@ name = "vesc-can"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "can-bus",
  "checked-bytes",
  "defmt",
  "heapless",
