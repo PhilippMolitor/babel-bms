@@ -20,17 +20,19 @@ pub(crate) enum Tab {
     Computer,
     Vesc,
     Display,
+    Alarms,
     Board,
     Firmware,
     Log,
 }
 
 impl Tab {
-    const ALL: [Tab; 7] = [
+    const ALL: [Tab; 8] = [
         Tab::Bms,
         Tab::Computer,
         Tab::Vesc,
         Tab::Display,
+        Tab::Alarms,
         Tab::Board,
         Tab::Firmware,
         Tab::Log,
@@ -42,6 +44,7 @@ impl Tab {
             Tab::Computer => "Computer",
             Tab::Vesc => "VESC",
             Tab::Display => "Display",
+            Tab::Alarms => "Alarms",
             Tab::Board => "Board",
             Tab::Firmware => "Firmware",
             Tab::Log => "Log",
@@ -54,6 +57,7 @@ impl Tab {
             Tab::Computer => "laptop",
             Tab::Vesc => "bus",
             Tab::Display => "display",
+            Tab::Alarms => "bell",
             Tab::Board => "chip",
             Tab::Firmware => "download",
             Tab::Log => "terminal",
@@ -66,6 +70,7 @@ impl Tab {
             Tab::Computer => "computer",
             Tab::Vesc => "vesc",
             Tab::Display => "display",
+            Tab::Alarms => "alarms",
             Tab::Board => "board",
             Tab::Firmware => "firmware",
             Tab::Log => "log",
@@ -94,7 +99,7 @@ pub(crate) fn tabs(offer: Offer, log: bool) -> Vec<Tab> {
     Tab::ALL
         .into_iter()
         .filter(|t| match t {
-            Tab::Bms | Tab::Vesc | Tab::Display => setup,
+            Tab::Bms | Tab::Vesc | Tab::Display | Tab::Alarms => setup,
             Tab::Computer => offer == Offer::Setup { hid: true },
             Tab::Board => offer != Offer::NoBoard,
             Tab::Firmware => true,
@@ -279,7 +284,14 @@ mod tests {
         let c3 = Offer::Setup { hid: false };
         assert_eq!(
             tabs(c3, false),
-            [Tab::Bms, Tab::Vesc, Tab::Display, Tab::Board, Tab::Firmware]
+            [
+                Tab::Bms,
+                Tab::Vesc,
+                Tab::Display,
+                Tab::Alarms,
+                Tab::Board,
+                Tab::Firmware
+            ]
         );
     }
 

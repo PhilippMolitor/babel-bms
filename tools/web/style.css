@@ -1021,3 +1021,27 @@ input[type="range"] { padding: 0; border: 0; background: none; cursor: pointer; 
   .hero, .does-list { grid-template-columns: minmax(0, 1fr); }
   .demo { flex-direction: column; align-items: flex-start; }
 }
+
+/* --- alarms ------------------------------------------------------------ */
+
+/* A number with its unit after it, inside one frame. */
+.with-unit { display: flex; align-items: center; border: 1px solid var(--rule-strong); border-radius: var(--r); background: var(--surface); transition: border-color 0.15s ease-out; }
+.with-unit:hover { border-color: var(--ink-3); }
+.with-unit:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.with-unit:has(input[aria-invalid="true"]) { border-color: var(--bad); }
+.with-unit input { border: 0; background: none; box-shadow: none; min-width: 0; height: calc(2.25rem - 2px); }
+.with-unit input:focus-visible { box-shadow: none; }
+.with-unit i { flex: none; padding-right: 0.65rem; font-style: normal; font-size: var(--t-sm); color: var(--ink-3); }
+.rule-fields { grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); align-items: start; }
+/* What the alarm does: as wide as its words, not a column each. */
+.fields.then { display: flex; flex-wrap: wrap; align-items: flex-start; margin-top: 0.6rem; }
+.fields.then .field { max-width: 22rem; }
+.fields.then .check { margin-top: 0; min-height: 2.25rem; font-weight: 500; }
+.fields.then .segment { white-space: nowrap; }
+.rule-fields .segmented, .fields.then .segmented { width: fit-content; }
+.actions .delete { margin-left: auto; }
+/* Icon, name, then whatever buttons the row has. */
+.rule > .feat-head { grid-template-columns: 1.25rem minmax(0, 1fr) auto auto; }
+.rules:empty { display: none; }
+.rules > .feat:first-child { border-top: 0; }
+.try { display: flex; align-items: center; gap: 0.75rem; margin-top: 1.25rem; }

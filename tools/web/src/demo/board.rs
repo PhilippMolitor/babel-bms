@@ -3,13 +3,15 @@
 //! the page can't tell the difference: `firmware/esp32/src/console.rs` and
 //! the tasks behind it are what it copies.
 
+use bms_alarms::{Active, Alarms, Buzzer, Rules, Settings as AlarmSettings};
 use bms_ble::{BmsKind, Pin};
 use bms_console::log::{Level, LogLine, LogRing, MsgWriter};
 use bms_console::{
-    CanBus, CanSettings, CanStatus, Command, DisplayAddr, DisplayState, DisplayStatus,
-    DisplayUpdate, HidSettings, HidStatus, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings,
-    LinkState, Name, PairError, PinSource, Pins, PinsStatus, PinsUpdate, RelaySettings,
-    RelayStatus, Reply, Status, UartProtocol, WifiSettings, WifiStatus, kind_str,
+    AlarmAction, AlarmsStatus, AlarmsUpdate, CanBus, CanSettings, CanStatus, Command, DisplayAddr,
+    DisplayState, DisplayStatus, DisplayUpdate, HidSettings, HidStatus, LayoutAction, LayoutStatus,
+    LayoutUpdate, LinkSettings, LinkState, Name, PairError, PinSource, Pins, PinsStatus,
+    PinsUpdate, RelaySettings, RelayStatus, Reply, Status, UartProtocol, WifiSettings, WifiStatus,
+    kind_str,
 };
 use bms_core::BatteryState;
 use bms_display::panel::{Panel, PanelSettings};
@@ -31,6 +33,9 @@ const CONNECT_MS: u64 = 1_200;
 const PAIR_MS: u64 = 2_500;
 const RESTART_MS: u64 = 1_500;
 const DATA_MS: u64 = 1_000;
+
+/// The alarms it comes with: what an e-bike's owner might set.
+const RULES: &str = "soc<20,repeat;cell>4250,0s,repeat,out;temp>550,out;fault,once";
 
 /// What the Bluetooth radio is busy with.
 #[derive(Debug, Clone)]
@@ -163,13 +168,17 @@ pub(crate) struct DemoBoard {
     relay: RelaySettings,
     wifi: WifiSettings,
     screen: Screen,
+    alarms: Alarms,
+    /// The `ALARMS` line sent last, to send the next when it differs.
+    alarms_said: Option<AlarmsStatus>,
 }
 
 impl DemoBoard {
     /// A board in use: paired, with every output switched on.
     pub(crate) fn new(version: &str) -> Self {
         let mut pins = Pins::default();
-        for w in [Wiring::Can, Wiring::Spi] {
+        let alarm = [Wiring::Buzzer(Buzzer::Tone), Wiring::AlarmOut(Active::Low)];
+        for w in [Wiring::Can, Wiring::Spi].into_iter().chain(alarm) {
             if let Some(wires) = Wires::new(w, w.suggest(BOARD, &pins)) {
                 pins = pins.with(wires);
             }
@@ -215,6 +224,11 @@ impl DemoBoard {
             },
             wifi: WifiSettings::default(),
             screen: Screen::new(Panel::find("st7789-284x76")),
+            alarms: Alarms::new(AlarmSettings {
+                enabled: true,
+                rules: Rules::parse(RULES).unwrap_or_default(),
+            }),
+            alarms_said: None,
         };
         b.start();
         b
@@ -227,6 +241,8 @@ impl DemoBoard {
         self.log_at = None;
         self.watch = false;
         self.screen.restart();
+        self.alarms = Alarms::new(self.alarms.settings().clone());
+        self.alarms_said = None;
         self.hid.active = self.hid.settings.enabled;
         self.info(format_args!("BabelBMS starting"));
         self.info(format_args!(
@@ -266,6 +282,7 @@ impl DemoBoard {
                 self.out.push(Reply::Data(s));
             }
         }
+        self.run_alarms();
         while let Some(read) = self.log_at.and_then(|at| self.log.read(at)) {
             self.log_at = Some(read.cursor);
             self.out.push(Reply::Log(read.line));
@@ -379,7 +396,7 @@ impl DemoBoard {
             }
             Command::Pins(u) => self.set_pins(&u),
             Command::Display(u) => self.set_display(&u),
-            Command::Alarms(_) => Reply::error("the demo has no alarms yet"),
+            Command::Alarms(u) => self.set_alarms(&u),
             Command::Layout(u) => self.screen.layout(&u),
             Command::ReadBlock(n) => self.screen.block(n),
             Command::SetBlock(n, b) => self.screen.set_block(n, b),
@@ -550,6 +567,45 @@ impl DemoBoard {
             pins: next,
             restart,
         })
+    }
+
+    fn alarms_status(&self) -> AlarmsStatus {
+        AlarmsStatus {
+            settings: self.alarms.settings().clone(),
+            active: self.alarms.active(),
+            ringing: self.alarms.ringing(),
+        }
+    }
+
+    fn set_alarms(&mut self, u: &AlarmsUpdate) -> Reply {
+        let next = u.apply(self.alarms.settings());
+        if next != *self.alarms.settings() {
+            self.alarms.set(next);
+        }
+        match u.action {
+            Some(AlarmAction::Silence) => self.alarms.silence(),
+            Some(AlarmAction::Test(output)) => self.alarms.test(self.now, output),
+            None => {}
+        }
+        self.alarms.update(self.now, self.reading().as_ref());
+        let status = self.alarms_status();
+        self.alarms_said = Some(status.clone());
+        Reply::Alarms(status)
+    }
+
+    /// Checks the rules, and says so when an alarm starts or ends.
+    fn run_alarms(&mut self) {
+        let before = self.alarms.active();
+        self.alarms.update(self.now, self.reading().as_ref());
+        let status = self.alarms_status();
+        let started = status.active & !before;
+        for i in (0..bms_alarms::MAX_RULES).filter(|i| started >> i & 1 == 1) {
+            self.info(format_args!("alarm {} started", i + 1));
+        }
+        if self.alarms_said.as_ref().is_some_and(|s| *s != status) {
+            self.alarms_said = Some(status.clone());
+            self.out.push(Reply::Alarms(status));
+        }
     }
 
     fn set_display(&mut self, u: &DisplayUpdate) -> Reply {

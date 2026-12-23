@@ -27,6 +27,7 @@
 //! board's own copy isn't: `landing` (what BabelBMS is for) and `demo` (a
 //! simulated board, opened with `?demo`).
 
+mod alarms;
 mod board;
 mod can;
 mod computer;
@@ -84,6 +85,7 @@ fn App() -> impl IntoView {
         caps: RwSignal::new(None),
         pins: RwSignal::new(None),
         tab: RwSignal::new(Tab::Bms),
+        alarms: RwSignal::new(None),
         open: RwSignal::new(None),
         answers: RwSignal::new(0),
         status: RwSignal::new(None),

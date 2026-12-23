@@ -2,9 +2,9 @@
 
 use bms_ble::BmsKind;
 use bms_console::{
-    CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate, LinkSettings, LinkState,
-    LinkUpdate, LogLine, PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Status,
-    WifiStatus, WifiUpdate,
+    AlarmsStatus, AlarmsUpdate, CanStatus, CanUpdate, Command, DisplayUpdate, HidStatus, HidUpdate,
+    LinkSettings, LinkState, LinkUpdate, LogLine, PinsStatus, PinsUpdate, RelayStatus, RelayUpdate,
+    Reply, Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use board_pins::{BuiltIn, Feature};
@@ -93,6 +93,8 @@ pub(crate) struct Ui {
     pub(crate) hid: RwSignal<Option<HidStatus>>,
     /// The Bluetooth passthrough.
     pub(crate) relay: RwSignal<Option<RelayStatus>>,
+    /// The alarms: their rules, and which are on now.
+    pub(crate) alarms: RwSignal<Option<AlarmsStatus>>,
     /// The board's display and its layout.
     pub(crate) screen: Screen,
     pub(crate) error: RwSignal<String>,
@@ -227,8 +229,7 @@ impl Ui {
             Reply::Display(d) => self.screen.on_display(d),
             Reply::Layout(l) => self.screen.on_layout(&l),
             Reply::Block(n, b) => self.screen.on_block(n, b),
-            // No tab shows the alarms yet.
-            Reply::Alarms(_) => {}
+            Reply::Alarms(a) => self.alarms.set(Some(a)),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
@@ -273,6 +274,7 @@ impl Ui {
         self.link.set(None);
         self.hid.set(None);
         self.relay.set(None);
+        self.alarms.set(None);
         self.pins.set(None);
         self.screen.clear();
         self.open.set(None);
@@ -288,6 +290,7 @@ impl Ui {
         send(Command::Can(CanUpdate::default()));
         send(Command::Wifi(WifiUpdate::default()));
         send(Command::Link(LinkUpdate::default()));
+        send(Command::Alarms(AlarmsUpdate::default()));
     }
 
     /// Sends a change and waits until `done`, or for the board's complaint.

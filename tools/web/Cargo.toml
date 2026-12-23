@@ -13,6 +13,7 @@ publish = false
 site = []
 
 [dependencies]
+bms-alarms = { path = "../../crates/bms-alarms" }
 bms-ble = { path = "../../crates/bms-ble" }
 bms-console = { path = "../../crates/bms-console" }
 bms-core = { path = "../../crates/bms-core" }
