@@ -42,6 +42,16 @@ pub fn command(update: LinkUpdate) -> Result<(), ()> {
     UPDATES.try_send(update).map_err(|_| ())
 }
 
+/// Goes back to Bluetooth: the UART's pins were taken away.
+pub async fn use_bluetooth() {
+    UPDATES
+        .send(LinkUpdate {
+            wired: Some(false),
+            protocol: None,
+        })
+        .await;
+}
+
 fn describe(s: LinkSettings) -> &'static str {
     match (s.wired, s.protocol) {
         (false, _) => "Bluetooth",

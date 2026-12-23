@@ -180,24 +180,22 @@ The parser must accept any length ≥ the fixed part and ignore unknown trailing
   firmware tries the PIN saved with the pairing (entered in the USB setup
   app), then `123456`, `123123`, `000000`, and saves the one that works with
   the pairing (record v2). **[verify]** on hardware.
-- **Finding the BMS automatically** (implemented in `crates/bms-ble` and
+- **Recognising a BMS** (implemented in `crates/bms-ble` and
   `firmware/esp32/src/ble/`, for every supported BMS alike):
-  1. Scan for 8 s. A device with `0xFFE0` plus JK's manufacturer ID
+  1. The setup app asks for a scan. A device with `0xFFE0` plus JK's manufacturer ID
      (`0x0B65` / `0x4B4A`) or a `JK…` name is a JK; `0xFFE0` plus an
      `ANT-BLE…` / `ANT@BLE…` name is an ANT; a `DL-…` name, or a Daly
      manufacturer ID with `DL` / `JHB` in its data, is a Daly. A device
      advertising `0xFF00` is a JBD, unless its name is Seplos V2 (`BP00`–`BP29`)
      or TianPower (`TP_`), which reuse that service. `0xFFE0` alone is ignored
      (HM-10 style modules use it too).
-  2. Connect to each candidate, strongest RSSI first, skipping anything below
-     -85 dBm. Accept the first one that has the GATT service and answers with
-     valid data (`0x03` + `0x04` for JBD, a plausible cell-info frame for JK,
+  2. The user picks one from the list. The board never pairs by itself (Phil,
+     2026-12-21). It connects and accepts it if it has the GATT service and
+     answers with valid data (`0x03` + `0x04` for JBD, a plausible cell-info frame for JK,
      a status read for Daly and ANT).
-  3. Save kind + address to the flash page at `0xF3000`, so later boots connect
-     directly. The record survives UF2 updates.
-  4. Holding P1.15 to GND at power-up forgets it. (A vendor feature report can
-     be added with M7.)
-  - If several packs are in range, the first version takes the strongest one.
+  3. Save kind + address in the settings partition, so later boots connect
+     directly. The record survives updates.
+  4. Holding BOOT for 3 s forgets it.
 
 ### 4.2a Reading the BMS's own settings (auto-configuration)
 
@@ -273,12 +271,12 @@ fixed when the device enumerates. On boot:
   needs a **digital isolator** (for example ADuM1201 or ISO7721) with isolated
   power on the BMS side, or the MCU must run only from the BMS side and talk to
   the host through an isolated USB path.
-- That's why **BLE is the default transport**: it's galvanically isolated for free.
+- That's why **BLE is the preferred transport**: it's galvanically isolated for free.
 - **Phil's setup is exactly this case: the pack powers the PC.** So the wired UART
   link is **isolated-only**: the docs and the setup app say so wherever it is
   offered.
 - Implemented (`crates/bms-uart`, `firmware/esp32/src/uart.rs`): UART1 on
-  GPIO6 (TX) / GPIO7 (RX), 9600 8N1, chosen at run time in the setup app
+  the pins chosen in the setup app (suggested GPIO6 TX / GPIO7 RX), 9600 8N1
   (`LINK via=uart proto=jbd|daly`, saved in nvs sector 4). JBD uses the same
   frames as BLE (no PIN on UART). Daly uses the older `A5` protocol (`0x90`
   SoC, `0x93` FETs and remaining capacity, `0x94` counts, `0x95` cells,

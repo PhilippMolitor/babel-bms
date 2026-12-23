@@ -2,8 +2,8 @@
 //!
 //! - Talks to the board over a line protocol (`crates/bms-console`): the
 //!   board scans for BMSes over Bluetooth, pairs with the chosen one and its
-//!   PIN (or reads the BMS over a wired UART), streams live data and takes
-//!   the VESC CAN settings.
+//!   PIN (or reads the BMS over a wired UART), streams live data, and
+//!   switches its features on with the pins chosen here.
 //! - Two ways in, same page:
 //!   - from GitHub Pages, over the board's USB serial port (Web Serial).
 //!     Installs firmware from the latest GitHub Release, served next to this
@@ -15,9 +15,10 @@
 //!
 //! Modules: `board` (the link, `src/platform.js`), `state` (what the page
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
-//! `settings` (the tabs under the battery panel), `usb` (the USB IDs the
-//! port picker lists), and one per panel: `live`,
-//! `link`, `pairing`, `can`, `firmware`, `onboard`, `logs` (the log tab).
+//! `settings` (the tabs under the battery card), `setup` (the features and
+//! their panels), `pinmap` (choosing pins on a drawing of the board), `usb`
+//! (the USB IDs the port picker lists), and one per panel: `live`, `pairing`,
+//! `link` (UART), `computer`, `can`, `relay`, `onboard`, `firmware`, `logs`.
 
 mod board;
 mod can;
@@ -29,8 +30,10 @@ mod live;
 mod logs;
 mod onboard;
 mod pairing;
+mod pinmap;
 mod relay;
 mod settings;
+mod setup;
 mod state;
 mod usb;
 mod view;
@@ -41,7 +44,7 @@ use leptos::task::spawn_local;
 use crate::board::{BOARD, fetch_bytes, onboard_info, serial_available};
 use crate::firmware::{Index, index_url};
 use crate::live::LiveData;
-use crate::settings::Settings;
+use crate::settings::{Settings, Tab};
 use crate::state::{Conn, PairUi, Ui};
 use crate::view::{github_mark, icon, logo};
 
@@ -57,6 +60,12 @@ fn main() {
 fn App() -> impl IntoView {
     let ui = Ui {
         conn: RwSignal::new(Conn::Disconnected),
+        caps: RwSignal::new(None),
+        pins: RwSignal::new(None),
+        display: RwSignal::new(false),
+        tab: RwSignal::new(Tab::Setup),
+        open: RwSignal::new(None),
+        answers: RwSignal::new(0),
         status: RwSignal::new(None),
         devices: RwSignal::new(Vec::new()),
         scanning: RwSignal::new(false),
@@ -117,7 +126,8 @@ fn App() -> impl IntoView {
     };
     let onboard = move || ui.onboard.get();
 
-    let connected = move || matches!(ui.conn.get(), Conn::Connected { .. });
+    // Also while it restarts for a setting: the page stays as it is.
+    let connected = move || ui.caps.with(Option::is_some);
     // Firmware without the link setting says which link it has in `HELLO`.
     let wired = move || match ui.link.get() {
         Some(l) => l.wired,
@@ -129,6 +139,9 @@ fn App() -> impl IntoView {
                 <a class="brand" href="./">{logo()}"BabelBMS"</a>
                 <div class="topbar-right">
                     {move || match ui.conn.get() {
+                        _ if ui.restarting.get() => view! {
+                            <span class="conn"><i class="dot busy"></i>"Restarting…"</span>
+                        }.into_any(),
                         Conn::Disconnected => view! {
                             <span class="conn"><i class="dot muted"></i>"No board"</span>
                         }.into_any(),
@@ -178,13 +191,7 @@ fn App() -> impl IntoView {
             })}
 
             {move || match ui.conn.get() {
-                Conn::Connected { .. } => ().into_any(),
-                _ if ui.restarting.get() => view! {
-                    <div class="intro">
-                        <h1>"The board is restarting"</h1>
-                        <p class="status busy"><span class="spinner" aria-hidden="true"></span>"So the computer picks up the battery setting. Reconnecting…"</p>
-                    </div>
-                }.into_any(),
+                _ if connected() => ().into_any(),
                 c if onboard() => {
                     let busy = c == Conn::Connecting;
                     view! {
@@ -214,7 +221,7 @@ fn App() -> impl IntoView {
                             <h1>"Connect your board"</h1>
                             <p>
                                 "Plug the BabelBMS board into this computer with a USB data cable. "
-                                "From here you pair it with your BMS, set up the VESC link, watch the pack and update the firmware."
+                                "From here you pair it with your BMS, choose what the board does with the data, watch the pack and update the firmware."
                             </p>
                             <button class="btn primary" on:click=connect disabled=!serial_available() || busy>
                                 {icon("plug")}
@@ -233,7 +240,7 @@ fn App() -> impl IntoView {
             <Show when=connected>
                 <LiveData ui=ui />
             </Show>
-            <Settings ui=ui index=index onboard=Signal::derive(onboard) wired=Signal::derive(wired) />
+            <Settings ui=ui index=index onboard=Signal::derive(onboard) />
         </main>
 
         <footer class="footer">

@@ -1,7 +1,7 @@
-//! Wired UART link to the BMS (UART1: TX GPIO6, RX GPIO7, 9600 8N1).
+//! Wired UART link to the BMS (UART1, 9600 8N1).
 //!
 //! Polls once a second with `bms_uart::Poller` (JBD or Daly `A5`) while the
-//! link settings choose UART; idles otherwise. Between polls, switches the
+//! link settings choose UART; idles otherwise, and without pins (`pins.rs`). Between polls, switches the
 //! FETs when the app asks (`fet.rs`). The BMS's UART ground is the
 //! pack's B-: wire it through a digital isolator (`docs/wiring.md`).
 
@@ -11,7 +11,8 @@ use bms_uart::{BAUD, Poller};
 use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::Async;
-use esp_hal::peripherals::{GPIO6, GPIO7, UART1};
+use esp_hal::gpio::AnyPin;
+use esp_hal::peripherals::UART1;
 use esp_hal::uart::{Config, Uart};
 
 use crate::ble::{on_data, set_state};
@@ -30,7 +31,15 @@ const WRITE_SETTLE: Duration = Duration::from_millis(200);
 const MAX_MISSES: u8 = 3;
 
 #[embassy_executor::task]
-pub async fn uart_task(uart: UART1<'static>, tx: GPIO6<'static>, rx: GPIO7<'static>) {
+pub async fn uart_task(uart: UART1<'static>, wires: Option<(AnyPin<'static>, AnyPin<'static>)>) {
+    let mut settings = link::watch();
+    let Some((tx, rx)) = wires else {
+        // Chosen before its pins: the board restarts once it gets them.
+        settings.get_and(|s| s.wired).await;
+        warn!("UART: no pins chosen, no wired BMS link");
+        set_state(LinkState::Idle);
+        return;
+    };
     let config = Config::default().with_baudrate(BAUD);
     let mut uart = match Uart::new(uart, config) {
         Ok(u) => u.with_tx(tx).with_rx(rx).into_async(),
@@ -39,7 +48,6 @@ pub async fn uart_task(uart: UART1<'static>, tx: GPIO6<'static>, rx: GPIO7<'stat
             return;
         }
     };
-    let mut settings = link::watch();
     loop {
         let s = settings.get().await;
         if !s.wired {

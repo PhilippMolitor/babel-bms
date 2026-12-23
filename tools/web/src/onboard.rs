@@ -15,10 +15,11 @@ use wasm_bindgen::prelude::*;
 
 use bms_console::{Command, WifiUpdate};
 
-use crate::board::{fetch_bytes, js_err, send};
+use crate::board::{fetch_bytes, js_err};
 use crate::firmware::{FwUi, Index, PAGES_URL, board_or_legacy, connected_board, default_release};
+use crate::setup::{Actions, Ctx, Info};
 use crate::state::{Conn, Ui};
-use crate::view::icon;
+use crate::view::{Tone, icon};
 
 #[wasm_bindgen(module = "/src/platform.js")]
 extern "C" {
@@ -248,25 +249,22 @@ fn check(name: &str, pass: &str) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn hotspot_info(ui: Ui) -> Info {
+    match ui.wifi.get() {
+        Some(w) if w.on => Info::On(Tone::Good, format!("{} is on now", w.name)),
+        _ => Info::Off("Starts after three quick presses of RESET.".into()),
+    }
+}
+
 /// The board's WiFi hotspot: its name and password (open by default).
 #[component]
-pub fn Hotspot(ui: Ui) -> impl IntoView {
-    let name = RwSignal::new(String::new());
+pub(crate) fn Hotspot(ctx: Ctx) -> impl IntoView {
+    let ui = ctx.ui;
+    let saved = ui.wifi.get_untracked().filter(|w| w.custom);
+    let name = RwSignal::new(saved.map(|w| w.name.to_string()).unwrap_or_default());
     let pass = RwSignal::new(String::new());
-    // The name field follows the board until edited.
-    let edited = RwSignal::new(false);
-    Effect::new(move || {
-        if let Some(w) = ui.wifi.get()
-            && !edited.get_untracked()
-        {
-            name.set(if w.custom {
-                w.name.to_string()
-            } else {
-                String::new()
-            });
-        }
-    });
     let problem = move || check(name.get().trim(), &pass.get());
+    let secured = move || ui.wifi.get().is_some_and(|w| w.secured);
 
     // `clear`: drop the password (open network). An empty password field
     // otherwise keeps whatever the board has.
@@ -276,89 +274,69 @@ pub fn Hotspot(ui: Ui) -> impl IntoView {
         if check(&n, &p).is_some() {
             return;
         }
-        let pass_update = if clear {
-            Some(Default::default())
-        } else if p.is_empty() {
-            None
-        } else {
-            p.as_str().try_into().ok()
-        };
-        let Ok(n) = n.as_str().try_into() else {
-            return;
-        };
-        edited.set(false);
-        pass.set(String::new());
-        send(Command::Wifi(WifiUpdate {
-            name: Some(n),
-            pass: pass_update,
-        }));
+        let cmd = Command::Wifi(WifiUpdate {
+            name: n.as_str().try_into().ok(),
+            pass: if clear {
+                Some(Default::default())
+            } else if p.is_empty() {
+                None
+            } else {
+                p.as_str().try_into().ok()
+            },
+        });
+        let before = ui.answers.get_untracked();
+        ctx.run(ui.change(cmd, move |ui| ui.answers.get_untracked() != before));
     };
 
     view! {
-        <section class="section">
-            <div class="section-head">
-                <h2>"WiFi hotspot"</h2>
-                <p>
-                    "Press RESET three times in a row and the board opens its own WiFi, with this page on it, for phones and computers without USB. "
-                    "Changes apply the next time it starts."
-                </p>
+        <p class="hint">
+            "Press RESET three times quickly and the board opens its own WiFi with this page on it, for phones and computers without USB. It stays available, so you can always get back in."
+        </p>
+        {move || ui.wifi.get().map(|w| view! {
+            <div class="row">
+                <span class="row-label">"Network"</span>
+                <span class="row-value">
+                    <b>{w.name.to_string()}</b>
+                    <span class="muted-text">
+                        {if w.secured { " · password protected" } else { " · open, no password" }}
+                        {if w.on { " · on now" } else { "" }}
+                    </span>
+                </span>
             </div>
-            <div class="section-body">
-                {move || match ui.wifi.get() {
-                    Some(w) => view! {
-                        <div class="row">
-                            <span class="row-label">"Network"</span>
-                            <span class="row-value">
-                                <b>{w.name.to_string()}</b>
-                                <span class="muted-text">
-                                    {if w.secured { " · password protected" } else { " · open, no password" }}
-                                    {if w.on { " · on now" } else { "" }}
-                                </span>
-                            </span>
-                        </div>
-                    }.into_any(),
-                    None => view! {
-                        <div class="skeleton" aria-label="Reading the hotspot settings"><i style="width:50%"></i></div>
-                    }.into_any(),
-                }}
-                <div class="fields">
-                    <label class="field">
-                        <span>"Name"</span>
-                        <input
-                            maxlength="32"
-                            autocomplete="off"
-                            placeholder="BabelBMS-… (default)"
-                            prop:value=move || name.get()
-                            on:input=move |ev| { edited.set(true); name.set(event_target_value(&ev)) }
-                        />
-                    </label>
-                    <label class="field">
-                        <span>"Password"</span>
-                        <input
-                            type="password"
-                            maxlength="63"
-                            autocomplete="new-password"
-                            placeholder=move || if ui.wifi.get().is_some_and(|w| w.secured) { "unchanged" } else { "none: open network" }
-                            prop:value=move || pass.get()
-                            on:input=move |ev| pass.set(event_target_value(&ev))
-                        />
-                    </label>
-                </div>
-                {move || problem().map(|m| view! { <p class="status bad">{icon("alert")}{m}</p> })}
-                <div class="actions">
-                    <button
-                        class="btn primary"
-                        on:click=move |_| save(false)
-                        disabled=move || problem().is_some() || ui.wifi.get().is_none()
-                    >
-                        "Save"
-                    </button>
-                    {move || ui.wifi.get().is_some_and(|w| w.secured).then(|| view! {
-                        <button class="btn quiet" on:click=move |_| save(true)>"Remove password"</button>
-                    })}
-                </div>
-                <p class="hint">"A password has 8 to 63 characters. An open hotspot lets anyone in range change settings while it is on. It switches off after 10 minutes with nobody joined."</p>
-            </div>
-        </section>
+        })}
+        <div class="fields">
+            <label class="field">
+                <span>"Network name"</span>
+                <input
+                    maxlength="32"
+                    autocomplete="off"
+                    placeholder="BabelBMS-… (default)"
+                    prop:value=move || name.get()
+                    on:input=move |ev| name.set(event_target_value(&ev))
+                />
+            </label>
+            <label class="field">
+                <span>"Password"</span>
+                <input
+                    type="password"
+                    maxlength="63"
+                    autocomplete="new-password"
+                    placeholder=move || if secured() { "Unchanged" } else { "None: open network" }
+                    prop:value=move || pass.get()
+                    on:input=move |ev| pass.set(event_target_value(&ev))
+                />
+                {move || secured().then(|| view! {
+                    <small><button type="button" class="link-btn" on:click=move |_| save(true)>"Remove the password"</button></small>
+                })}
+            </label>
+        </div>
+        {move || problem().map(|m| view! { <p class="status bad">{icon("alert")}<span>{m}</span></p> })}
+        <Actions
+            ctx=ctx
+            on=true
+            ready=Signal::derive(move || problem().is_none())
+            save=move |()| save(false)
+            note="Used the next time it starts. An open hotspot lets anyone in range change settings while it is on; it switches off after 10 minutes with nobody joined."
+        />
     }
 }

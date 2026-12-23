@@ -50,6 +50,7 @@ bms-daly = { path = "../../crates/bms-daly", features = ["defmt"] }
 bms-jbd = { path = "../../crates/bms-jbd", features = ["defmt"] }
 bms-jk = { path = "../../crates/bms-jk", features = ["defmt"] }
 bms-uart = { path = "../../crates/bms-uart", features = ["defmt"] }
+board-pins = { path = "../../crates/board-pins", features = ["defmt"] }
 hid-power = { path = "../../crates/hid-power", features = ["defmt"] }
 onboard-web = { path = "../../crates/onboard-web", features = ["defmt"] }
 vesc-can = { path = "../../crates/vesc-can", features = ["defmt"] }
