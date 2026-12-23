@@ -46,6 +46,15 @@ extern "C" {
     ) -> Result<JsValue, JsValue>;
 }
 
+/// Whether the page runs on the demo's board (`demo`), which only the public
+/// site's build has.
+pub(crate) fn is_demo() -> bool {
+    #[cfg(feature = "site")]
+    return crate::demo::on();
+    #[cfg(not(feature = "site"))]
+    false
+}
+
 thread_local! {
     pub(crate) static BOARD: RefCell<Option<Board>> = const { RefCell::new(None) };
 }
@@ -83,6 +92,10 @@ pub(crate) async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
 
 pub(crate) fn send(cmd: Command) {
     let line = cmd.to_line();
+    #[cfg(feature = "site")]
+    if is_demo() {
+        return crate::demo::send(line.to_string());
+    }
     spawn_local(async move {
         let board = BOARD.with(|b| {
             b.borrow()

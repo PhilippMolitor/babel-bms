@@ -178,7 +178,7 @@ const ANSWER_MS: u32 = 2000;
 /// The display as the page knows it; all `Copy` handles.
 #[derive(Clone, Copy)]
 pub(crate) struct Screen {
-    /// `None` from firmware without displays.
+    /// `None` until the board says.
     pub(crate) status: RwSignal<Option<DisplayStatus>>,
     /// The layout as edited here, once read from the board.
     pub(crate) layout: RwSignal<Option<Layout>>,

@@ -16,6 +16,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 | Later work, with ids and complexity | `docs/backlog.md` |
 | The setup line protocol (USB serial, WebSocket) | `crates/bms-console/src/lib.rs` |
 | On-board web UI: hotspot, web server, updates over WiFi | `firmware/esp32/src/wifi.rs`, `web.rs`, `crates/onboard-web` |
+| Landing page and demo of the public site (feature `site`) | `tools/web/src/landing.rs`, `tools/web/src/demo` |
 | VESC CAN packets and how a BMS maps onto them | `crates/vesc-can/src/lib.rs` |
 | Displays: layout, components, panels | `crates/bms-display/src/lib.rs`, `panel.rs`, `firmware/esp32/src/display.rs` |
 | Which pins a board has, which feature uses which | `crates/board-pins/src/lib.rs`, `firmware/esp32/src/pins.rs` |
@@ -44,7 +45,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 | `cargo xtask dist [--out <dir>] [--bundle <f> --images <dir>]` | Every board's image and `index.json` (the web app's firmware list), as for a release; `--bundle`/`--images` join parts built elsewhere |
 | `cargo xtask boards` | The boards a release ships images for |
 | `cargo xtask commit-msg <file>` / `commits <range>` | The commit convention for one message (hook) or a range (CI on pull requests) |
-| `cd tools/web && trunk serve` | The web app on http://localhost:8080 |
+| `cd tools/web && trunk serve --features site` | The web app on http://localhost:8080, as the public site has it (without `--features site`: as the board serves it) |
 
 Run cargo with `--locked` in automation. Never edit `Cargo.lock` by hand.
 

@@ -232,7 +232,7 @@ impl Ui {
         }
     }
 
-    /// The board went away: so does what the page knew about it.
+    /// What the board's link to the BMS is doing.
     fn link(&self) -> Option<LinkState> {
         self.status.with(|s| s.as_ref().map(|s| s.state))
     }
@@ -254,6 +254,7 @@ impl Ui {
         self.read_at.set(None);
     }
 
+    /// The board went away: so does what the page knew about it.
     fn forget_board(&self) {
         self.caps.set(None);
         self.status.set(None);
@@ -365,6 +366,11 @@ impl Ui {
         self.error.set(String::new());
         self.conn.set(Conn::Connecting);
         let ui = self;
+        #[cfg(feature = "site")]
+        if crate::board::is_demo() {
+            crate::demo::start(ui);
+            return self.meet().await;
+        }
         let on_line = Closure::<dyn FnMut(String)>::new(move |l| ui.on_line(l));
         let on_close = Closure::<dyn FnMut()>::new(move || {
             BOARD.with(|b| b.borrow_mut().take());
@@ -402,6 +408,11 @@ impl Ui {
             }
         }
         BOARD.with(|b| *b.borrow_mut() = Some(board));
+        self.meet().await
+    }
+
+    /// Greets the board on a link that just opened, and gives it time to answer.
+    async fn meet(self) -> Result<(), String> {
         self.greet();
         TimeoutFuture::new(1500).await;
         if self.conn.get_untracked() == Conn::Connecting {

@@ -183,7 +183,8 @@ pub(crate) fn Settings(
 
     view! {
         <div class="settings" id="settings">
-            <div class="tabs" role="tablist" aria-label="Settings" on:keydown=keydown>
+            // One tab is no choice; its panel has its own title.
+            <div class="tabs" role="tablist" aria-label="Settings" hidden=move || list.with(Vec::len) < 2 on:keydown=keydown>
                 <For each=move || list.get() key=|t| *t let:tab>
                     <button
                         class="tab"

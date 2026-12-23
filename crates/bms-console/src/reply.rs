@@ -129,9 +129,6 @@ pub struct CanStatus {
 pub enum LinkState {
     /// Not paired, and nothing asked for.
     Idle,
-    /// Looking for a BMS to pair with automatically: only firmware from
-    /// before pairing became a choice in the app does that.
-    Discovering,
     /// Scanning for the app (`SCAN`).
     Scanning,
     /// Trying a BMS for the app (`PAIR`).
@@ -143,9 +140,8 @@ pub enum LinkState {
 }
 
 impl LinkState {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 6] = [
         Self::Idle,
-        Self::Discovering,
         Self::Scanning,
         Self::Pairing,
         Self::Connecting,
@@ -156,7 +152,6 @@ impl LinkState {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Idle => "idle",
-            Self::Discovering => "discovering",
             Self::Scanning => "scanning",
             Self::Pairing => "pairing",
             Self::Connecting => "connecting",

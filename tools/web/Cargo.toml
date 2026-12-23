@@ -6,6 +6,12 @@ description = "BabelBMS web app: set up a board over USB (Web Serial) and instal
 license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 
+[features]
+# What only the public site has: the landing page and the demo. The copy the
+# board serves is built without it (xtask/src/web.rs), as its flash is small
+# and whoever opens it has a board.
+site = []
+
 [dependencies]
 bms-ble = { path = "../../crates/bms-ble" }
 bms-console = { path = "../../crates/bms-console" }
@@ -38,6 +44,7 @@ web-sys = {
     "HtmlSelectElement",
     "ImageData",
     "KeyboardEvent",
+    "Location",
     "Navigator",
     "PointerEvent",
     "RequestCache",

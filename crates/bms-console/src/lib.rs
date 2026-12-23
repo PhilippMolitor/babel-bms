@@ -52,7 +52,7 @@ pub use bms_uart::{LinkSettings, Protocol as UartProtocol};
 pub use board_pins::{Pins, PinsUpdate};
 use heapless::String;
 pub use hid_power::{OnBattery, Settings as HidSettings};
-pub use onboard_web::wifi::{Name as WifiName, Pass as WifiPass};
+pub use onboard_web::wifi::{Name as WifiName, Pass as WifiPass, WifiSettings};
 pub use vesc_can::Settings as CanSettings;
 
 /// Longest line either side sends (a `DATA` line with 32 cells fits).

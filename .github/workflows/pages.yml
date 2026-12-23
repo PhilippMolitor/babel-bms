@@ -75,9 +75,10 @@ jobs:
           if [ -n "$url" ]; then
             echo "BABEL_BMS_PAGES_URL=$url" >> "$GITHUB_ENV"
           fi
+      # `site`: the landing page and the demo, which the board's copy leaves out.
       - name: Build
         working-directory: tools/web
-        run: trunk build --release
+        run: trunk build --release --features site
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

@@ -138,7 +138,7 @@ impl EventHandler for ScanHandler {
 /// Shows the link state on the LED and in the setup app.
 pub fn set_state(state: LinkState) {
     led::set(match state {
-        LinkState::Discovering | LinkState::Scanning | LinkState::Pairing => Status::Discovering,
+        LinkState::Scanning | LinkState::Pairing => Status::Discovering,
         LinkState::Connecting => Status::Connecting,
         LinkState::Connected => Status::Connected,
         LinkState::Locked => Status::Locked,

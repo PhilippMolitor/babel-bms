@@ -10,6 +10,8 @@ A new board does nothing until you switch something on. In the setup app you pic
 
 > **Status:** early. The firmware builds and its logic is tested on a computer. It has run on an ESP32-C3 board, but most features have not been confirmed on real hardware yet.
 
+**[Try the demo](https://babel-bms.molitor.dev/?demo)** in your browser: the whole setup app on a simulated board and battery, no hardware needed.
+
 ![The setup app with a board connected](docs/images/web-app.png)
 
 ## What you need

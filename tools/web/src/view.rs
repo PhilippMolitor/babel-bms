@@ -31,7 +31,6 @@ pub(crate) fn pair_error(e: PairError) -> &'static str {
 pub(crate) fn state_label(s: LinkState) -> &'static str {
     match s {
         LinkState::Idle => "Not paired",
-        LinkState::Discovering => "Looking for a BMS",
         LinkState::Scanning => "Scanning",
         LinkState::Pairing => "Pairing",
         LinkState::Connecting => "Connecting to the BMS",
@@ -65,10 +64,7 @@ impl Tone {
 pub(crate) fn state_tone(s: LinkState) -> Tone {
     match s {
         LinkState::Connected => Tone::Good,
-        LinkState::Discovering
-        | LinkState::Scanning
-        | LinkState::Pairing
-        | LinkState::Connecting => Tone::Busy,
+        LinkState::Scanning | LinkState::Pairing | LinkState::Connecting => Tone::Busy,
         LinkState::Locked => Tone::Warn,
         LinkState::Idle => Tone::Muted,
     }

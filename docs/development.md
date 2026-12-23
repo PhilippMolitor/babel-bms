@@ -41,7 +41,7 @@ cargo xtask ci          # full gate; runs before every push and in CI
 cargo xtask flash       # build and flash a board in download mode (espflash)
 cargo xtask flash --board esp32s3-devkitc   # the same for the DevKitC-1
 cargo xtask flash --board esp32c3-supermini # the ESP32-C3 SuperMini
-cd tools/web && trunk serve   # the setup app on http://localhost:8080
+cd tools/web && trunk serve --features site   # the setup app on http://localhost:8080
 ```
 
 The full command list is in [`AGENTS.md`](../AGENTS.md#commands).
@@ -99,6 +99,15 @@ Three quick resets (each within 3 seconds of the last) open the hotspot **BabelB
 A firmware update over WiFi takes the same `babel-bms-<board>.bin` file the USB install writes, or downloads a release when the phone has internet. The board writes the new firmware into its second app slot and the app into its `web` partition, checks both, switches over and restarts with the hotspot on. A file for another chip or another flash layout is refused and the old firmware stays. Every board shares a layout, so the board checks the chip id in the image header too. The other ESP32-S3 board's file is taken; the app offers the right one, and the wrong one only moves the LED pin. If the app in flash is missing or damaged, the board serves a small built-in page that only installs a firmware file.
 
 The hotspot is open by default. The setup app can rename it and set a WPA2 password, from its next start. It switches off after 10 minutes with no device joined, and at the next normal start.
+
+## Landing page and demo
+
+The web app is built twice from the same source. The build for the public site has the Cargo feature `site` (`pages.yml`); the copy the board serves (`cargo xtask web-bundle`) is built without it. Only with `site` does the app contain:
+
+- the landing page (`tools/web/src/landing.rs`), shown while no board is connected: what BabelBMS is for, on a simulated pack,
+- the demo (`tools/web/src/demo`), opened with `?demo`. `demo/board.rs` is a board that exists only in the page. It takes the lines of the setup protocol and answers as the firmware does, so every panel works on it unchanged, and `demo/pack.rs` simulates the batteries behind it. The firmware tab doesn't install anything there.
+
+A new command in the setup protocol needs an answer in `demo/board.rs` too; the compiler points at the missing match arm.
 
 ## Setup protocol
 

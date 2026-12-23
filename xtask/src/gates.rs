@@ -8,9 +8,8 @@ use std::{path::Path, time::Instant};
 
 use anyhow::{Context as _, bail};
 
-use crate::{cmd::Cmd, firmware};
+use crate::{cmd::Cmd, firmware, web::DIR as WEB};
 
-pub const WEB: &str = "tools/web";
 /// TrouBLE with a fix of ours (its `PATCHED.md`).
 const TROUBLE: &str = "firmware/esp32/vendor/trouble-host";
 
@@ -61,9 +60,15 @@ const CHECK: &[(&str, Step)] = &[
             .run()
     }),
     ("clippy web", |r| {
-        Cmd::new("cargo", &r.join(WEB))
-            .args(["clippy", "--locked", "--", "-D", "warnings"])
-            .run()
+        // As the board serves it, and as the public site does.
+        for features in [&[][..], &["--features", "site"]] {
+            Cmd::new("cargo", &r.join(WEB))
+                .args(["clippy", "--locked"])
+                .args(features)
+                .args(["--", "-D", "warnings"])
+                .run()?;
+        }
+        Ok(())
     }),
     ("clippy firmware", |r| {
         // Every board: each picks its own pins (firmware/esp32/src/board.rs).
@@ -91,7 +96,8 @@ const CI_EXTRA: &[(&str, Step)] = &[
     ("web tests", |r| {
         // The web app builds for wasm32 by default; its tests run on the host.
         Cmd::new("cargo", &r.join(WEB))
-            .args(["test", "--locked", "--target", &host_target(r)?])
+            .args(["test", "--locked", "--all-features"])
+            .args(["--target", &host_target(r)?])
             .run()
     }),
     ("trouble tests", |r| {
