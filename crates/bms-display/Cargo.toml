@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 description = "no_std battery screens for small OLEDs and color LCDs: layout model, components, panel table"
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]
