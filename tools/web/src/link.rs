@@ -22,6 +22,9 @@ pub(crate) fn uart_info(ui: Ui) -> Info {
             state_tone(s.state),
             format!("{} ({pins})", state_label(s.state)),
         ),
+        _ if ui.built_in(Feature::Uart).is_some() => {
+            Info::Off("For JBD and older Daly, on the board's own port.".into())
+        }
         _ => Info::Off("For JBD and older Daly. Needs an isolator and 2 pins.".into()),
     }
 }
@@ -58,13 +61,16 @@ pub(crate) fn UartForm(ctx: Ctx) -> impl IntoView {
             .with(|s| s.as_ref().is_some_and(|s| s.paired.is_some()))
     };
     view! {
-        <div class="alert warn">
-            {icon("alert")}
-            <p>
-                <b>"Put a digital isolator in between."</b>
-                " The UART ground is the pack's B−. A plain wire can bypass the BMS's protection."
-            </p>
-        </div>
+        // A port on the board comes with its isolator (`BuiltIn::uart`).
+        {ctx.board.built_in(Feature::Uart).is_none().then(|| view! {
+            <div class="alert warn">
+                {icon("alert")}
+                <p>
+                    <b>"Put a digital isolator in between."</b>
+                    " The UART ground is the pack's B−. A plain wire can bypass the BMS's protection."
+                </p>
+            </div>
+        })}
         <div class="fields">
             <label class="field">
                 <span>"BMS"</span>

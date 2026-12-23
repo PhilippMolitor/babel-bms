@@ -12,6 +12,10 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 
 - **CTL-1 Balancer switch for JBD, ANT and Daly (M).** The setup app's balancing switch shows only for JK, the one BMS here that reports its balancer switch and takes a plain write for it (register `0x1F`, state in the settings frame). JBD keeps it in the function configuration register (`0x2D`), written only in factory mode, which some firmware answers by dropping the FETs. ANT's "balancer" write (`0x000D`/`0x000E`) reads back only as balancing being active, so the app couldn't tell the switch from the balancer being idle. Daly's protocols here have no known balancer write. Each needs captures from a real BMS first.
 
+## Boards
+
+- **BRD-1 Choose the light's driver per board (S).** The firmware picks it by chip: a WS2812 on the ESP32-S3, a plain LED that is lit when low on the ESP32-C3. A board that differs (the Heltec WiFi LoRa 32 V3 is an ESP32-S3 with a plain LED) has to say `led: None` and stays dark. Add the kind of light to the board's table with the first board that needs it, so it can be tried there.
+
 ## Computer (USB HID)
 
 - **HID-2 Accessory battery on macOS (M).** macOS types a HID power device whose top-level usage is `0x84:0x06` Peripheral Device as an accessory battery, not a UPS: no "on UPS power" alert, and no UPS shutdown either (which Macs with their own battery skip anyway). Windows' `hidbatt` only takes the UPS collection, so this would be a second descriptor behind a setting. Check how macOS shows it before offering it.

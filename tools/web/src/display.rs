@@ -3,7 +3,7 @@
 
 use bms_console::{DisplayState, DisplayUpdate};
 use bms_display::panel::{PANELS, Panel, PanelSettings};
-use board_pins::{Feature, Wiring};
+use board_pins::{Board, BuiltIn, Feature, Wiring};
 use leptos::prelude::*;
 
 use crate::editor::Editor;
@@ -26,9 +26,10 @@ pub(crate) fn wiring_for(panel: Option<&Panel>, saved: Option<Wiring>) -> Wiring
 
 pub(crate) fn display_info(ui: Ui) -> Info {
     if pin_list(ui, Feature::Display).is_none() {
-        return Info::Off(
-            "Shows your pack on a small OLED or color LCD. Needs 2 to 6 pins.".into(),
-        );
+        return Info::Off(match ui.built_in(Feature::Display) {
+            Some(_) => "Shows your pack on the board's display.".into(),
+            None => "Shows your pack on a small OLED or color LCD. Needs 2 to 6 pins.".into(),
+        });
     }
     let Some(panel) = ui.screen.panel() else {
         return Info::On(Tone::Warn, "Choose which display it is".into());
@@ -115,6 +116,8 @@ pub(crate) fn DisplayForm(ctx: Ctx, views: Views) -> impl IntoView {
                 on:click=move |_| wire(w)>{label}</button>
         }
     };
+    // The board has its display: there is none to choose, and no way to wire it.
+    let built_in = ctx.board.built_in(Feature::Display).is_some();
     let half = move |v: View, label: &'static str| {
         view! {
             <button type="button" class="segment"
@@ -126,12 +129,12 @@ pub(crate) fn DisplayForm(ctx: Ctx, views: Views) -> impl IntoView {
         <Show when=move || views.ready.get()>
             <div class="segmented" role="group" aria-label="Display settings">
                 {half(View::Layout, "Layout")}
-                {half(View::Hardware, "Display and pins")}
+                {half(View::Hardware, if built_in { "Display" } else { "Display and pins" })}
             </div>
         </Show>
         {problem}
         <div class="half" hidden=move || views.layout()>
-        <label class="field">
+        {(!built_in).then(|| view! { <label class="field">
             <span>"Your display"</span>
             <select disabled=move || ctx.saving() on:change=move |ev| {
                 let Some(chosen) = Panel::find(&event_target_value(&ev)) else {
@@ -144,9 +147,9 @@ pub(crate) fn DisplayForm(ctx: Ctx, views: Views) -> impl IntoView {
                 <optgroup label="Color LCD">{options(true)}</optgroup>
                 <optgroup label="Monochrome OLED">{options(false)}</optgroup>
             </select>
-        </label>
+        </label> })}
         {move || panel.get().map(|p| view! {
-            {(!p.color).then(|| view! {
+            {(!p.color && !built_in).then(|| view! {
                 <h3>"Connection"</h3>
                 <p class="hint">"A module with four pins uses I²C, one with six or more uses SPI."</p>
                 <div class="segmented" role="group" aria-label="Display connection">
@@ -159,6 +162,8 @@ pub(crate) fn DisplayForm(ctx: Ctx, views: Views) -> impl IntoView {
         <Actions
             ctx=ctx
             on=on
+            // Once a built-in display is on, only the picture is left to set.
+            saves=!built_in
             ready=Signal::derive(move || panel.get().is_some() && ctx.pins_ready())
             save=move |()| ctx.run(ctx.save_pins())
             off=move |()| ctx.turn_off(Feature::Display)
@@ -167,7 +172,7 @@ pub(crate) fn DisplayForm(ctx: Ctx, views: Views) -> impl IntoView {
         {move || panel.get().map(|p| view! {
             <h3>"Picture"</h3>
             <p class="hint">"Changes here show on the display at once."</p>
-            <PanelFields ui=ui panel=p />
+            <PanelFields ui=ui board=ctx.board panel=p />
         })}
         </div>
         <div class="half" hidden=move || !views.layout()>
@@ -204,8 +209,14 @@ fn from_choice(v: &str) -> Option<bool> {
 
 /// How the chosen display sits, and what differs on this module.
 #[component]
-fn PanelFields(ui: Ui, panel: &'static Panel) -> impl IntoView {
+fn PanelFields(ui: Ui, board: &'static Board, panel: &'static Panel) -> impl IntoView {
     let screen = ui.screen;
+    let built_in = board.built_in(Feature::Display);
+    // The way round it is usually mounted, or is on this board.
+    let usual = built_in.and_then(|b| b.panel());
+    let usual = usual.map_or(panel.rotation, |p| p.rotation);
+    // An OLED dims by itself, an LCD by its backlight's pin.
+    let dims = !panel.color || built_in.is_none_or(BuiltIn::has_backlight);
     let settings = Memo::new(move |_| {
         screen
             .status
@@ -252,15 +263,14 @@ fn PanelFields(ui: Ui, panel: &'static Panel) -> impl IntoView {
                 }>
                     {(0..4u8).map(|r| {
                         let (w, h) = panel.size(r);
-                        // The way round it is usually mounted, and upside down from there.
-                        let turned = if (r + 4 - panel.rotation) % 4 >= 2 { ", turned over" } else { "" };
+                        let turned = if (r + 4 - usual) % 4 >= 2 { ", turned over" } else { "" };
                         view! {
                             <option value=r.to_string() selected=move || settings.with(|s| s.rotation) == r>{format!("{w} × {h}{turned}")}</option>
                         }
                     }).collect_view()}
                 </select>
             </label>
-            <label class="field">
+            {dims.then(|| view! { <label class="field">
                 <span>{move || format!("Brightness: {} %", settings.with(|s| s.brightness))}</span>
                 <input
                     type="range"
@@ -272,10 +282,11 @@ fn PanelFields(ui: Ui, panel: &'static Panel) -> impl IntoView {
                         set(DisplayUpdate { brightness: Some(b), ..none() });
                     }
                 />
-                {panel.color.then(|| view! { <small>"Needs the backlight pin wired to the board"</small> })}
-            </label>
+                {(panel.color && built_in.is_none()).then(|| view! { <small>"Needs the backlight pin wired to the board"</small> })}
+            </label> })}
         </div>
-        <details class="osd-more">
+        // What a built-in display needs is known (`Board::panel`).
+        {built_in.is_none().then(|| view! { <details class="osd-more">
             <summary>"Fix wrong colors or a shifted picture"</summary>
             <p class="hint">{icon("info")}"Modules sold under the same name differ. The usual settings of this display are the automatic ones."</p>
             <div class="fields">
@@ -336,7 +347,7 @@ fn PanelFields(ui: Ui, panel: &'static Panel) -> impl IntoView {
                     "The backlight lights up when its pin is low"
                 </label>
             })}
-        </details>
+        </details> })}
     }
 }
 

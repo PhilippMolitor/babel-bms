@@ -3,15 +3,19 @@ name = "board-pins"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "no_std pin tables of the BabelBMS boards, and which feature uses which pin"
+description = "no_std tables of the BabelBMS boards: pins, built-in parts, and which feature uses which pin"
 repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [features]
 defmt = ["dep:defmt"]
+# A made-up board with built-in parts, for the tests of other crates.
+example = []
 
 [dependencies]
+# What a built-in display is.
+bms-display.workspace = true
 defmt = { workspace = true, optional = true }
 
 [dev-dependencies]

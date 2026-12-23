@@ -232,6 +232,9 @@ dependencies = [
 [[package]]
 name = "board-pins"
 version = "0.1.0"
+dependencies = [
+ "bms-display",
+]
 
 [[package]]
 name = "bumpalo"

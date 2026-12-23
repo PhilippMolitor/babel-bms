@@ -1,23 +1,30 @@
-//! Which feature uses which pin, on every board.
+//! The boards: their pins, what is built into them, and which feature uses
+//! which pin.
 //!
 //! One firmware image per board serves every wiring: features that need pins
 //! (CAN, the wired UART, a display, the debug log) start switched off, and
 //! giving one its pins in the setup app switches it on.
 //!
 //! - [`Board`]: the pins a board brings out, and what each may be used for.
+//!   A board with parts of its own (a display, a CAN transceiver) lists them
+//!   as [`BuiltIn`]s: their pins, the levels they need held ([`Hold`]) and
+//!   the display's settings are fixed.
 //! - [`Wiring`]: what a feature needs, as a list of [`Role`]s. A display
 //!   comes in two wirings, SPI and I²C.
 //! - [`Pins`]: the pins every feature has, as saved in flash and sent over
-//!   the setup protocol (`PINS`). [`Pins::check`] refuses a pin used twice
-//!   and pins the board needs itself.
+//!   the setup protocol (`PINS`). [`Pins::check`] refuses a pin used twice,
+//!   pins the board needs itself, and other pins for a built-in part.
 #![no_std]
 
 mod board;
 
 use core::fmt::{self, Write};
 
+#[cfg(any(test, feature = "example"))]
+pub use board::EXAMPLE;
 pub use board::{
-    BOARDS, Board, ESP32C3_SUPERMINI, ESP32S3_DEVKITC, ESP32S3_SUPERMINI, Pad, Rule, UsbEnd, board,
+    BOARDS, Board, BuiltIn, ESP32C3_SUPERMINI, ESP32S3_DEVKITC, ESP32S3_SUPERMINI, Hold, Pad, Rule,
+    UsbEnd, board,
 };
 
 /// The most pins one feature takes.
@@ -109,7 +116,7 @@ pub enum Wiring {
 }
 
 impl Wiring {
-    pub fn roles(self) -> &'static [Role] {
+    pub const fn roles(self) -> &'static [Role] {
         match self {
             Self::Can => CAN,
             Self::Uart => UART,
@@ -119,7 +126,7 @@ impl Wiring {
         }
     }
 
-    pub fn feature(self) -> Feature {
+    pub const fn feature(self) -> Feature {
         match self {
             Self::Can => Feature::Can,
             Self::Uart => Feature::Uart,
@@ -128,11 +135,15 @@ impl Wiring {
         }
     }
 
-    /// Pins for this wiring on `board`: the usual ones where they are free
-    /// in `pins`, else free ones that need no care. An optional wire whose
+    /// Pins for this wiring on `board`: those of the part built into it, or
+    /// else the usual ones where they are free in `pins`, else free ones that need no care. An optional wire whose
     /// usual pin is taken is left out. What `pins` holds for the same
     /// feature counts as free.
     pub fn suggest(self, board: &Board, pins: &Pins) -> Slots {
+        let part = board.built_in(self.feature()).map(|b| b.wires());
+        if let Some(w) = part.filter(|w| w.wiring == self) {
+            return w.slots;
+        }
         let mut usual: Slots = [None; MAX_ROLES];
         let from: &[Option<u8>] = match self {
             // The pins every board used before they could be chosen.
@@ -150,7 +161,8 @@ impl Wiring {
         let mut out: Slots = [None; MAX_ROLES];
         for (i, role) in self.roles().iter().enumerate() {
             let used = |g: u8, out: &Slots| taken(g) || out.contains(&Some(g));
-            let own = usual.get(i).copied().flatten().filter(|&g| !used(g, &out));
+            let own = usual.get(i).copied().flatten();
+            let own = own.filter(|&g| board.usable(g) && !used(g, &out));
             let pin = own.or_else(|| {
                 if role.optional {
                     return None;
@@ -183,13 +195,23 @@ pub struct Wires {
 
 impl Wires {
     /// `None` when a required wire has no pin or a slot without a role has one.
-    pub fn new(wiring: Wiring, slots: Slots) -> Option<Self> {
-        let roles = wiring.roles();
-        let ok = slots.iter().enumerate().all(|(i, pin)| match roles.get(i) {
-            Some(role) => role.optional || pin.is_some(),
-            None => pin.is_none(),
-        });
-        ok.then_some(Self { wiring, slots })
+    pub const fn new(wiring: Wiring, slots: Slots) -> Option<Self> {
+        let mut roles = wiring.roles();
+        let mut pins: &[Option<u8>] = &slots;
+        while let [pin, more @ ..] = pins {
+            match roles {
+                [role, rest @ ..] => {
+                    if !role.optional && pin.is_none() {
+                        return None;
+                    }
+                    roles = rest;
+                }
+                [] if pin.is_some() => return None,
+                [] => {}
+            }
+            pins = more;
+        }
+        Some(Self { wiring, slots })
     }
 
     pub fn wiring(&self) -> Wiring {
@@ -269,6 +291,8 @@ pub enum PinError {
     Unavailable(u8),
     /// Two wires on one pin.
     Twice(u8),
+    /// The part this feature uses is built into the board, on other pins.
+    BuiltIn(Feature),
 }
 
 /// At most 32 characters: the longest error the setup protocol carries.
@@ -277,6 +301,7 @@ impl fmt::Display for PinError {
         match self {
             Self::Unavailable(g) => write!(f, "GPIO{g} can't be used"),
             Self::Twice(g) => write!(f, "GPIO{g} is already in use"),
+            Self::BuiltIn(x) => write!(f, "{}: the pins are built in", x.name()),
         }
     }
 }
@@ -399,21 +424,29 @@ impl Pins {
                     .find(|(p, _)| *p == gpio)
                     .map(|(_, r)| (w.wiring.feature(), r.name))
             })
-            .or_else(|| (self.light && board.led == gpio).then_some((Feature::Light, "")))
+            .or_else(|| (self.light && board.led == Some(gpio)).then_some((Feature::Light, "")))
     }
 
     /// Whether `board` can run these pins.
     pub fn check(&self, board: &Board) -> Result<(), PinError> {
+        for w in self.wires() {
+            let feature = w.wiring.feature();
+            match board.built_in(feature) {
+                Some(b) if b.wires() != w => return Err(PinError::BuiltIn(feature)),
+                Some(_) => {}
+                None => {
+                    if let Some((g, _)) = w.iter().find(|(g, _)| !board.usable(*g)) {
+                        return Err(PinError::Unavailable(g));
+                    }
+                }
+            }
+        }
         let all = || {
             self.wires()
                 .flat_map(|w| w.slots.into_iter().flatten())
-                .chain(self.light.then_some(board.led))
+                .chain(board.led.filter(|_| self.light))
         };
         for (i, g) in all().enumerate() {
-            // The light's pin is always the board's own.
-            if !board.usable(g) && g != board.led {
-                return Err(PinError::Unavailable(g));
-            }
             if all().take(i).any(|other| other == g) {
                 return Err(PinError::Twice(g));
             }

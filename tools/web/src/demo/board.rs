@@ -555,6 +555,9 @@ impl DemoBoard {
         let Some(next) = u.apply(&self.screen.settings) else {
             return Reply::error("bad display settings");
         };
+        if !BOARD.allows_panel(&next) {
+            return Reply::error("the display is built in");
+        }
         self.screen.settings = next;
         self.screen.fit();
         let state = match (self.screen.settings.panel, self.pins.display()) {

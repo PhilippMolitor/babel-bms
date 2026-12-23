@@ -167,6 +167,13 @@ fn look(board: &Board, pins: &Pins, draft: Option<&Draft>, gpio: u8) -> (Look, S
             let tag = ["BOOT", "USB"].into_iter().find(|t| why.contains(t));
             (Look::Reserved, tag.unwrap_or_default().into())
         }
+        // Its feature is off, but nothing else gets the pin.
+        Some(Rule::BuiltIn(b)) => {
+            let wire = b.wires().iter().find(|(g, _)| *g == gpio);
+            // Else it is one the part needs held (`Hold`).
+            let name = wire.map_or("Power", |(_, r)| r.name);
+            (Look::Reserved, wire_label(b.feature(), name))
+        }
         None => (Look::Reserved, String::new()),
     }
 }
@@ -183,6 +190,7 @@ fn about(board: &Board, pins: &Pins, draft: Option<&Draft>, gpio: u8) -> (String
     let text = match board.rule(gpio) {
         Some(Rule::Care(why)) => format!("{why} {CAN_DO}"),
         Some(Rule::Reserved(why)) => why.into(),
+        Some(Rule::BuiltIn(b)) => format!("Wired to the board's {}.", b.name()),
         _ => CAN_DO.into(),
     };
     (title, text)
@@ -395,7 +403,7 @@ mod tests {
         assert!(d.fits(&S3, &can(4, 5)));
         assert!(!d.fits(&S3, &can(1, 5)));
         // The light is a feature too.
-        d.pick(S3.led);
+        d.pick(S3.led.unwrap());
         assert!(!d.fits(&S3, &Pins::default()));
         // Its own saved pins are no conflict.
         assert!(Draft::new(Wiring::Can, &S3, &can(1, 2)).fits(&S3, &can(1, 2)));
@@ -418,6 +426,26 @@ mod tests {
         let kit = &board_pins::ESP32S3_DEVKITC;
         assert_eq!(look(kit, &pins, None, 0), (Look::Reserved, "BOOT".into()));
         assert_eq!(look(kit, &pins, None, 19), (Look::Reserved, "USB".into()));
+    }
+
+    #[test]
+    fn the_map_says_what_is_built_in() {
+        let board = &board_pins::EXAMPLE;
+        let off = Pins::default();
+        assert_eq!(
+            look(board, &off, None, 4),
+            (Look::Reserved, "CAN TX".into())
+        );
+        assert_eq!(look(board, &off, None, 12).1, "Clock");
+        assert_eq!(
+            look(board, &off, None, 13),
+            (Look::Reserved, "Power".into())
+        );
+        let can = board.built_in(Feature::Can).unwrap().wires();
+        assert_eq!(look(board, &off.with(can), None, 4).0, Look::Used);
+        let (title, text) = about(board, &off, None, 4);
+        assert_eq!(title, "GPIO4 can't be used");
+        assert_eq!(text, "Wired to the board's CAN transceiver.");
     }
 
     #[test]

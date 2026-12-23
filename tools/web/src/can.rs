@@ -34,7 +34,13 @@ pub(crate) fn bus_state(b: CanBus) -> (Tone, &'static str, &'static str) {
 pub(crate) fn can_info(ui: Ui) -> Info {
     let on = ui.can.get().filter(|c| c.settings.enabled);
     let Some((c, pins)) = on.zip(pin_list(ui, Feature::Can)) else {
-        return Info::Off("Sends the battery data to your VESC over CAN. Needs 2 pins.".into());
+        let needs = match ui.built_in(Feature::Can) {
+            Some(_) => "The transceiver is on the board.",
+            None => "Needs 2 pins.",
+        };
+        return Info::Off(format!(
+            "Sends the battery data to your VESC over CAN. {needs}"
+        ));
     };
     if c.id_conflict {
         return Info::On(
@@ -98,7 +104,9 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                 })}
             }
         })}
-        <p class="hint">"Needs a CAN transceiver, such as an SN65HVD230, between the board and the VESC."</p>
+        {ctx.board.built_in(Feature::Can).is_none().then(|| view! {
+            <p class="hint">"Needs a CAN transceiver, such as an SN65HVD230, between the board and the VESC."</p>
+        })}
         <Slots ctx=ctx />
         <h3>"Bus"</h3>
         <div class="fields">

@@ -304,9 +304,29 @@ const MX: u8 = 0x40;
 const MV: u8 = 0x20;
 const BGR: u8 = 0x08;
 
+/// `a == b`, which a `const fn` can't say yet.
+const fn same(mut a: &[u8], mut b: &[u8]) -> bool {
+    while let ([x, a_rest @ ..], [y, b_rest @ ..]) = (a, b) {
+        if *x != *y {
+            return false;
+        }
+        (a, b) = (a_rest, b_rest);
+    }
+    a.is_empty() && b.is_empty()
+}
+
 impl Panel {
-    pub fn find(id: &str) -> Option<&'static Self> {
-        PANELS.iter().find(|p| p.id == id)
+    /// `const`, so that a board with a built-in display names it at compile
+    /// time (`board-pins`).
+    pub const fn find(id: &str) -> Option<&'static Self> {
+        let mut rest = PANELS;
+        while let [p, more @ ..] = rest {
+            if same(p.id.as_bytes(), id.as_bytes()) {
+                return Some(p);
+            }
+            rest = more;
+        }
+        None
     }
 
     /// Width and height as drawn, after `rotation` quarter turns.
@@ -352,18 +372,7 @@ pub struct PanelSettings {
 
 impl Default for PanelSettings {
     fn default() -> Self {
-        Self {
-            panel: None,
-            rotation: 0,
-            brightness: 80,
-            invert: None,
-            bgr: None,
-            mirror: false,
-            offset: None,
-            mhz: 0,
-            address: 0x3C,
-            backlight_low: false,
-        }
+        Self::NONE
     }
 }
 
@@ -374,12 +383,26 @@ impl PanelSettings {
     /// Bytes in flash (a multiple of 4: flash writes whole words).
     pub const LEN: usize = 40;
 
+    /// No display.
+    const NONE: Self = Self {
+        panel: None,
+        rotation: 0,
+        brightness: 80,
+        invert: None,
+        bgr: None,
+        mirror: false,
+        offset: None,
+        mhz: 0,
+        address: 0x3C,
+        backlight_low: false,
+    };
+
     /// Settings for a panel, all as usual for it.
-    pub fn for_panel(panel: &'static Panel) -> Self {
+    pub const fn for_panel(panel: &'static Panel) -> Self {
         Self {
             panel: Some(panel),
             rotation: panel.rotation,
-            ..Self::default()
+            ..Self::NONE
         }
     }
 
