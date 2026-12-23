@@ -55,12 +55,7 @@ pub(crate) struct TargetEntry {
 
 /// A board's name for people; unknown ids (a newer release) show as they are.
 pub(crate) fn board_label(target: &str) -> &str {
-    match target {
-        "esp32s3-supermini" => "ESP32-S3 SuperMini",
-        "esp32s3-devkitc" => "ESP32-S3-DevKitC-1",
-        "esp32c3-supermini" => "ESP32-C3 SuperMini",
-        other => other,
-    }
+    board_pins::board(target).map_or(target, |b| b.label)
 }
 
 /// The board a connected firmware runs on, if any.

@@ -327,10 +327,10 @@ pub(crate) fn PinMap(
                     </div>
                 }).collect_view()}
             </div>
-            {(!board.back.is_empty()).then(|| view! {
+            {(!board.pads.is_empty()).then(|| view! {
                 <div class="back-pads">
-                    <h3>"Solder pads on the back"</h3>
-                    <div>{board.back.iter().map(|g| pin(*g)).collect_view()}</div>
+                    <h3>"Solder pads"</h3>
+                    <div>{board.pads.iter().map(|g| pin(*g)).collect_view()}</div>
                 </div>
             })}
             <div class="about" aria-live="polite">
@@ -403,7 +403,7 @@ mod tests {
         assert!(d.fits(&S3, &can(4, 5)));
         assert!(!d.fits(&S3, &can(1, 5)));
         // The light is a feature too.
-        d.pick(S3.led.unwrap());
+        d.pick(S3.led_gpio().unwrap());
         assert!(!d.fits(&S3, &Pins::default()));
         // Its own saved pins are no conflict.
         assert!(Draft::new(Wiring::Can, &S3, &can(1, 2)).fits(&S3, &can(1, 2)));

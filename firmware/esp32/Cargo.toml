@@ -12,6 +12,7 @@ default = ["board-supermini"]
 # built per board by `cargo xtask dist`. Each board picks its chip.
 board-c3-supermini = ["esp32c3"]
 board-devkitc = ["esp32s3"]
+board-s3-zero = ["esp32s3"]
 board-supermini = ["esp32s3"]
 # The chip, picked by the board. The ESP32-C3 has no USB device controller,
 # so no USB battery: the setup console runs on its USB-Serial-JTAG port.
@@ -54,6 +55,7 @@ bms-uart = { path = "../../crates/bms-uart", features = ["defmt"] }
 board-pins = { path = "../../crates/board-pins", features = ["defmt"] }
 hid-power = { path = "../../crates/hid-power", features = ["defmt"] }
 onboard-web = { path = "../../crates/onboard-web", features = ["defmt"] }
+status-light = { path = "../../crates/status-light", features = ["defmt"] }
 vesc-can = { path = "../../crates/vesc-can", features = ["defmt"] }
 
 esp-alloc = { version = "0.12.0", features = ["defmt"] }

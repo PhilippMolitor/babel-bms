@@ -18,10 +18,11 @@ Some pins have a job on the board already:
 
 | Pin | Use |
 | --- | --- |
-| GPIO19 / GPIO20 | ESP32-S3: USB D- / D+ (the SuperMini's USB-C port; the DevKitC-1's port marked USB): HID battery and setup serial port |
+| GPIO19 / GPIO20 | ESP32-S3: USB D- / D+ (the USB-C port of the SuperMini and the S3-Zero; the DevKitC-1's port marked USB): HID battery and setup serial port |
 | GPIO18 / GPIO19 | ESP32-C3: USB D- / D+ (the SuperMini's USB-C port): the chip's USB-Serial-JTAG port, setup only (no battery) |
-| GPIO48 (S3 SuperMini), GPIO38 (DevKitC-1 v1.1) | WS2812 status LED (on the board). Switch the light off in the setup app to use the pin |
-| GPIO8 (C3 SuperMini) | Blue status LED (on the board, lit when low): the same rhythms in one colour; a locked BMS is three quick flashes. Free when the light is off |
+| GPIO48 (S3 SuperMini), GPIO38 (DevKitC-1 v1.1) | [Status LED](#status-led) (WS2812). Switch the light off in the setup app to use the pin |
+| GPIO21 (S3-Zero) | [Status LED](#status-led) (WS2812). The pin goes nowhere else |
+| GPIO8 (C3 SuperMini) | [Status LED](#status-led) (blue only, lit when low). Free when the light is off |
 | GPIO0 (GPIO9 on the C3 SuperMini) | BOOT button: hold 3 s to forget the paired BMS |
 
 The app marks pins to take care with, such as start-up pins the chip reads when it powers on, and won't offer the ones the board needs itself. The full list per board is in `crates/board-pins/src/board.rs`. On the C3 SuperMini, GPIO4 to GPIO7 double as the chip's JTAG pins; the firmware uses the USB-Serial-JTAG port instead, so they are free.
@@ -87,14 +88,24 @@ Modules sold under one name differ. If the picture is shifted, has red and blue 
 
 ## Status LED
 
-The light can be switched off in the setup app's **Board** tab.
+Every board shows the same patterns. Each has its own rhythm, so a board with a single-color LED (the C3 SuperMini's is blue) tells you the same as one with an RGB LED, which adds the color.
 
-| Colour | Meaning |
+| Rhythm | Color (RGB LED) | Meaning |
+| --- | --- | --- |
+| one short flash every 3 s | white | no BMS set up |
+| fast blink, 4 a second | blue | searching or pairing, started from the setup app |
+| slow blink, 1 a second | yellow | connecting to the paired BMS (or waiting for the BMS to answer on the wired link) |
+| on | green | connected, data flowing |
+| three quick flashes, then a pause | red | the BMS is password protected: pair again with its PIN |
+| flicker | purple | a firmware update over WiFi is being written |
+
+While the WiFi hotspot is on, one more short flash, cyan on an RGB LED, comes before each round of the pattern. In a single color, "no BMS set up" then flashes twice every 3 s, and "connected" is on with a short gap about once a second.
+
+| Board | LED |
 | --- | --- |
-| short white flash every 3 s | no BMS set up |
-| blue, fast blink | searching or pairing, started from the setup app |
-| yellow, slow blink | connecting to the paired BMS (or waiting for the BMS to answer on the wired link) |
-| green | connected, data flowing |
-| red | the BMS is password protected: pair again with its PIN |
-| short cyan flash before the pattern | the WiFi hotspot is on (on-board web app) |
-| fast purple | a firmware update over WiFi is being written |
+| ESP32-S3 SuperMini | RGB |
+| ESP32-S3-Zero (Waveshare) | RGB |
+| ESP32-S3-DevKitC-1 v1.1 | RGB |
+| ESP32-C3 SuperMini | single color, blue |
+
+The light can be switched off in the setup app's **Board** tab. If the light stays dark or shows red and green swapped, the firmware may be for another board: the ESP32-S3-Zero looks much like an ESP32-S3 SuperMini but has its light on another pin. Pick your board in the setup app's **Firmware** tab and install again; your settings stay.

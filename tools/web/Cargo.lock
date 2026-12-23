@@ -234,6 +234,7 @@ name = "board-pins"
 version = "0.1.0"
 dependencies = [
  "bms-display",
+ "status-light",
 ]
 
 [[package]]
@@ -1556,6 +1557,10 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "status-light"
+version = "0.1.0"
 
 [[package]]
 name = "syn"

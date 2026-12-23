@@ -16,7 +16,7 @@ A new board does nothing until you switch something on. In the setup app you pic
 
 ## What you need
 
-- An **ESP32-S3 SuperMini** board (4 MB flash), or an Espressif **ESP32-S3-DevKitC-1** (any flash size; plug into the port marked USB).
+- An **ESP32-S3 SuperMini** board or a Waveshare **ESP32-S3-Zero** (4 MB flash each; they look alike, so check the name on the back), or an Espressif **ESP32-S3-DevKitC-1** (any flash size; plug into the port marked USB).
 - Or an **ESP32-C3 SuperMini** (4 MB flash) for the VESC side only: the C3 has no USB device support, so your computer sees no battery. Setup over USB and WiFi works the same.
 - A BMS with Bluetooth, one of:
   - **JBD** (also sold as Xiaoxiang or Jiabaida) with its Bluetooth module,
@@ -33,7 +33,7 @@ A new board does nothing until you switch something on. In the setup app you pic
 2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), connect the setup app to the board and click **Pair a BMS over Bluetooth**. Pick yours from the list, enter its PIN if it has one, and check the reading. The board never pairs by itself, so it can't pick up a neighbour's pack.
 3. **Switch on what you want.** Each has its own tab: **Computer**, **VESC** and **Display**. The BMS's own phone app is switched on in the **BMS** tab. Everything else stays off, and a dot on a tab shows what is on.
 
-The board remembers all of it and reconnects by itself on every start. The LED tells you what it is doing: a short white flash with no BMS set up, blue while it searches or pairs, yellow while it connects, green when data is flowing. The full list is in [wiring](docs/wiring.md#status-led).
+The board remembers all of it and reconnects by itself on every start. The light on the board tells you what it is doing: a short flash with no BMS set up, a fast blink while it searches or pairs, a slow blink while it connects, steady when data is flowing. RGB lights add a color to each. The full list is in [wiring](docs/wiring.md#status-led).
 
 ## The setup app
 

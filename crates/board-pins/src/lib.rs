@@ -23,8 +23,8 @@ use core::fmt::{self, Write};
 #[cfg(any(test, feature = "example"))]
 pub use board::EXAMPLE;
 pub use board::{
-    BOARDS, Board, BuiltIn, ESP32C3_SUPERMINI, ESP32S3_DEVKITC, ESP32S3_SUPERMINI, Hold, Pad, Rule,
-    UsbEnd, board,
+    BOARDS, Board, BuiltIn, ESP32C3_SUPERMINI, ESP32S3_DEVKITC, ESP32S3_SUPERMINI, ESP32S3_ZERO,
+    Hold, Light, Pad, Rule, UsbEnd, board,
 };
 
 /// The most pins one feature takes.
@@ -424,7 +424,9 @@ impl Pins {
                     .find(|(p, _)| *p == gpio)
                     .map(|(_, r)| (w.wiring.feature(), r.name))
             })
-            .or_else(|| (self.light && board.led == Some(gpio)).then_some((Feature::Light, "")))
+            .or_else(|| {
+                (self.light && board.led_gpio() == Some(gpio)).then_some((Feature::Light, ""))
+            })
     }
 
     /// Whether `board` can run these pins.
@@ -444,7 +446,7 @@ impl Pins {
         let all = || {
             self.wires()
                 .flat_map(|w| w.slots.into_iter().flatten())
-                .chain(board.led.filter(|_| self.light))
+                .chain(board.led_gpio().filter(|_| self.light))
         };
         for (i, g) in all().enumerate() {
             if all().take(i).any(|other| other == g) {

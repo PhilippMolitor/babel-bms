@@ -11,11 +11,13 @@
 //!
 //! Sources: ESP32-S3 and ESP32-C3 datasheets and hardware design guidelines
 //! (strapping pins), Espressif's ESP32-S3-DevKitC-1 v1.1 guide (headers J1
-//! and J3), and the published SuperMini pinouts.
+//! and J3), Waveshare's ESP32-S3-Zero page and pinout, and the published
+//! SuperMini pinouts.
 
 #[cfg(any(test, feature = "example"))]
 use bms_display::panel::Panel;
 use bms_display::panel::PanelSettings;
+use status_light::{ColorOrder, Kind};
 
 use crate::{DisplayPins, Feature, Pins, Slots, Wires, Wiring};
 
@@ -171,6 +173,30 @@ impl BuiltIn {
     }
 }
 
+/// The light on a board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Light {
+    pub gpio: u8,
+    pub kind: Kind,
+}
+
+impl Light {
+    const fn rgb(gpio: u8, order: ColorOrder) -> Self {
+        Self {
+            gpio,
+            kind: Kind::Rgb(order),
+        }
+    }
+
+    /// A plain LED between its pin and 3V3.
+    const fn lit_low(gpio: u8) -> Self {
+        Self {
+            gpio,
+            kind: Kind::Single { lit_low: true },
+        }
+    }
+}
+
 /// A board's pins.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Board {
@@ -182,12 +208,12 @@ pub struct Board {
     /// The headers, top down.
     pub left: &'static [Pad],
     pub right: &'static [Pad],
-    /// Solder pads on the back.
-    pub back: &'static [u8],
+    /// Solder pads, most of them on the back.
+    pub pads: &'static [u8],
     /// Parts on the board, at most one per feature.
     pub built_in: &'static [BuiltIn],
     /// The light on the board, if it has one.
-    pub led: Option<u8>,
+    pub led: Option<Light>,
     /// UART0's default TX: the ROM prints its start-up messages there.
     pub log: u8,
     pub(crate) care: &'static [(u8, &'static str)],
@@ -236,13 +262,54 @@ pub static ESP32S3_SUPERMINI: Board = Board {
         Gpio(9),
         Gpio(8),
     ],
-    back: &[
+    pads: &[
         14, 15, 16, 17, 18, 21, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 45, 46, 47, 48,
     ],
     built_in: &[],
-    led: Some(48),
+    led: Some(Light::rgb(48, ColorOrder::Grb)),
     log: 43,
     care: &[(3, JTAG_STRAP), (46, LOW_STRAP), (43, ROM_LOG)],
+    reserved: &[(45, FLASH_STRAP)],
+    spi: S3_SPI,
+    i2c: S3_I2C,
+};
+
+/// Waveshare's board. It looks like a SuperMini, but its headers, its solder
+/// pads and its light are different.
+pub static ESP32S3_ZERO: Board = Board {
+    name: "esp32s3-zero",
+    label: "ESP32-S3-Zero (Waveshare)",
+    chip: "ESP32-S3",
+    usb: UsbEnd::Top,
+    left: &[
+        Fixed("5V"),
+        Fixed("GND"),
+        Fixed("3V3"),
+        Gpio(1),
+        Gpio(2),
+        Gpio(3),
+        Gpio(4),
+        Gpio(5),
+        Gpio(6),
+    ],
+    right: &[
+        Gpio(43),
+        Gpio(44),
+        Gpio(13),
+        Gpio(12),
+        Gpio(11),
+        Gpio(10),
+        Gpio(9),
+        Gpio(8),
+        Gpio(7),
+    ],
+    // 14 to 16 are on the front.
+    pads: &[14, 15, 16, 17, 18, 38, 39, 40, 41, 42, 45],
+    built_in: &[],
+    // GPIO21 reaches no header or pad. Red comes first here, not green.
+    led: Some(Light::rgb(21, ColorOrder::Rgb)),
+    log: 43,
+    care: &[(3, JTAG_STRAP), (43, ROM_LOG)],
     reserved: &[(45, FLASH_STRAP)],
     spi: S3_SPI,
     i2c: S3_I2C,
@@ -301,9 +368,9 @@ pub static ESP32S3_DEVKITC: Board = Board {
         Fixed("GND"),
         Fixed("GND"),
     ],
-    back: &[],
+    pads: &[],
     built_in: &[],
-    led: Some(38),
+    led: Some(Light::rgb(38, ColorOrder::Grb)),
     log: 43,
     care: &[
         (3, JTAG_STRAP),
@@ -343,9 +410,9 @@ pub static ESP32C3_SUPERMINI: Board = Board {
         Gpio(1),
         Gpio(0),
     ],
-    back: &[],
+    pads: &[],
     built_in: &[],
-    led: Some(8),
+    led: Some(Light::lit_low(8)),
     log: 21,
     // GPIO8 is a start-up pin too, but the light on it already pulls it
     // the way the chip wants; `LED` covers it.
@@ -383,7 +450,7 @@ pub static EXAMPLE: Board = Board {
         Gpio(13),
         Gpio(12),
     ],
-    back: &[],
+    pads: &[],
     built_in: &[
         BuiltIn::can(4, 5),
         BuiltIn::spi_display(
@@ -408,7 +475,12 @@ pub static EXAMPLE: Board = Board {
     i2c: S3_I2C,
 };
 
-pub static BOARDS: [&Board; 3] = [&ESP32S3_SUPERMINI, &ESP32S3_DEVKITC, &ESP32C3_SUPERMINI];
+pub static BOARDS: [&Board; 4] = [
+    &ESP32S3_SUPERMINI,
+    &ESP32S3_ZERO,
+    &ESP32S3_DEVKITC,
+    &ESP32C3_SUPERMINI,
+];
 
 /// SPI2's own pins on the ESP32-S3 (clock 12, data 11, CS 10), and three
 /// neighbours on the same header.
@@ -430,7 +502,12 @@ impl Board {
                 Gpio(n) => Some(*n),
                 Fixed(_) => None,
             })
-            .chain(self.back.iter().copied())
+            .chain(self.pads.iter().copied())
+    }
+
+    /// The light's pin.
+    pub fn led_gpio(&self) -> Option<u8> {
+        self.led.map(|l| l.gpio)
     }
 
     /// The part on the board that `f` uses, if there is one.
@@ -486,7 +563,7 @@ impl Board {
         Some(match (find(self.reserved), find(self.care)) {
             (Some(why), _) => Rule::Reserved(why),
             (None, Some(why)) => Rule::Care(why),
-            (None, None) if self.led == Some(gpio) => Rule::Care(LED),
+            (None, None) if self.led_gpio() == Some(gpio) => Rule::Care(LED),
             (None, None) => Rule::Free,
         })
     }

@@ -19,6 +19,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 | Landing page and demo of the public site (feature `site`) | `tools/web/src/landing.rs`, `tools/web/src/demo` |
 | VESC CAN packets and how a BMS maps onto them | `crates/vesc-can/src/lib.rs` |
 | Displays: layout, components, panels | `crates/bms-display/src/lib.rs`, `panel.rs`, `firmware/esp32/src/display.rs` |
+| Status light: patterns, kinds of LED | `crates/status-light/src/lib.rs`, `firmware/esp32/src/led.rs` |
 | Which pins a board has, which feature uses which | `crates/board-pins/src/lib.rs`, `firmware/esp32/src/pins.rs` |
 | Firmware tasks, flash layout | `firmware/esp32/src/main.rs`, `firmware/esp32/partitions.csv` |
 
