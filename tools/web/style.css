@@ -466,7 +466,8 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .chart-plot .grid.zero { background: var(--ink-3); opacity: 0.6; }
 .cols { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
 .col { position: relative; }
-.col:hover, .bar {
+.col:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.bar {
   position: absolute;
   left: 50%;
   width: min(60%, 24px);
