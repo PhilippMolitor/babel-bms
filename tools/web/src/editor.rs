@@ -55,6 +55,19 @@ pub(crate) fn metric_label(m: Metric) -> &'static str {
     }
 }
 
+fn kind_icon(k: Kind) -> &'static str {
+    match k {
+        Kind::Value => "number",
+        Kind::Bar => "bar",
+        Kind::Battery => "battery",
+        Kind::Gauge => "gauge",
+        Kind::Graph => "graph",
+        Kind::Cells => "cells",
+        Kind::Status => "info",
+        Kind::Text => "text",
+    }
+}
+
 /// What a block is called in the list.
 fn block_label(b: &Block) -> String {
     let what = if b.kind.has_metric() {
@@ -244,10 +257,57 @@ struct Drag {
     was: Block,
 }
 
+/// How many changes can be undone.
+const MAX_UNDO: usize = 50;
+
+/// The layouts before the one shown, and the ones undone.
+#[derive(Debug, Default)]
+struct Past {
+    now: Option<Layout>,
+    undo: Vec<Layout>,
+    redo: Vec<Layout>,
+    /// A drag already has its step: all of it is undone at once.
+    dragged: bool,
+}
+
+impl Past {
+    /// The layout now shown, whoever changed it.
+    fn saw(&mut self, l: &Layout, dragging: bool) {
+        if self.now.as_ref() == Some(l) {
+            return;
+        }
+        let before = self.now.replace(l.clone());
+        if !(dragging && self.dragged)
+            && let Some(before) = before
+        {
+            if self.undo.len() >= MAX_UNDO {
+                self.undo.remove(0);
+            }
+            self.undo.push(before);
+        }
+        self.redo.clear();
+        self.dragged = dragging;
+    }
+
+    /// The layout one step back, or forward again.
+    fn step(&mut self, back: bool) -> Option<Layout> {
+        let (from, to) = if back {
+            (&mut self.undo, &mut self.redo)
+        } else {
+            (&mut self.redo, &mut self.undo)
+        };
+        let l = from.pop()?;
+        to.extend(self.now.replace(l.clone()));
+        self.dragged = false;
+        Some(l)
+    }
+}
+
 /// What the fields of the inspector work on.
 #[derive(Clone, Copy)]
 struct Picked {
     screen: Screen,
+    past: RwSignal<Past>,
     at: RwSignal<Option<usize>>,
     /// Why the last change was refused.
     note: RwSignal<&'static str>,
@@ -305,6 +365,36 @@ impl Picked {
         });
     }
 
+    /// Moves or resizes the block by grid cells.
+    fn nudge(self, grow: bool, dx: i32, dy: i32) {
+        if let Some((_, (w, h))) = self.screen.panel_untracked() {
+            self.set(|b| *b = dragged(b, grow, dx, dy, grid(w, h)));
+        }
+    }
+
+    /// Whether the block can go there, or be that large.
+    fn can_nudge(self, grow: bool, dx: i32, dy: i32) -> bool {
+        let Some((w, h)) = self.screen.size() else {
+            return false;
+        };
+        self.get(|b| dragged(b, grow, dx, dy, grid(w, h)) != *b)
+            .unwrap_or(false)
+    }
+
+    fn duplicate(self) {
+        let copy = self.now();
+        self.add(|_, grid| copy.map(|b| dragged(&b, false, 2, 2, grid)));
+    }
+
+    /// Undoes the last change, or does it again.
+    fn step(self, back: bool) {
+        let l = self.past.try_update(|p| p.step(back)).flatten();
+        if let Some(to) = l {
+            self.note.set("");
+            self.screen.edit(|l| *l = to);
+        }
+    }
+
     fn add(self, make: impl FnOnce(&Layout, (u8, u8)) -> Option<Block>) {
         let Some((_, (w, h))) = self.screen.panel_untracked() else {
             return;
@@ -329,9 +419,17 @@ pub(crate) fn Editor(ui: Ui) -> impl IntoView {
     let screen = ui.screen;
     let picked = Picked {
         screen,
+        past: RwSignal::new(Past::default()),
         at: RwSignal::new(None),
         note: RwSignal::new(""),
     };
+    Effect::new(move || {
+        screen.layout.with(|l| {
+            if let Some(l) = l {
+                picked.past.update(|p| p.saw(l, false));
+            }
+        });
+    });
     // Another layout: what was picked is gone.
     Effect::new(move || {
         let n = screen
@@ -367,28 +465,32 @@ pub(crate) fn Editor(ui: Ui) -> impl IntoView {
                 <button class="segment" type="button" aria-pressed=move || (!live.get()).to_string() on:click=move |_| live.set(false)>"Sample ride"</button>
                 <button class="segment" type="button" aria-pressed=move || live.get().to_string() on:click=move |_| live.set(true)>"Your BMS"</button>
             </div>
-            <label class="osd-add">
-                <span class="sr-only">"Add a block"</span>
-                <select
-                    prop:value=""
+            <div class="osd-tools">
+                {icon_button("undo", "Undo", Signal::derive(move || picked.past.with(|p| p.undo.is_empty())), move || picked.step(true))}
+                {icon_button("redo", "Redo", Signal::derive(move || picked.past.with(|p| p.redo.is_empty())), move || picked.step(false))}
+            </div>
+        </div>
+        <div class="osd-add" role="group" aria-label="Add a block">
+            <span class="osd-caption">{icon("plus")}"Add"</span>
+            {Kind::ALL.map(|k| view! {
+                <button
+                    class="btn"
+                    type="button"
                     disabled=full
-                    on:change=move |ev| {
-                        let kind = Kind::parse(&event_target_value(&ev));
-                        if let Some(select) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok()) {
-                            select.set_value("");
-                        }
-                        if let Some(kind) = kind {
-                            picked.add(|l, grid| Some(new_block(kind, l, grid)));
-                        }
-                    }
-                >
-                    <option value="">"Add a block…"</option>
-                    {Kind::ALL.map(|k| view! { <option value=k.as_str()>{kind_label(k)}</option> }).collect_view()}
-                </select>
-            </label>
+                    aria-label=format!("Add: {}", kind_label(k))
+                    on:click=move |_| picked.add(|l, grid| Some(new_block(k, l, grid)))
+                >{icon(kind_icon(k))}{kind_label(k)}</button>
+            }).collect_view()}
+            {move || full().then(|| view! {
+                <p class="hint">{format!("This layout has {MAX_BLOCKS} blocks, the most it can have. Delete one to add another.")}</p>
+            })}
         </div>
 
         <Preview ui=ui picked=picked live=live count=count />
+        <BlockTools picked=picked />
+        {move || Some(picked.note.get()).filter(|n| !n.is_empty()).map(|n| view! {
+            <p class="status warn">{icon("alert")}{n}</p>
+        })}
 
         <div class="actions">
             <button
@@ -397,17 +499,74 @@ pub(crate) fn Editor(ui: Ui) -> impl IntoView {
                 disabled=move || saved.get()
                 on:click=move |_| screen.save()
             >"Save layout"</button>
-            {tool(LayoutAction::Revert, "Undo changes", saved)}
+            {tool(LayoutAction::Revert, "Back to the saved layout", saved)}
             {tool(LayoutAction::Default, "Use the default layout", Signal::derive(|| false))}
             {move || (!saved.get()).then(|| view! { <span class="unsaved">"Not saved yet: a restart brings the old layout back"</span> })}
         </div>
-        {move || Some(picked.note.get()).filter(|n| !n.is_empty()).map(|n| view! {
-            <p class="status warn">{icon("alert")}{n}</p>
-        })}
 
         <div class="osd-settings">
             <Inspector picked=picked />
             <ThemeFields screen=screen />
+        </div>
+    }
+}
+
+/// A button that is only an icon; its name shows on hover.
+fn icon_button(
+    name: &'static str,
+    label: &'static str,
+    disabled: Signal<bool>,
+    run: impl Fn() + 'static,
+) -> AnyView {
+    view! {
+        <button class="btn osd-icon" type="button" aria-label=label title=label
+            disabled=move || disabled.get() on:click=move |_| run()>{icon(name)}</button>
+    }
+    .into_any()
+}
+
+/// What can be done with the block picked. Always there, so that it is found
+/// before a block is picked and nothing jumps when one is.
+#[component]
+fn BlockTools(picked: Picked) -> impl IntoView {
+    let none = Memo::new(move |_| picked.get(|_| ()).is_none());
+    let nudge = move |name, label, grow, dx, dy| {
+        let stuck = Signal::derive(move || !picked.can_nudge(grow, dx, dy));
+        icon_button(name, label, stuck, move || picked.nudge(grow, dx, dy))
+    };
+    let size = move |get: fn(&Block) -> u8| {
+        view! { <output class="num">{move || picked.get(get).map_or("–".into(), |v| v.to_string())}</output> }
+    };
+    view! {
+        <div class="osd-block-tools" role="group" aria-label="The picked block">
+            <p class="osd-name" aria-live="polite">
+                {move || picked.get(block_label).unwrap_or_else(|| "Pick a block above to change it".into())}
+            </p>
+            <div class="osd-tools">
+                <span class="osd-caption">"Move"</span>
+                {nudge("left", "Move left", false, -1, 0)}
+                {nudge("up", "Move up", false, 0, -1)}
+                {nudge("down", "Move down", false, 0, 1)}
+                {nudge("right", "Move right", false, 1, 0)}
+            </div>
+            <div class="osd-tools">
+                <span class="osd-caption">"Width"</span>
+                {nudge("minus", "Narrower", true, -1, 0)}
+                {size(|b| b.w)}
+                {nudge("plus", "Wider", true, 1, 0)}
+            </div>
+            <div class="osd-tools">
+                <span class="osd-caption">"Height"</span>
+                {nudge("minus", "Shorter", true, 0, -1)}
+                {size(|b| b.h)}
+                {nudge("plus", "Taller", true, 0, 1)}
+            </div>
+            <div class="osd-tools">
+                <button class="btn" type="button" disabled=move || none.get()
+                    on:click=move |_| picked.duplicate()>{icon("copy")}"Duplicate"</button>
+                <button class="btn osd-delete" type="button" disabled=move || none.get()
+                    on:click=move |_| picked.remove()>{icon("trash")}"Delete"</button>
+            </div>
         </div>
     }
 }
@@ -517,6 +676,7 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
             return;
         };
         let cell = |shown: i32, px: u16| f64::from(shown) * f64::from(CELL) / f64::from(px);
+        picked.past.update(|p| p.dragged = false);
         drag.set_value(Some(Drag {
             block: at,
             grow,
@@ -553,6 +713,11 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
                 (b.x, b.y, b.w, b.h) = (to.x, to.y, to.w, to.h);
             }
         });
+        screen.layout.with_untracked(|l| {
+            if let Some(l) = l {
+                picked.past.update(|p| p.saw(l, true));
+            }
+        });
     };
     let up = move |_: web_sys::PointerEvent| drag.set_value(None);
     let key = move |at: usize, ev: web_sys::KeyboardEvent| {
@@ -569,11 +734,8 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
             _ => return,
         };
         ev.prevent_default();
-        let Some((_, (w, h))) = screen.panel_untracked() else {
-            return;
-        };
         picked.at.set(Some(at));
-        picked.set(|b| *b = dragged(b, ev.shift_key(), dx, dy, grid(w, h)));
+        picked.nudge(ev.shift_key(), dx, dy);
     };
 
     let size = Memo::new(move |_| screen.size().unwrap_or((1, 1)));
@@ -646,7 +808,7 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
                 </div>
             </For>
         </div>
-        <p class="hint osd-hint">"Drag a block to move it, its corner to resize it. Arrow keys move the picked block, with Shift they resize it, Delete removes it."</p>
+        <p class="hint osd-hint">"Drag a block to move it, or its corner to resize it. The buttons below do the same."</p>
     }
 }
 
@@ -1158,7 +1320,7 @@ fn fields(
                     <div class="toolbar">
                         <button class="btn" type="button" disabled=full
                             on:click=move |_| picked.set(|b| { let s = next_stop(b); let _ = b.stops.push(s); })
-                        >"Add a color step"</button>
+                        >{icon("plus")}"Add a color step"</button>
                         {(color && stops > 1).then(|| switch(picked, "Blend between steps", |b| b.blend, |b, v| b.blend = v))}
                     </div>
                 })}
@@ -1185,13 +1347,6 @@ fn fields(
             {number(picked, "Row", "", "1", |b| b.y.to_string(), cell(|b| &mut b.y))}
             {number(picked, "Width", "", "1", |b| b.w.to_string(), cell(|b| &mut b.w))}
             {number(picked, "Height", "", "1", |b| b.h.to_string(), cell(|b| &mut b.h))}
-        </div>
-        <div class="toolbar">
-            <button class="btn" type="button" on:click=move |_| {
-                let copy = picked.now();
-                picked.add(|_, grid| copy.map(|b| dragged(&b, false, 2, 2, grid)));
-            }>"Duplicate"</button>
-            <button class="btn quiet" type="button" on:click=move |_| picked.remove()>"Remove"</button>
         </div>
     }
     .into_any()
@@ -1284,6 +1439,44 @@ mod tests {
         assert_eq!(at(dragged(&b, false, 3, -1, (71, 19))), (7, 1, 10, 5));
         assert_eq!(at(dragged(&b, false, -99, 99, (71, 19))), (0, 14, 10, 5));
         assert_eq!(at(dragged(&b, true, 99, -99, (71, 19))), (4, 2, 67, 1));
+    }
+
+    #[test]
+    fn undo_takes_a_drag_back_at_once() {
+        let mut p = Past::default();
+        let at = |x: u8| {
+            let mut l = defaults::layout(284, 76, true, false);
+            l.blocks.first_mut().unwrap().x = x;
+            l
+        };
+        p.saw(&at(0), false);
+        assert!(p.step(true).is_none(), "nothing changed yet");
+        p.saw(&at(1), false);
+        for x in 2..6 {
+            p.saw(&at(x), true);
+        }
+        // Seen again by the page, once the pointer is up.
+        p.saw(&at(5), false);
+        assert_eq!(p.step(true), Some(at(1)));
+        p.saw(&at(1), false);
+        assert_eq!(p.step(false), Some(at(5)));
+        assert_eq!(p.step(true), Some(at(1)));
+        assert_eq!(p.step(true), Some(at(0)));
+        assert!(p.step(true).is_none());
+        // A new change can't be mixed with undone ones.
+        p.saw(&at(9), false);
+        assert!(p.step(false).is_none());
+    }
+
+    #[test]
+    fn undo_keeps_a_limited_past() {
+        let mut p = Past::default();
+        for x in 0..200 {
+            let mut l = Layout::default();
+            l.theme.accent = Rgb(x);
+            p.saw(&l, false);
+        }
+        assert_eq!(p.undo.len(), MAX_UNDO);
     }
 
     /// Every kind can be added to every display's default layout.
