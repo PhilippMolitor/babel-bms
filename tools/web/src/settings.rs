@@ -187,7 +187,7 @@ pub(crate) fn Settings(
     };
 
     view! {
-        <div class="settings">
+        <div class="settings" id="settings">
             <div class="tabs" role="tablist" aria-label="Settings" on:keydown=keydown>
                 <For each=move || list.get() key=|t| *t let:tab>
                     <button

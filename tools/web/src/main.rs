@@ -16,7 +16,8 @@
 //! Modules: `board` (the link, `src/platform.js`), `state` (what the page
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
 //! `settings` (the tabs under the battery card), `setup` (the features and
-//! their panels), `pinmap` (choosing pins on a drawing of the board), `usb`
+//! their panels), `header` (the pack at a glance in the top bar), `pinmap`
+//! (choosing pins on a drawing of the board), `usb`
 //! (the USB IDs the port picker lists), and one per panel: `live`, `pairing`,
 //! `link` (UART), `computer`, `can`, `relay`, `onboard`, `firmware`, `logs`,
 //! `display` (with `editor`, the layout editor, and `screen`, which keeps the
@@ -29,6 +30,7 @@ mod display;
 mod editor;
 mod fets;
 mod firmware;
+mod header;
 mod link;
 mod live;
 mod logs;
@@ -48,6 +50,7 @@ use leptos::task::spawn_local;
 
 use crate::board::{BOARD, fetch_bytes, onboard_info, serial_available};
 use crate::firmware::{Index, index_url};
+use crate::header::{PackGlance, UpdateLink};
 use crate::live::LiveData;
 use crate::screen::Screen;
 use crate::settings::{Settings, Tab};
@@ -144,7 +147,9 @@ fn App() -> impl IntoView {
         <header class="topbar">
             <div class="topbar-inner">
                 <a class="brand" href="./">{logo()}"BabelBMS"</a>
+                <PackGlance ui=ui />
                 <div class="topbar-right">
+                    <UpdateLink ui=ui index=index />
                     {move || match ui.conn.get() {
                         _ if ui.restarting.get() => view! {
                             <span class="conn"><i class="dot busy"></i>"Restarting…"</span>
@@ -162,7 +167,7 @@ fn App() -> impl IntoView {
                         Conn::Connected { version, .. } => view! {
                             <span class="conn">
                                 <i class="dot good"></i>
-                                <span>"Board " {version}</span>
+                                <span class="conn-board">"Board " {version}</span>
                                 <span class="conn-sub">
                                     {move || if wired() { "wired UART" } else { "Bluetooth" }}
                                     {move || onboard().then_some(", over WiFi")}

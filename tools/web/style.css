@@ -39,6 +39,7 @@
   /* Text on a pin in use (--bar-down). */
   --on-used: #14231d;
 
+  --topbar: 3.25rem;
   --r: 6px;
   --r-card: 12px;
   --card-shadow: 0 1px 2px rgb(27 29 26 / 0.04), 0 4px 16px -8px rgb(27 29 26 / 0.08);
@@ -79,7 +80,8 @@
 
 * { box-sizing: border-box; }
 
-html { accent-color: var(--accent); caret-color: var(--accent); scrollbar-color: var(--rule-strong) transparent; }
+/* Links into the page stop below the top bar, which stays in view. */
+html { scroll-padding-top: calc(var(--topbar) + 1rem); accent-color: var(--accent); caret-color: var(--accent); scrollbar-color: var(--rule-strong) transparent; }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 
 body {
@@ -120,12 +122,23 @@ code { font-family: var(--mono); font-size: 0.9em; }
 
 /* --- shell ------------------------------------------------------------ */
 
-.topbar { background: var(--shell); color: var(--shell-ink); }
+/* Dark in both themes, so its state colours are always the light ones. */
+.topbar {
+  --good: #4fbf98;
+  --busy: #7ea6f2;
+  --warn: #e3a44a;
+  --bad: #f0786b;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--shell);
+  color: var(--shell-ink);
+}
 .topbar-inner {
   max-width: 70rem;
   margin: 0 auto;
   padding: 0 1.25rem;
-  height: 3.25rem;
+  height: var(--topbar);
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -136,6 +149,20 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .topbar .btn.quiet { color: var(--shell-ink-2); }
 .topbar .btn.quiet:hover:not(:disabled) { color: var(--shell-ink); background: rgb(255 255 255 / 0.08); }
 .topbar .conn-sub { color: var(--shell-ink-2); }
+.topbar a:focus-visible, .topbar .btn:focus-visible { box-shadow: 0 0 0 2px var(--shell-ink); }
+.glance { display: inline-flex; align-items: center; gap: 0.7rem; margin-left: 1rem; padding: 0.3rem 0.5rem; border-radius: var(--r); color: inherit; font-size: 0.875rem; text-decoration: none; white-space: nowrap; }
+.glance:hover, .update:hover { background: rgb(255 255 255 / 0.08); }
+.glance b, .glance-power, .glance-fault { flex: none; }
+.glance b { font-weight: 650; }
+.glance b.warn, .glance b.bad, .glance-fault { color: var(--tone); }
+.glance-fault { --tone: var(--bad); display: inline-flex; }
+/* Room for "1234 W out", so the graph's neighbours don't jump. */
+.glance-power { min-width: 5.4rem; }
+.glance-graph path { vector-effect: non-scaling-stroke; }
+.glance-graph .line { fill: none; stroke: #7fd6b5; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.glance-graph .area { fill: #7fd6b5; opacity: 0.18; }
+.glance-graph .zero { stroke: var(--shell-ink-2); opacity: 0.45; }
+.update { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.3rem 0.5rem; border-radius: var(--r); color: #7fd6b5; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .source { display: inline-flex; padding: 0.35rem; margin-right: -0.35rem; border-radius: 6px; color: var(--shell-ink-2); }
 .source:hover { color: var(--shell-ink); background: rgb(255 255 255 / 0.08); }
 .source .icon { width: 1.25rem; height: 1.25rem; }
@@ -620,7 +647,7 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .first p { color: var(--ink-2); margin-top: 0.35rem; max-width: 40rem; }
 /* The board stays in view next to a long panel. */
 .setup { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; }
-.board-side { position: sticky; top: 0; align-self: start; }
+.board-side { position: sticky; top: var(--topbar); align-self: start; }
 .features { min-width: 0; border-right: 1px solid var(--rule); }
 .group { padding: 1.5rem 1.75rem 0.5rem; }
 .group + .group { border-top: 1px solid var(--rule); }
@@ -856,13 +883,36 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 
 /* --- narrow screens --------------------------------------------------- */
 
+@media (max-width: 860px) {
+  .topbar .conn-sub { display: none; }
+  .glance { margin-left: 0; min-width: 0; }
+  .topbar-inner:has(.glance) .topbar-right { flex: none; }
+  /* The graph gives way first when the bar runs out of room. */
+  .glance-graph { flex: 0 1 auto; min-width: 2rem; }
+  /* With the pack in the bar, the dot alone says that the board is there. */
+  .topbar-inner:has(.glance) .conn-board { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 640px) {
+  .update { display: none; }
+  .glance { gap: 0.5rem; }
+  .glance-power { min-width: 0; }
+}
+@media (max-width: 520px) {
+  /* The mark stands for the name while the pack needs its room. */
+  .topbar-inner:has(.glance) .logo { display: block; }
+  .topbar-inner:has(.glance) .brand { font-size: 0; gap: 0; }
+  .glance { padding-inline: 0.25rem; }
+  .glance-graph { max-width: 4.5rem; }
+}
+@media (max-width: 360px) {
+  .glance-graph { display: none; }
+}
 @media (max-width: 760px) {
   .section { grid-template-columns: 1fr; gap: 1rem; padding: 1.75rem 1.25rem; }
 }
 
 @media (max-width: 520px) {
   .topbar-inner, .page, .footer { padding-left: 1rem; padding-right: 1rem; }
-  .topbar .conn-sub { display: none; }
   .page { padding-top: 1.25rem; }
   .panel { padding: 1.25rem 1rem 1.5rem; }
   .intro { padding: 1.5rem 1.25rem; }

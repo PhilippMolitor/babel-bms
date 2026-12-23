@@ -118,7 +118,7 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
     let start = move || pins() && ui.status.with(Option::is_some) && !has_bms(ui);
     view! {
         <Show when=move || !start() fallback=move || view! { <FirstStep ui=ui /> }>
-        <section class="panel">
+        <section class="panel" id="battery">
             <div class="panel-head">
                 <h2>"Battery"</h2>
                 {move || link().map(|s| view! {
