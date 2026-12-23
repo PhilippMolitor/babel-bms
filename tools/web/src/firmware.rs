@@ -304,6 +304,9 @@ pub(crate) fn Firmware(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -
                     view! {
                         {move || (state.get() == FwUi::WaitPort).then(|| view! {
                             <p class="status busy">{icon("info")}"The board restarted into its download mode. Click Install, then pick it once more (“USB JTAG/serial debug unit” on most computers)."</p>
+                            // Firmware up to v0.0.14 leaves an ESP32-S3's USB port
+                            // off here, so no port shows up at all.
+                            <p class="hint">"Not in the list? Unplug the board, hold BOOT while you plug it back in, release it, then click Install again. Your settings stay on the board."</p>
                         })}
                         <div class="actions">
                             <button class="btn primary" on:click=move |_| install(false) disabled=move || matches!(state.get(), FwUi::Busy(_))>
