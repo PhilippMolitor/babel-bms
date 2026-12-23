@@ -17,6 +17,7 @@ A new board does nothing until you switch something on. In the setup app you pic
 ## What you need
 
 - An **ESP32-S3 SuperMini** board or a Waveshare **ESP32-S3-Zero** (4 MB flash each; they look alike, so check the name on the back), or an Espressif **ESP32-S3-DevKitC-1** (any flash size; plug into the port marked USB).
+- Or a Waveshare **ESP32-S3-LCD-1.47**, a USB stick with a color display on it. Get the one with the USB-A plug: the 1.47B with USB-C has other pins and isn't supported.
 - Or an **ESP32-C3 SuperMini** (4 MB flash) for the VESC side only: the C3 has no USB device support, so your computer sees no battery. Setup over USB and WiFi works the same.
 - A BMS with Bluetooth, one of:
   - **JBD** (also sold as Xiaoxiang or Jiabaida) with its Bluetooth module,

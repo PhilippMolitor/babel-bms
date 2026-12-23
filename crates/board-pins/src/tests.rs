@@ -389,11 +389,39 @@ fn pins_are_held_only_for_parts_that_are_on() {
 }
 
 #[test]
+fn the_waveshare_stick_comes_with_its_display() {
+    let b = board("esp32s3-lcd-147").unwrap();
+    let part = b.built_in(Feature::Display).unwrap();
+    assert_eq!(
+        Pins::default().with(part.wires()).display(),
+        Some(DisplayPins::Spi {
+            sclk: 40,
+            mosi: 45,
+            dc: 41,
+            cs: Some(42),
+            rst: Some(39),
+            bl: Some(48),
+        })
+    );
+    // Nothing saved yet: half brightness, not the usual 80 %.
+    let new = b.panel(PanelSettings::default());
+    assert_eq!(new.panel.map(|p| p.id), Some("st7789-320x172"));
+    assert_eq!(new.brightness, 50);
+    let brighter = PanelSettings {
+        brightness: 90,
+        ..new
+    };
+    assert_eq!(b.panel(brighter.clone()), brighter);
+}
+
+#[test]
 fn a_built_in_display_keeps_its_settings() {
     let b = &EXAMPLE;
     let own = b.panel(PanelSettings::default());
     assert_eq!(own.panel.map(|p| p.id), Some("st7789-320x170"));
     assert_eq!((own.rotation, own.bgr), (3, Some(true)));
+    // The board's own brightness until the user picks one.
+    assert_eq!(own.brightness, 60);
     assert!(b.allows_panel(&own));
     // How it is turned and how bright it is are the user's.
     let turned = PanelSettings {

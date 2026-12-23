@@ -11,12 +11,11 @@
 //!
 //! Sources: ESP32-S3 and ESP32-C3 datasheets and hardware design guidelines
 //! (strapping pins), Espressif's ESP32-S3-DevKitC-1 v1.1 guide (headers J1
-//! and J3), Waveshare's ESP32-S3-Zero page and pinout, and the published
+//! and J3), Waveshare's ESP32-S3-Zero page and pinout, the pinout,
+//! schematic and demo code of its ESP32-S3-LCD-1.47, and the published
 //! SuperMini pinouts.
 
-#[cfg(any(test, feature = "example"))]
-use bms_display::panel::Panel;
-use bms_display::panel::PanelSettings;
+use bms_display::panel::{Panel, PanelSettings};
 use status_light::{ColorOrder, Kind};
 
 use crate::{DisplayPins, Feature, Pins, Slots, Wires, Wiring};
@@ -173,6 +172,15 @@ impl BuiltIn {
     }
 }
 
+/// The usual settings of the display called `id`. A board that needs others
+/// changes them in its table: the brightness it starts with, for one.
+const fn display(id: &str) -> PanelSettings {
+    match Panel::find(id) {
+        Some(p) => PanelSettings::for_panel(p),
+        None => panic!("no such display"),
+    }
+}
+
 /// The light on a board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Light {
@@ -311,6 +319,58 @@ pub static ESP32S3_ZERO: Board = Board {
     log: 43,
     care: &[(3, JTAG_STRAP), (43, ROM_LOG)],
     reserved: &[(45, FLASH_STRAP)],
+    spi: S3_SPI,
+    i2c: S3_I2C,
+};
+
+/// Waveshare's USB stick with a display (the ESP32-S3-LCD-1.47 with a USB-A
+/// plug). The 1.47B with USB-C is another board: its backlight is on GPIO46
+/// and its headers differ.
+///
+/// The headers are as seen from the back, where the chip is. The pins of the
+/// memory card slot (14 to 18, 21) reach no header.
+pub static ESP32S3_LCD_147: Board = Board {
+    name: "esp32s3-lcd-147",
+    label: "ESP32-S3-LCD-1.47 (Waveshare)",
+    chip: "ESP32-S3",
+    usb: UsbEnd::Top,
+    left: &[
+        Fixed("5V"),
+        Fixed("GND"),
+        Fixed("3V3"),
+        Gpio(1),
+        Gpio(2),
+        Gpio(3),
+        Gpio(4),
+        Gpio(5),
+        Gpio(6),
+    ],
+    right: &[
+        Gpio(43),
+        Gpio(44),
+        Gpio(13),
+        Gpio(12),
+        Gpio(11),
+        Gpio(10),
+        Gpio(9),
+        Gpio(8),
+        Gpio(7),
+    ],
+    pads: &[],
+    built_in: &[BuiltIn::spi_display(
+        PanelSettings {
+            // As in Waveshare's own test firmware.
+            brightness: 50,
+            ..display("st7789-320x172")
+        },
+        [Some(40), Some(45), Some(41), Some(42), Some(39), Some(48)],
+    )],
+    // GPIO38 reaches no header. Waveshare doesn't say which color comes
+    // first; owners who drive it as GRB get red and green swapped.
+    led: Some(Light::rgb(38, ColorOrder::Rgb)),
+    log: 43,
+    care: &[(3, JTAG_STRAP), (43, ROM_LOG)],
+    reserved: &[],
     spi: S3_SPI,
     i2c: S3_I2C,
 };
@@ -458,10 +518,8 @@ pub static EXAMPLE: Board = Board {
                 rotation: 3,
                 bgr: Some(true),
                 backlight_low: true,
-                ..PanelSettings::for_panel(match Panel::find("st7789-320x170") {
-                    Some(p) => p,
-                    None => panic!("no such panel"),
-                })
+                brightness: 60,
+                ..display("st7789-320x170")
             },
             [Some(12), Some(11), Some(9), Some(10), None, Some(38)],
         )
@@ -475,9 +533,10 @@ pub static EXAMPLE: Board = Board {
     i2c: S3_I2C,
 };
 
-pub static BOARDS: [&Board; 4] = [
+pub static BOARDS: [&Board; 5] = [
     &ESP32S3_SUPERMINI,
     &ESP32S3_ZERO,
+    &ESP32S3_LCD_147,
     &ESP32S3_DEVKITC,
     &ESP32C3_SUPERMINI,
 ];

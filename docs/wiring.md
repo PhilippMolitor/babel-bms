@@ -18,10 +18,11 @@ Some pins have a job on the board already:
 
 | Pin | Use |
 | --- | --- |
-| GPIO19 / GPIO20 | ESP32-S3: USB D- / D+ (the USB-C port of the SuperMini and the S3-Zero; the DevKitC-1's port marked USB): HID battery and setup serial port |
+| GPIO19 / GPIO20 | ESP32-S3: USB D- / D+ (the USB-C port of the SuperMini and the S3-Zero, the plug of the S3-LCD-1.47; the DevKitC-1's port marked USB): HID battery and setup serial port |
 | GPIO18 / GPIO19 | ESP32-C3: USB D- / D+ (the SuperMini's USB-C port): the chip's USB-Serial-JTAG port, setup only (no battery) |
 | GPIO48 (S3 SuperMini), GPIO38 (DevKitC-1 v1.1) | [Status LED](#status-led) (WS2812). Switch the light off in the setup app to use the pin |
-| GPIO21 (S3-Zero) | [Status LED](#status-led) (WS2812). The pin goes nowhere else |
+| GPIO39 to GPIO42, GPIO45, GPIO48 (S3-LCD-1.47) | The display on the board. No header has them |
+| GPIO21 (S3-Zero), GPIO38 (S3-LCD-1.47) | [Status LED](#status-led) (WS2812). The pin goes nowhere else |
 | GPIO8 (C3 SuperMini) | [Status LED](#status-led) (blue only, lit when low). Free when the light is off |
 | GPIO0 (GPIO9 on the C3 SuperMini) | BOOT button: hold 3 s to forget the paired BMS |
 
@@ -105,6 +106,7 @@ While the WiFi hotspot is on, one more short flash, cyan on an RGB LED, comes be
 | --- | --- |
 | ESP32-S3 SuperMini | RGB |
 | ESP32-S3-Zero (Waveshare) | RGB |
+| ESP32-S3-LCD-1.47 (Waveshare) | RGB |
 | ESP32-S3-DevKitC-1 v1.1 | RGB |
 | ESP32-C3 SuperMini | single color, blue |
 

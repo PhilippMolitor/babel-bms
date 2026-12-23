@@ -1,6 +1,6 @@
 //! BabelBMS firmware for ESP32-S3 boards (the SuperMini, the
-//! ESP32-S3-Zero and the ESP32-S3-DevKitC-1) and the ESP32-C3 SuperMini, see
-//! `board.rs`.
+//! ESP32-S3-Zero, the ESP32-S3-LCD-1.47 and the ESP32-S3-DevKitC-1) and the
+//! ESP32-C3 SuperMini, see `board.rs`.
 //!
 //! Reads a JBD, JK, Daly or ANT BMS over Bluetooth (or a JBD or older Daly
 //! BMS over a wired, isolated UART: `uart.rs`) and
@@ -23,13 +23,14 @@
 //! served by the board itself, firmware updates included (`wifi.rs`,
 //! `web.rs`).
 //!
-//! Features get their pins in the setup app (`pins.rs`). Fixed are only:
+//! Features get their pins in the setup app (`pins.rs`), or run on those of a
+//! part built into the board. Fixed on every board are only:
 //!
 //! | Pin | Use |
 //! |---|---|
 //! | GPIO19 / GPIO20 (GPIO18 / GPIO19 on the ESP32-C3) | USB D- / D+ |
 //! | GPIO0 (GPIO9 on the ESP32-C3) | BOOT button: hold 3 s to forget the BMS |
-//! | GPIO48 (S3 SuperMini), GPIO21 (S3-Zero), GPIO38 (DevKitC-1), GPIO8 (C3 SuperMini) | Status LED, free when switched off |
+//! | GPIO48 (S3 SuperMini), GPIO21 (S3-Zero), GPIO38 (DevKitC-1, S3-LCD-1.47), GPIO8 (C3 SuperMini) | Status LED, free when switched off |
 #![no_std]
 #![no_main]
 // picoserve names its router type through `impl Trait` in an associated type.

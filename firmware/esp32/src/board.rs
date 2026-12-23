@@ -11,6 +11,7 @@
 //! |---|---|---|---|
 //! | ESP32-S3 SuperMini | `board-supermini` (default) | WS2812, GPIO48 | GPIO0 |
 //! | Waveshare ESP32-S3-Zero | `board-s3-zero` | WS2812 (RGB order), GPIO21 | GPIO0 |
+//! | Waveshare ESP32-S3-LCD-1.47 | `board-s3-lcd-147` | WS2812 (RGB order), GPIO38 | GPIO0 |
 //! | ESP32-S3-DevKitC-1 v1.1 | `board-devkitc` | WS2812, GPIO38 | GPIO0 |
 //! | ESP32-C3 SuperMini | `board-c3-supermini` | blue, GPIO8, lit when low | GPIO9 |
 //!
@@ -20,21 +21,26 @@
 // Exactly one board: two would pick pins twice, none would pick none.
 #[cfg(any(
     all(feature = "board-supermini", feature = "board-s3-zero"),
+    all(feature = "board-supermini", feature = "board-s3-lcd-147"),
     all(feature = "board-supermini", feature = "board-devkitc"),
     all(feature = "board-supermini", feature = "board-c3-supermini"),
+    all(feature = "board-s3-zero", feature = "board-s3-lcd-147"),
     all(feature = "board-s3-zero", feature = "board-devkitc"),
     all(feature = "board-s3-zero", feature = "board-c3-supermini"),
+    all(feature = "board-s3-lcd-147", feature = "board-devkitc"),
+    all(feature = "board-s3-lcd-147", feature = "board-c3-supermini"),
     all(feature = "board-devkitc", feature = "board-c3-supermini"),
 ))]
 compile_error!("enable one board feature, not two");
 #[cfg(not(any(
     feature = "board-supermini",
     feature = "board-s3-zero",
+    feature = "board-s3-lcd-147",
     feature = "board-devkitc",
     feature = "board-c3-supermini"
 )))]
 compile_error!(
-    "enable a board feature: board-supermini, board-s3-zero, board-devkitc or board-c3-supermini"
+    "enable a board feature: board-supermini, board-s3-zero, board-s3-lcd-147, board-devkitc or board-c3-supermini"
 );
 // The chip comes with the board; a stray chip feature would mix two.
 #[cfg(all(feature = "esp32s3", feature = "esp32c3"))]
@@ -45,6 +51,8 @@ compile_error!("one chip only: pick a board feature, not a chip feature");
 pub use board_pins::ESP32C3_SUPERMINI as PINS;
 #[cfg(feature = "board-devkitc")]
 pub use board_pins::ESP32S3_DEVKITC as PINS;
+#[cfg(feature = "board-s3-lcd-147")]
+pub use board_pins::ESP32S3_LCD_147 as PINS;
 #[cfg(feature = "board-supermini")]
 pub use board_pins::ESP32S3_SUPERMINI as PINS;
 #[cfg(feature = "board-s3-zero")]
