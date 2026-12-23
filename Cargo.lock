@@ -124,6 +124,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-switches"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+ "defmt",
+]
+
+[[package]]
 name = "bms-uart"
 version = "0.1.0"
 dependencies = [
@@ -140,6 +148,7 @@ name = "board-pins"
 version = "0.1.0"
 dependencies = [
  "bms-display",
+ "bms-switches",
  "checked-bytes",
  "defmt",
  "status-light",

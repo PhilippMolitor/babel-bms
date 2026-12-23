@@ -815,6 +815,8 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .inmap { display: none; }
 .busyline { display: flex; gap: 0.6rem; align-items: center; color: var(--ink-2); }
 .segmented-hint { margin-top: 0.6rem; }
+.contact .segmented { justify-self: start; align-self: start; }
+.contact + .hint { margin-top: 0.9rem; }
 .status > span { min-width: 0; }
 @media (max-width: 860px) {
   .setup { grid-template-columns: minmax(0, 1fr); }

@@ -220,6 +220,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bms-switches"
+version = "0.1.0"
+dependencies = [
+ "bms-core",
+]
+
+[[package]]
 name = "bms-uart"
 version = "0.1.0"
 dependencies = [
@@ -234,6 +241,7 @@ name = "board-pins"
 version = "0.1.0"
 dependencies = [
  "bms-display",
+ "bms-switches",
  "status-light",
 ]
 

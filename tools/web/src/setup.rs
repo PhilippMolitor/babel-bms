@@ -11,7 +11,7 @@
 use std::future::Future;
 
 use bms_console::{Command, LinkState};
-use board_pins::{Board, BuiltIn, Feature, Pins, PinsUpdate, Wires, Wiring};
+use board_pins::{Board, BuiltIn, Feature, Function, Pins, PinsUpdate, Wires, Wiring};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -28,6 +28,7 @@ use crate::pinmap::{Draft, PinMap, PinSlots};
 use crate::relay::{RelayForm, relay_info};
 use crate::settings::Tab;
 use crate::state::Ui;
+use crate::switches::{self, SwitchForm, switch_info};
 use crate::view::{Tone, icon};
 
 /// A feature to set up.
@@ -42,6 +43,7 @@ pub(crate) enum Row {
     Light,
     Hotspot,
     Log,
+    Switch(Function),
 }
 
 impl Row {
@@ -56,6 +58,9 @@ impl Row {
             Row::Light => "light",
             Row::Hotspot => "hotspot",
             Row::Log => "log",
+            Row::Switch(Function::Charge) => "charge-switch",
+            Row::Switch(Function::Discharge) => "discharge-switch",
+            Row::Switch(Function::Balancer) => "balancer-switch",
         }
     }
 
@@ -70,6 +75,9 @@ impl Row {
             Row::Light => "Status light",
             Row::Hotspot => "WiFi hotspot",
             Row::Log => "Debug log on a pin",
+            Row::Switch(Function::Charge) => "Charging",
+            Row::Switch(Function::Discharge) => "Discharging",
+            Row::Switch(Function::Balancer) => "Balancing",
         }
     }
 
@@ -84,6 +92,7 @@ impl Row {
             Row::Light => "light",
             Row::Hotspot => "wifi",
             Row::Log => "terminal",
+            Row::Switch(_) => "switch",
         }
     }
 
@@ -94,6 +103,7 @@ impl Row {
             Row::Can => Some((Feature::Can, Wiring::Can)),
             Row::Display => Some((Feature::Display, Wiring::Spi)),
             Row::Log => Some((Feature::Log, Wiring::Log)),
+            Row::Switch(f) => Some((Feature::Switch(f), Wiring::Contact(f, switches::USUAL))),
             _ => None,
         }
     }
@@ -203,7 +213,12 @@ impl Ctx {
                 };
                 let same = before.is_some_and(|(r, p)| r == row && p.get(f) == saved);
                 let kept = self.draft.get_untracked();
-                kept.filter(|d| same && d.wiring == wiring && d.fits(board, &pins))
+                // A switch's wiring is chosen right in the draft.
+                let fits = |d: &Draft| {
+                    d.wiring == wiring
+                        || (matches!(f, Feature::Switch(_)) && d.wiring.feature() == f)
+                };
+                kept.filter(|d| same && fits(d) && d.fits(board, &pins))
                     .unwrap_or_else(|| Draft::new(wiring, board, &pins))
             });
             self.draft.set(next);
@@ -670,6 +685,14 @@ fn BoardTab(ctx: Ctx) -> impl IntoView {
                         <LogForm ctx=ctx />
                     </FeatureRow>
                 </section>
+                <section class="group">
+                    <h2>"Switches and buttons for the BMS"</h2>
+                    {Function::ALL.into_iter().map(|f| view! {
+                        <FeatureRow ctx=ctx row=Row::Switch(f) info=Signal::derive(move || switch_info(ui, f))>
+                            <SwitchForm ctx=ctx function=f />
+                        </FeatureRow>
+                    }).collect_view()}
+                </section>
             </div>
             <BoardSide ctx=ctx />
         </div>
@@ -702,8 +725,9 @@ pub(crate) fn has_bms(ui: Ui) -> bool {
 pub(crate) fn all_off(ui: Ui) -> bool {
     let pins = ui.pins.get().map(|p| p.pins).unwrap_or_default();
     let wires = [Feature::Can, Feature::Uart, Feature::Display, Feature::Log];
+    let mut wires = wires.into_iter().chain(Function::ALL.map(Feature::Switch));
     !has_bms(ui)
-        && wires.into_iter().all(|f| pins.get(f).is_none())
+        && wires.all(|f| pins.get(f).is_none())
         && !ui.hid.get().is_some_and(|h| h.settings.enabled)
         && !ui.relay.with(|r| r.as_ref().is_some_and(|r| r.enabled))
 }

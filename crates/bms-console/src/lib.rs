@@ -26,7 +26,7 @@
 //! | `LINK via=uart proto=daly` | change and save either; takes effect at once → `LINK ..` (also sent to every link) |
 //! | `HID` | → `HID on=0\|1 when=always\|low\|never warn=20 shut=5 active=0\|1`: the battery the computer sees (`active`: shown since start-up; `on` applies at the next one) |
 //! | `HID on=1 when=low warn=20 shut=5` | change and save any of those; `when` and the levels apply at once, `on` restarts the board → `HID ..` |
-//! | `PINS` | → `PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 light=1 restart=0`: the GPIOs each feature uses; `off`: none, and the feature is off. CAN and UART: TX,RX. Display: `spi:` clock,data,DC,CS,reset,backlight or `i2c:` SDA,SCL,reset, with `-` for an optional wire left out. `light`: the light on the board. The pins of each board are in `crates/board-pins` |
+//! | `PINS` | → `PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 charge=off discharge=button-up:1 balancer=off light=1 restart=0`: the GPIOs each feature uses; `off`: none, and the feature is off. CAN and UART: TX,RX. Display: `spi:` clock,data,DC,CS,reset,backlight or `i2c:` SDA,SCL,reset, with `-` for an optional wire left out. `charge`, `discharge` and `balancer`: the switch or button for each, `switch-` (latching) or `button-` (momentary), then `up` (pull-up, closes to GND) or `down` (pull-down, closes to 3V3). `light`: the light on the board. The pins of each board are in `crates/board-pins` |
 //! | `PINS can=4,5 log=off light=0` | change and save any of those → `PINS ..`, or `ERR` for a pin used twice or one the board can't spare. `restart=1`: the board restarts right after to use them. `can=off` also switches CAN off (`CAN on=0`), `uart=off` the link to Bluetooth |
 //! | `RELAY` | → `RELAY on=0\|1 name=.. custom=0\|1 pin=none\|bms\|own adv=0\|1 app=0\|1`: the stand-in that phone apps connect to over Bluetooth: its name, whether the name was set, where a JBD app's PIN comes from, whether it advertises now and whether an app is connected |
 //! | `RELAY on=1 name=Pack pin=123456` | change and save any of those (empty `name` = default, empty `pin` = the BMS's own); applies at once → `RELAY ..` |
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn pins() {
-        use board_pins::{BOARDS, Feature, Wires, Wiring};
+        use board_pins::{BOARDS, Contact, Feature, Function, Wires, Wiring};
         roundtrip_cmd(Command::Pins(PinsUpdate::default()));
         roundtrip_cmd(Command::Pins(PinsUpdate::off(Feature::Can)));
         roundtrip_cmd(Command::Pins(PinsUpdate::light(true)));
@@ -349,7 +349,10 @@ mod tests {
                 Wiring::Spi,
                 Wiring::I2c,
                 Wiring::Log,
-            ] {
+            ]
+            .into_iter()
+            .chain(Contact::all().map(|c| Wiring::Contact(Function::Discharge, c)))
+            {
                 let wires = Wires::new(wiring, wiring.suggest(board, &Pins::default())).unwrap();
                 roundtrip_cmd(Command::Pins(PinsUpdate::assign(wires)));
                 for restart in [false, true] {
@@ -365,7 +368,7 @@ mod tests {
         // What the documentation shows.
         assert!(matches!(
             Reply::parse(
-                "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 light=1 restart=0"
+                "PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 charge=off discharge=button-up:1 balancer=off light=1 restart=0"
             ),
             Some(Reply::Pins(_))
         ));

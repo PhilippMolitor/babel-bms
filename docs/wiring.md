@@ -8,6 +8,7 @@ You choose the pins in the setup app: every feature that needs wires is off unti
 | --- | --- | --- |
 | VESC motor controller (CAN) | TX, RX | GPIO4, GPIO5 |
 | Wired UART to the BMS | TX, RX | GPIO6, GPIO7 |
+| Switch or button for charging, discharging or balancing | 1 each | any free pin no other feature usually takes |
 | Debug log (defmt, 115200 baud) | TX | GPIO43 (GPIO21 on the C3 SuperMini; on the S3-DevKitC-1, GPIO43 is also its port marked UART). The setup app shows the log without it |
 
 On a board that comes with a display or a CAN transceiver, there is nothing to wire or choose for that part: switch it on in its tab.
@@ -86,6 +87,30 @@ An I²C module needs SDA and SCL, and pull-up resistors, which nearly every modu
 Choose the display in the setup app's **Display** tab. It suggests pins, and you can move each wire to any free one. The layout can be arranged before anything is wired.
 
 Modules sold under one name differ. If the picture is shifted, has red and blue swapped, or looks like a negative, change that in the same tab under **Display and pins**. Not every display in the list has been tried on hardware.
+
+## Switches and buttons (optional)
+
+Charging, discharging and balancing can each get a switch or button, set up in the setup app's **Board** tab. Balancing works only with a JK BMS; the app warns when the connected BMS can't do what you are setting up.
+
+| Part | What it does |
+| --- | --- |
+| Button (momentary, springs back) | Each press turns the function off or on, whichever it isn't |
+| Switch (latching, stays put) | Closed is on, open is off |
+
+| Wire it between its pin and | Setting | The board pulls the open pin |
+| --- | --- | --- |
+| GND | GND (pull-up) | high |
+| 3V3 (never 5V) | 3V3 (pull-down) | low |
+
+The board's own pull resistor is enough for short wires. For long ones, or next to a motor controller, add a 10 kΩ resistor from the pin to 3V3 (contact to GND) or to GND (contact to 3V3).
+
+Switching discharging off cuts everything the pack powers, so the board is careful:
+
+- Turning discharging off takes a second: hold the button, or leave the switch open. Everything else reacts after 50 ms, which filters out bounces.
+- Only a change counts. Where a switch stands when the board starts, or when the BMS reconnects, switches nothing. A switch can therefore disagree with the BMS, for example after a change in the app; move it once more to bring them together.
+- A press or flip while no BMS is connected is ignored, not remembered. The setup app's **Log** tab shows it.
+- A wire that comes loose reads as an open contact. A button then does nothing, but a switch turns its function off. For discharging, a button is the safer choice.
+- **If the board runs from the pack too, turning discharging off switches the board off as well.** It then can't turn discharging on again: that takes power from elsewhere, or the BMS's own app or wake-up.
 
 ## Status LED
 
