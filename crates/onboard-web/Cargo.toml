@@ -14,6 +14,7 @@ defmt = ["dep:defmt", "heapless/defmt"]
 std = []
 
 [dependencies]
+checked-bytes.workspace = true
 defmt = { workspace = true, optional = true }
 heapless.workspace = true
 

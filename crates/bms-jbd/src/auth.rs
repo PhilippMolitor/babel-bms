@@ -23,6 +23,7 @@
 //! side, for a board that stands in for a JBD module: it answers a phone
 //! app's handshake itself and says when the app may read.
 
+use checked_bytes::sum8;
 use heapless::Vec;
 
 pub const START: [u8; 2] = [0xFF, 0xAA];
@@ -43,10 +44,6 @@ const ROOT_PASSWORD: &[u8; 15] = b"JBDbtpwd!@#2023";
 pub const MAX_FRAME: usize = 5 + ROOT_PASSWORD.len();
 pub type AuthFrame = Vec<u8, MAX_FRAME>;
 
-fn sum8(bytes: &[u8]) -> u8 {
-    bytes.iter().fold(0u8, |a, &b| a.wrapping_add(b))
-}
-
 /// Builds an auth frame.
 pub fn frame(cmd: u8, data: &[u8]) -> AuthFrame {
     let mut f = AuthFrame::new();
@@ -56,7 +53,7 @@ pub fn frame(cmd: u8, data: &[u8]) -> AuthFrame {
     let _ = f.push(cmd);
     let _ = f.push(data.len() as u8);
     let _ = f.extend_from_slice(data);
-    let _ = f.push(sum8(&f[2..]));
+    let _ = f.push(sum8(f.get(2..).unwrap_or_default()));
     f
 }
 
@@ -96,17 +93,10 @@ pub struct Reply {
 /// Decodes one notification as an auth answer. Data frames (`DD ..`) and
 /// corrupt frames give `None`.
 pub fn parse(data: &[u8]) -> Option<Reply> {
-    if data.len() < 6 || data[..2] != START {
-        return None;
-    }
-    let len = data[3] as usize;
-    let end = 4 + len;
-    if len == 0 || data.len() <= end || sum8(&data[2..end]) != data[end] {
-        return None;
-    }
+    let (cmd, body) = parse_request(data)?;
     Some(Reply {
-        cmd: data[2],
-        value: data[4],
+        cmd,
+        value: *body.first()?,
     })
 }
 

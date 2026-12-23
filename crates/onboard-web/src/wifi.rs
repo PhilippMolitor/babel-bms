@@ -9,6 +9,7 @@
 
 use core::fmt::Write;
 
+use checked_bytes::WriteBytes;
 use heapless::String;
 
 use crate::crc32::Crc32;
@@ -75,10 +76,13 @@ impl WifiSettings {
     pub fn to_bytes(&self) -> [u8; Self::LEN] {
         let mut b = [0u8; Self::LEN];
         b[..4].copy_from_slice(&MAGIC);
-        b[4] = self.name.len() as u8;
-        b[Self::NAME_AT..Self::NAME_AT + self.name.len()].copy_from_slice(self.name.as_bytes());
-        b[Self::PASS_AT - 1] = self.pass.len() as u8;
-        b[Self::PASS_AT..Self::PASS_AT + self.pass.len()].copy_from_slice(self.pass.as_bytes());
+        // The record has room for the longest name and password their types hold.
+        if b.put_at(Self::NAME_AT, self.name.as_bytes()).is_some() {
+            b[4] = self.name.len() as u8;
+        }
+        if b.put_at(Self::PASS_AT, self.pass.as_bytes()).is_some() {
+            b[Self::PASS_AT - 1] = self.pass.len() as u8;
+        }
         let crc = Crc32::of(&b[..Self::CRC_AT]);
         b[Self::CRC_AT..].copy_from_slice(&crc.to_le_bytes());
         b

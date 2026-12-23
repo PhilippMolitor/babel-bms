@@ -35,6 +35,10 @@ pub struct Builder {
     len: usize,
 }
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "runs while compiling (`REPORT_DESCRIPTOR`): an index past the end stops the build"
+)]
 impl Builder {
     pub const fn new() -> Self {
         Self {

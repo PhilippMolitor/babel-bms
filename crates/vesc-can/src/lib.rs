@@ -68,19 +68,19 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// A frame with the first eight bytes of `data`.
     pub fn new(id: u32, data: &[u8]) -> Self {
-        let len = data.len().min(8);
         let mut d = [0; 8];
-        d[..len].copy_from_slice(&data[..len]);
-        Self {
-            id,
-            len: len as u8,
-            data: d,
+        let mut len = 0;
+        for (dst, &src) in d.iter_mut().zip(data) {
+            *dst = src;
+            len += 1;
         }
+        Self { id, len, data: d }
     }
 
     pub fn data(&self) -> &[u8] {
-        &self.data[..self.len as usize]
+        self.data.get(..self.len as usize).unwrap_or(&self.data)
     }
 
     /// The VESC packet ID (bits 8..16 of the ID).
@@ -94,27 +94,25 @@ impl Frame {
     }
 }
 
-/// Builds frame payloads the way VESC's `buffer_append_*` do.
-struct Buf {
-    b: [u8; 8],
-    n: usize,
-}
+/// Builds frame payloads the way VESC's `buffer_append_*` do. A frame holds
+/// eight bytes; what a packet appends past that is dropped.
+struct Buf(Vec<u8, 8>);
 
 impl Buf {
     const fn new() -> Self {
-        Self { b: [0; 8], n: 0 }
+        Self(Vec::new())
+    }
+    fn put(&mut self, bytes: &[u8]) {
+        let _ = self.0.extend_from_slice(bytes);
     }
     fn u8(&mut self, v: u8) {
-        self.b[self.n] = v;
-        self.n += 1;
+        self.put(&[v]);
     }
     fn i16(&mut self, v: i16) {
-        self.b[self.n..self.n + 2].copy_from_slice(&v.to_be_bytes());
-        self.n += 2;
+        self.put(&v.to_be_bytes());
     }
     fn u32(&mut self, v: u32) {
-        self.b[self.n..self.n + 4].copy_from_slice(&v.to_be_bytes());
-        self.n += 4;
+        self.put(&v.to_be_bytes());
     }
     fn f32_auto(&mut self, v: f32) {
         self.u32(float32_auto(v));
@@ -124,7 +122,7 @@ impl Buf {
         self.i16(sat_i16(v * scale));
     }
     fn frame(&self, packet: PacketId, node: u8) -> Frame {
-        Frame::new(packet.can_id(node), &self.b[..self.n])
+        Frame::new(packet.can_id(node), &self.0)
     }
 }
 
@@ -361,12 +359,14 @@ pub struct SeenNodes([u32; 8]);
 
 impl SeenNodes {
     pub fn record(&mut self, frame: &Frame) {
-        let n = frame.node() as usize;
-        self.0[n / 32] |= 1 << (n % 32);
+        let n = frame.node();
+        if let Some(word) = self.0.get_mut(n as usize / 32) {
+            *word |= 1 << (n % 32);
+        }
     }
 
     pub fn contains(&self, node: u8) -> bool {
-        self.0[node as usize / 32] & (1 << (node % 32)) != 0
+        (self.0.get(node as usize / 32)).is_some_and(|word| word & (1 << (node % 32)) != 0)
     }
 
     /// `preferred` if nobody uses it, else the next free ID (wrapping, never
@@ -439,7 +439,8 @@ impl Settings {
     /// Reads a record written by [`Self::to_bytes`]; `None` for erased flash
     /// or anything invalid.
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        if b.len() < Self::LEN || b[..2] != Self::MAGIC || b[7] != checksum(&b[..7]) {
+        let b: &[u8; Self::LEN] = b.first_chunk()?;
+        if b[..2] != Self::MAGIC || b[7] != checksum(&b[..7]) {
             return None;
         }
         let s = Self {

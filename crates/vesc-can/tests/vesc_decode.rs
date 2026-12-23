@@ -3,7 +3,7 @@
 //! `buffer_get_*` in `util/buffer.c`) and checks the values it would see.
 
 // The decoder helpers below are test code outside `#[test]` functions.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use bms_core::{BatteryState, DeciCelsius};
 use vesc_can::{Counters, Frame, PacketId, Telemetry, float32_auto};

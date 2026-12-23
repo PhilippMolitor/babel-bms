@@ -162,6 +162,7 @@ name = "bms-ant"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]
@@ -174,6 +175,7 @@ dependencies = [
  "bms-daly",
  "bms-jbd",
  "bms-jk",
+ "checked-bytes",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]
@@ -207,6 +209,7 @@ name = "bms-daly"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]
@@ -227,6 +230,7 @@ name = "bms-jbd"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]
@@ -236,6 +240,7 @@ name = "bms-jk"
 version = "0.1.0"
 dependencies = [
  "bms-core",
+ "checked-bytes",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]
@@ -329,6 +334,13 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "checked-bytes"
+version = "0.1.0"
+dependencies = [
+ "heapless 0.9.4",
+]
 
 [[package]]
 name = "cipher"
@@ -2058,6 +2070,7 @@ dependencies = [
 name = "onboard-web"
 version = "0.1.0"
 dependencies = [
+ "checked-bytes",
  "defmt 1.2.0",
  "heapless 0.9.4",
 ]

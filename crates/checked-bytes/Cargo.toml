@@ -1,0 +1,15 @@
+[package]
+name = "checked-bytes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std reads and writes on byte buffers that return None instead of panicking, and the checksums more than one BMS protocol uses"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+heapless.workspace = true
+
+[lints]
+workspace = true

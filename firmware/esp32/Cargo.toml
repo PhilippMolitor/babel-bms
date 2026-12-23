@@ -115,8 +115,9 @@ static_cell = "2"
 
 [lints.clippy]
 # Hard rule 1: input from the BMS, the CAN bus and the console never crashes
-# the board.
+# the board. `b[i]` and `b[a..b]` panic past the end: read with `get`.
 expect_used = "warn"
+indexing_slicing = "warn"
 unwrap_used = "warn"
 
 # Standalone workspace: built for xtensa-esp32s3-none-elf (ESP32-S3) or

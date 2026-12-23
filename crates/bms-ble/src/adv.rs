@@ -31,13 +31,12 @@ pub fn ad_structures(mut data: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
                 data = rest;
                 continue;
             }
-            if rest.len() < len {
+            let Some((entry, tail)) = rest.split_at_checked(len) else {
                 data = &[];
                 return None;
-            }
-            let (entry, tail) = rest.split_at(len);
+            };
             data = tail;
-            return Some((entry[0], &entry[1..]));
+            return entry.split_first().map(|(&ty, payload)| (ty, payload));
         }
     })
 }
@@ -91,12 +90,14 @@ impl AdvSummary {
                         }
                     }
                 }
-                AD_MANUFACTURER if payload.len() >= 2 => {
-                    let id = u16::from_le_bytes([payload[0], payload[1]]);
+                AD_MANUFACTURER => {
+                    let Some((&id, data)) = payload.split_first_chunk() else {
+                        continue;
+                    };
+                    let id = u16::from_le_bytes(id);
                     if bms_jk::MANUFACTURER_IDS.contains(&id) {
                         self.has_jk_manufacturer = true;
                     }
-                    let data = &payload[2..];
                     if bms_daly::MANUFACTURER_IDS.contains(&id)
                         && bms_daly::MANUFACTURER_MARKERS
                             .iter()
@@ -140,7 +141,7 @@ impl AdvSummary {
 
 /// `ANT-BLE…`, `ANT@BLE…` and similar: aiobmsble matches `ANT?BLE`.
 fn is_ant_name(name: &[u8]) -> bool {
-    name.len() >= 7 && name.starts_with(b"ANT") && &name[4..7] == b"BLE"
+    name.starts_with(b"ANT") && name.get(4..7).is_some_and(|m| m == b"BLE")
 }
 
 /// Names of BMSes that advertise the JBD service `0xFF00` but speak another

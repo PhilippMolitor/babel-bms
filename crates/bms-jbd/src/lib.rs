@@ -15,6 +15,7 @@
 pub mod auth;
 
 use bms_core::{BatteryState, DeciCelsius, Faults, FetUpdate, MAX_CELLS, MAX_TEMPS};
+use checked_bytes::ReadBytes;
 use heapless::Vec;
 
 /// GATT service of the JBD Bluetooth module.
@@ -119,12 +120,11 @@ impl MosControl {
 }
 
 /// Checksum over the covered bytes (status/register, length, data).
-pub const fn checksum(bytes: &[u8]) -> u16 {
+pub const fn checksum(mut bytes: &[u8]) -> u16 {
     let mut sum: u16 = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        sum = sum.wrapping_add(bytes[i] as u16);
-        i += 1;
+    while let [b, rest @ ..] = bytes {
+        sum = sum.wrapping_add(*b as u16);
+        bytes = rest;
     }
     0u16.wrapping_sub(sum)
 }
@@ -142,38 +142,28 @@ pub struct Frame<'a> {
 /// Returns the frame and the number of bytes it occupied. Use [`find_frame`]
 /// when the buffer may start with garbage.
 pub fn parse_frame(buf: &[u8]) -> Result<(Frame<'_>, usize), Error> {
-    if buf.is_empty() {
-        return Err(Error::Incomplete);
-    }
-    if buf[0] != START {
+    if *buf.first().ok_or(Error::Incomplete)? != START {
         return Err(Error::BadStart);
     }
-    if buf.len() < 4 {
-        return Err(Error::Incomplete);
-    }
-    let len = buf[3] as usize;
+    let [_, register, status, len] = buf.array_at(0).ok_or(Error::Incomplete)?;
+    let len = len as usize;
     let total = len + OVERHEAD;
-    if buf.len() < total {
-        return Err(Error::Incomplete);
-    }
-    if buf[total - 1] != END {
+    // What the checksum covers, the checksum and the end byte.
+    let covered = buf.get(2..4 + len).ok_or(Error::Incomplete)?;
+    let [hi, lo, end] = buf.array_at(4 + len).ok_or(Error::Incomplete)?;
+    if end != END {
         return Err(Error::BadEnd);
     }
-    let expected = u16::from_be_bytes([buf[4 + len], buf[5 + len]]);
-    let actual = checksum(&buf[2..4 + len]);
+    let expected = u16::from_be_bytes([hi, lo]);
+    let actual = checksum(covered);
     if expected != actual {
         return Err(Error::Checksum { expected, actual });
     }
-    if buf[2] != 0 {
-        return Err(Error::Status(buf[2]));
+    if status != 0 {
+        return Err(Error::Status(status));
     }
-    Ok((
-        Frame {
-            register: buf[1],
-            data: &buf[4..4 + len],
-        },
-        total,
-    ))
+    let data = covered.get(2..).ok_or(Error::Incomplete)?;
+    Ok((Frame { register, data }, total))
 }
 
 /// Scans `buf` for the first valid frame, skipping leading noise.
@@ -185,11 +175,8 @@ pub fn parse_frame(buf: &[u8]) -> Result<(Frame<'_>, usize), Error> {
 /// response times out.
 pub fn find_frame(buf: &[u8]) -> Result<(Frame<'_>, usize), Error> {
     let mut last = Error::Incomplete;
-    for start in 0..buf.len() {
-        if buf[start] != START {
-            continue;
-        }
-        match parse_frame(&buf[start..]) {
+    for (start, _) in buf.iter().enumerate().filter(|&(_, &b)| b == START) {
+        match parse_frame(buf.get(start..).unwrap_or_default()) {
             Ok((f, n)) => return Ok((f, start + n)),
             Err(Error::Incomplete) => return Err(Error::Incomplete),
             Err(e) => last = e,
@@ -223,17 +210,20 @@ pub struct BasicInfo {
 
 impl BasicInfo {
     pub fn parse(d: &[u8]) -> Result<Self, Error> {
-        if d.len() < 23 {
-            return Err(Error::TooShort);
-        }
-        let be16 = |i: usize| u16::from_be_bytes([d[i], d[i + 1]]);
-        let ntc = d[22] as usize;
-        if d.len() < 23 + 2 * ntc {
-            return Err(Error::TooShort);
-        }
+        Self::read(d).ok_or(Error::TooShort)
+    }
+
+    /// `None` when `d` ends before a field does.
+    fn read(d: &[u8]) -> Option<Self> {
+        let be16 = |i: usize| d.be16_at(i);
+        let [software_version, soc, fets, cell_count, ntc] = d.array_at(18)?;
+        let ntc = ntc as usize;
+        // Every announced temperature has to be there, also those past
+        // what the state holds.
+        d.get(..23 + 2 * ntc)?;
         let mut temperatures = Vec::new();
         for i in 0..ntc.min(MAX_TEMPS) {
-            let _ = temperatures.push(DeciCelsius::from_deci_kelvin(be16(23 + 2 * i)));
+            let _ = temperatures.push(DeciCelsius::from_deci_kelvin(be16(23 + 2 * i)?));
         }
         // Newer firmware appends a flags byte after the temperatures. Bit 7
         // set means current and capacities are in units of 100 mA / 100 mAh
@@ -242,20 +232,20 @@ impl BasicInfo {
             Some(flags) if flags & 0x80 != 0 => 100,
             _ => 10,
         };
-        Ok(Self {
-            voltage_mv: be16(0) as u32 * 10,
-            current_ma: be16(2) as i16 as i32 * scale,
-            remaining_mah: be16(4) as u32 * scale as u32,
-            nominal_mah: be16(6) as u32 * scale as u32,
-            cycles: be16(8),
-            production_date: be16(10),
-            balancing: be16(12) as u32 | (be16(14) as u32) << 16,
-            protection: be16(16),
-            software_version: d[18],
-            soc_percent: d[19].min(100),
-            charge_fet_on: d[20] & 0b01 != 0,
-            discharge_fet_on: d[20] & 0b10 != 0,
-            cell_count: d[21],
+        Some(Self {
+            voltage_mv: be16(0)? as u32 * 10,
+            current_ma: be16(2)? as i16 as i32 * scale,
+            remaining_mah: be16(4)? as u32 * scale as u32,
+            nominal_mah: be16(6)? as u32 * scale as u32,
+            cycles: be16(8)?,
+            production_date: be16(10)?,
+            balancing: be16(12)? as u32 | (be16(14)? as u32) << 16,
+            protection: be16(16)?,
+            software_version,
+            soc_percent: soc.min(100),
+            charge_fet_on: fets & 0b01 != 0,
+            discharge_fet_on: fets & 0b10 != 0,
+            cell_count,
             temperatures,
         })
     }
@@ -314,18 +304,7 @@ pub fn parse_cell_voltages(d: &[u8]) -> Result<Vec<u16, MAX_CELLS>, Error> {
 
 /// Parses register `0x05` (hardware version / model string).
 pub fn parse_hardware_version<const N: usize>(d: &[u8]) -> heapless::String<N> {
-    let mut s = heapless::String::new();
-    for &b in d {
-        let c = if b.is_ascii_graphic() || b == b' ' {
-            b as char
-        } else {
-            '?'
-        };
-        if s.push(c).is_err() {
-            break;
-        }
-    }
-    s
+    checked_bytes::ascii(d)
 }
 
 /// Puts response frames back together from BLE notifications.
@@ -379,7 +358,7 @@ impl<const N: usize> Reassembler<N> {
                     Err(Error::Status(_)) => {
                         // Valid frame with an error status: drop it whole.
                         let n = self.buf.get(3).map_or(1, |&l| l as usize + OVERHEAD);
-                        self.consume(n.min(self.buf.len()));
+                        self.consume(n);
                     }
                     Err(_) => self.resync(),
                 }
@@ -390,7 +369,9 @@ impl<const N: usize> Reassembler<N> {
         }
     }
 
+    /// Drops the first `n` bytes, or all of them when there are fewer.
     fn consume(&mut self, n: usize) {
+        let n = n.min(self.buf.len());
         let rest = self.buf.len() - n;
         self.buf.copy_within(n.., 0);
         self.buf.truncate(rest);
@@ -398,8 +379,10 @@ impl<const N: usize> Reassembler<N> {
 
     /// Drops the first byte and everything up to the next start byte.
     fn resync(&mut self) {
-        let next = self.buf[1..]
+        let next = self
+            .buf
             .iter()
+            .skip(1)
             .position(|&b| b == START)
             .map_or(self.buf.len(), |i| i + 1);
         self.consume(next);
