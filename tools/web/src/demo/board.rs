@@ -379,6 +379,7 @@ impl DemoBoard {
             }
             Command::Pins(u) => self.set_pins(&u),
             Command::Display(u) => self.set_display(&u),
+            Command::Alarms(_) => Reply::error("the demo has no alarms yet"),
             Command::Layout(u) => self.screen.layout(&u),
             Command::ReadBlock(n) => self.screen.block(n),
             Command::SetBlock(n, b) => self.screen.set_block(n, b),

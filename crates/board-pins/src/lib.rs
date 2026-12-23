@@ -2,16 +2,18 @@
 //! which pin.
 //!
 //! One firmware image per board serves every wiring: features that need pins
-//! (CAN, the wired UART, a display, switches and buttons, the debug log) start switched off, and
-//! giving one its pins in the setup app switches it on.
+//! (CAN, the wired UART, a display, switches and buttons, a buzzer and an
+//! output for alarms, the debug log) start switched off, and giving one its
+//! pins in the setup app switches it on.
 //!
 //! - [`Board`]: the pins a board brings out, and what each may be used for.
 //!   A board with parts of its own (a display, a CAN transceiver) lists them
 //!   as [`BuiltIn`]s: their pins, the levels they need held ([`Hold`]) and
 //!   the display's settings are fixed.
 //! - [`Wiring`]: what a feature needs, as a list of [`Role`]s. A display
-//!   comes in two wirings, SPI and I²C, and a switch or button
-//!   in one per kind of [`Contact`].
+//!   comes in two wirings, SPI and I²C, a switch or button in one per kind
+//!   of [`Contact`], a buzzer in one per kind of [`Buzzer`], and the alarm
+//!   output in one per level that switches it on ([`Active`]).
 //! - [`Pins`]: the pins every feature has, as saved in flash and sent over
 //!   the setup protocol (`PINS`). [`Pins::check`] refuses a pin used twice,
 //!   pins the board needs itself, and other pins for a built-in part.
@@ -21,6 +23,7 @@ mod board;
 
 use core::fmt::{self, Write};
 
+pub use bms_alarms::{Active, Buzzer};
 pub use bms_switches::{Contact, Function, Kind, Pull};
 #[cfg(any(test, feature = "example"))]
 pub use board::EXAMPLE;
@@ -44,6 +47,10 @@ pub enum Feature {
     Light,
     /// A switch or button that switches something at the BMS.
     Switch(Function),
+    /// Sounds the alarms.
+    Buzzer,
+    /// A relay or anything else that alarms switch on.
+    AlarmOut,
 }
 
 impl Feature {
@@ -58,6 +65,8 @@ impl Feature {
             Self::Switch(Function::Charge) => "Charge",
             Self::Switch(Function::Discharge) => "Discharge",
             Self::Switch(Function::Balancer) => "Balance",
+            Self::Buzzer => "Buzzer",
+            Self::AlarmOut => "Alarm out",
         }
     }
 }
@@ -111,6 +120,8 @@ const I2C: &[Role] = &[
 const LOG: &[Role] = &[role("TX", "To a serial adapter's RX, 115200 baud")];
 const TO_GND: &[Role] = &[role("Switch", "To one side of it; the other side to GND")];
 const TO_3V3: &[Role] = &[role("Switch", "To one side of it; the other side to 3V3")];
+const BUZZER: &[Role] = &[role("Signal", "To the buzzer module's I/O or S")];
+const ALARM_OUT: &[Role] = &[role("Signal", "To the relay module's IN")];
 
 /// A set of wires a feature can be connected with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -122,6 +133,8 @@ pub enum Wiring {
     I2c,
     Log,
     Contact(Function, Contact),
+    Buzzer(Buzzer),
+    AlarmOut(Active),
 }
 
 impl Wiring {
@@ -136,6 +149,8 @@ impl Wiring {
                 Pull::Up => TO_GND,
                 Pull::Down => TO_3V3,
             },
+            Self::Buzzer(_) => BUZZER,
+            Self::AlarmOut(_) => ALARM_OUT,
         }
     }
 
@@ -146,6 +161,8 @@ impl Wiring {
             Self::Spi | Self::I2c => Feature::Display,
             Self::Log => Feature::Log,
             Self::Contact(f, _) => Feature::Switch(f),
+            Self::Buzzer(_) => Feature::Buzzer,
+            Self::AlarmOut(_) => Feature::AlarmOut,
         }
     }
 
@@ -159,7 +176,7 @@ impl Wiring {
             Self::Spi => &board.spi,
             Self::I2c => &board.i2c,
             Self::Log => &[Some(board.log)],
-            Self::Contact(..) => &[],
+            Self::Contact(..) | Self::Buzzer(_) | Self::AlarmOut(_) => &[],
         };
         for (to, from) in usual.iter_mut().zip(from) {
             *to = *from;
@@ -347,6 +364,8 @@ pub struct Pins {
     log: Option<Wires>,
     /// In the order of [`Function::ALL`].
     switches: [Option<Wires>; 3],
+    buzzer: Option<Wires>,
+    alarm_out: Option<Wires>,
     /// The light on the board shows the state of the link.
     pub light: bool,
 }
@@ -361,12 +380,14 @@ impl Default for Pins {
             display: None,
             log: None,
             switches: [None; 3],
+            buzzer: None,
+            alarm_out: None,
             light: true,
         }
     }
 }
 
-const FEATURES: [Feature; 7] = [
+const FEATURES: [Feature; 9] = [
     Feature::Can,
     Feature::Uart,
     Feature::Display,
@@ -374,12 +395,14 @@ const FEATURES: [Feature; 7] = [
     Feature::Switch(Function::Charge),
     Feature::Switch(Function::Discharge),
     Feature::Switch(Function::Balancer),
+    Feature::Buzzer,
+    Feature::AlarmOut,
 ];
 
 impl Pins {
     /// Bytes in flash (a multiple of 4: flash writes whole words).
-    pub const LEN: usize = 24;
-    const MAGIC: [u8; 3] = *b"PB1";
+    pub const LEN: usize = 28;
+    const MAGIC: [u8; 3] = *b"PB2";
 
     pub fn get(&self, f: Feature) -> Option<Wires> {
         match f {
@@ -388,6 +411,8 @@ impl Pins {
             Feature::Display => self.display,
             Feature::Log => self.log,
             Feature::Switch(f) => self.switches.get(f as usize).copied().flatten(),
+            Feature::Buzzer => self.buzzer,
+            Feature::AlarmOut => self.alarm_out,
             Feature::Light => None,
         }
     }
@@ -399,6 +424,8 @@ impl Pins {
             Feature::Display => Some(&mut self.display),
             Feature::Log => Some(&mut self.log),
             Feature::Switch(f) => self.switches.get_mut(f as usize),
+            Feature::Buzzer => Some(&mut self.buzzer),
+            Feature::AlarmOut => Some(&mut self.alarm_out),
             Feature::Light => None,
         }
     }
@@ -445,6 +472,24 @@ impl Pins {
                 (Wiring::Contact(f, c), [Some(pin), ..]) => Some((f, c, pin)),
                 _ => None,
             })
+    }
+
+    /// What kind of buzzer there is, and its pin.
+    pub fn buzzer(&self) -> Option<(Buzzer, u8)> {
+        let w = self.buzzer?;
+        match (w.wiring, w.slots) {
+            (Wiring::Buzzer(b), [Some(pin), ..]) => Some((b, pin)),
+            _ => None,
+        }
+    }
+
+    /// The alarm output's level while it is on, and its pin.
+    pub fn alarm_out(&self) -> Option<(Active, u8)> {
+        let w = self.alarm_out?;
+        match (w.wiring, w.slots) {
+            (Wiring::AlarmOut(a), [Some(pin), ..]) => Some((a, pin)),
+            _ => None,
+        }
     }
 
     pub fn display(&self) -> Option<DisplayPins> {
@@ -513,16 +558,14 @@ impl Pins {
 
     /// Whether going from the pins taken at start-up to these needs a
     /// restart. Pins are handed out once, at start-up. CAN, the UART and
-    /// the light can stop without one; the display, the log and the switches
-    /// can't.
+    /// the light can stop without one; the display, the log, the switches and
+    /// the alarm pins can't.
     pub fn needs_restart(&self, running: &Pins) -> bool {
         (self.light && !running.light)
             || FEATURES
                 .into_iter()
                 .any(|f| match (self.get(f), running.get(f)) {
-                    (None, Some(_)) => {
-                        matches!(f, Feature::Display | Feature::Log | Feature::Switch(_))
-                    }
+                    (None, Some(_)) => !matches!(f, Feature::Can | Feature::Uart),
                     (new, old) => new != old,
                 })
     }
@@ -569,13 +612,20 @@ impl Pins {
                 to.copy_from_slice(&[c.to_byte(), pin]);
             }
         }
+        if let Some((kind, pin)) = self.buzzer() {
+            let kind = Buzzer::ALL.iter().take_while(|k| **k != kind).count();
+            b[22..24].copy_from_slice(&[kind as u8, pin]);
+        }
+        if let Some((on, pin)) = self.alarm_out() {
+            b[24..26].copy_from_slice(&[(on == Active::Low) as u8, pin]);
+        }
         let crc = checksum(&b[..Self::LEN - 1]);
         b[Self::LEN - 1] = crc;
         b
     }
 
     /// Whether these bytes are, or once were, a pins record: a damaged one
-    /// must not read as a board that never had one ([`Self::first_start`]).
+    /// must not read as a board that never had one.
     pub fn is_record(b: &[u8; Self::LEN]) -> bool {
         b[..3] == Self::MAGIC
     }
@@ -604,21 +654,29 @@ impl Pins {
             I2C_BYTE => wires(Wiring::I2c, &b[9..15])?,
             _ => return None,
         };
+        // A kind and one pin; `None` for a kind without a pin or an unknown one.
+        let kind_and_pin =
+            |[kind, pin]: [u8; 2], wiring: &dyn Fn(u8) -> Option<Wiring>| match (kind, pin) {
+                (NONE, NONE) => Some(None),
+                (_, NONE) => None,
+                _ => wires(wiring(kind)?, &[pin]),
+            };
         let mut switches = [None; 3];
         let (saved, _) = b[SWITCHES].as_chunks::<2>();
         for ((f, s), saved) in Function::ALL.into_iter().zip(&mut switches).zip(saved) {
-            *s = match saved {
-                [NONE, NONE] => None,
-                [_, NONE] => return None,
-                [kind, pin] => wires(Wiring::Contact(f, Contact::from_byte(*kind)?), &[*pin])?,
-            };
+            let contact = |k| Some(Wiring::Contact(f, Contact::from_byte(k)?));
+            *s = kind_and_pin(*saved, &contact)?;
         }
+        let buzzer = |k: u8| Some(Wiring::Buzzer(*Buzzer::ALL.get(usize::from(k))?));
+        let alarm_out = |k: u8| Some(Wiring::AlarmOut(*Active::ALL.get(usize::from(k))?));
         Some(Self {
             can: wires(Wiring::Can, &b[4..6])?,
             uart: wires(Wiring::Uart, &b[6..8])?,
             display,
             log: wires(Wiring::Log, &b[15..16])?,
             switches,
+            buzzer: kind_and_pin([b[22], b[23]], &buzzer)?,
+            alarm_out: kind_and_pin([b[24], b[25]], &alarm_out)?,
             light: b[3] == 1,
         })
     }
@@ -646,6 +704,8 @@ fn key(f: Feature) -> &'static str {
         Feature::Switch(Function::Charge) => "charge",
         Feature::Switch(Function::Discharge) => "discharge",
         Feature::Switch(Function::Balancer) => "balancer",
+        Feature::Buzzer => "buzzer",
+        Feature::AlarmOut => "alarm-out",
     }
 }
 
@@ -658,6 +718,8 @@ fn write_change(w: &mut impl Write, f: Feature, wires: Option<Wires>) -> fmt::Re
                 Wiring::Spi => w.write_str("spi:")?,
                 Wiring::I2c => w.write_str("i2c:")?,
                 Wiring::Contact(_, c) => write!(w, "{}:", c.as_str())?,
+                Wiring::Buzzer(b) => write!(w, "{}:", b.as_str())?,
+                Wiring::AlarmOut(a) => write!(w, "{}:", a.as_str())?,
                 _ => {}
             }
             x.write(w)
@@ -665,7 +727,8 @@ fn write_change(w: &mut impl Write, f: Feature, wires: Option<Wires>) -> fmt::Re
     }
 }
 
-/// `off`, `4,5`, `spi:12,11,9,10,8,13`, `i2c:8,9,-` or `button-up:1`.
+/// `off`, `4,5`, `spi:12,11,9,10,8,13`, `i2c:8,9,-`, `button-up:1`, `tone:2`
+/// or `high:3`.
 fn parse_wires(f: Feature, s: &str) -> Option<Option<Wires>> {
     if s == "off" {
         return Some(None);
@@ -683,6 +746,14 @@ fn parse_wires(f: Feature, s: &str) -> Option<Option<Wires>> {
             let (contact, pin) = s.split_once(':')?;
             (Wiring::Contact(f, Contact::parse(contact)?), pin)
         }
+        Feature::Buzzer => {
+            let (kind, pin) = s.split_once(':')?;
+            (Wiring::Buzzer(Buzzer::parse(kind)?), pin)
+        }
+        Feature::AlarmOut => {
+            let (on, pin) = s.split_once(':')?;
+            (Wiring::AlarmOut(Active::parse(on)?), pin)
+        }
         Feature::Light => return None,
     };
     Wires::parse(wiring, pins).map(Some)
@@ -699,6 +770,8 @@ pub struct PinsUpdate {
     log: Option<Option<Wires>>,
     /// In the order of [`Function::ALL`].
     switches: [Option<Option<Wires>>; 3],
+    buzzer: Option<Option<Wires>>,
+    alarm_out: Option<Option<Wires>>,
     light: Option<bool>,
 }
 
@@ -736,6 +809,8 @@ impl PinsUpdate {
             Feature::Display => Some(&mut self.display),
             Feature::Log => Some(&mut self.log),
             Feature::Switch(f) => self.switches.get_mut(f as usize),
+            Feature::Buzzer => Some(&mut self.buzzer),
+            Feature::AlarmOut => Some(&mut self.alarm_out),
             Feature::Light => None,
         }
     }
@@ -756,6 +831,8 @@ impl PinsUpdate {
             display: self.display.unwrap_or(pins.display),
             log: self.log.unwrap_or(pins.log),
             switches,
+            buzzer: self.buzzer.unwrap_or(pins.buzzer),
+            alarm_out: self.alarm_out.unwrap_or(pins.alarm_out),
             light: self.light.unwrap_or(pins.light),
         }
     }
@@ -786,6 +863,8 @@ impl PinsUpdate {
             (Feature::Uart, self.uart),
             (Feature::Display, self.display),
             (Feature::Log, self.log),
+            (Feature::Buzzer, self.buzzer),
+            (Feature::AlarmOut, self.alarm_out),
         ];
         for (f, change) in wired
             .into_iter()

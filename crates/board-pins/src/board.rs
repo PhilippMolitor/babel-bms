@@ -169,6 +169,8 @@ impl BuiltIn {
             Feature::Log => "log port",
             Feature::Light => "light",
             Feature::Switch(_) => "switch",
+            Feature::Buzzer => "buzzer",
+            Feature::AlarmOut => "relay",
         }
     }
 }
