@@ -330,6 +330,7 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 .choice small { color: var(--ink-3); font-size: var(--t-sm); }
 .tag { padding: 0 0.5rem; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--rule)); border-radius: 999px; color: var(--accent); font-size: var(--t-xs); font-weight: 600; }
 .fields[hidden] { display: none; }
+.btn[hidden] { display: none; }
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1.5rem; }
 .actions + .hint, .actions + p { margin-top: 0.75rem; }

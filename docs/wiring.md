@@ -10,6 +10,8 @@ You choose the pins in the setup app: every feature that needs wires is off unti
 | Wired UART to the BMS | TX, RX | GPIO6, GPIO7 |
 | Debug log (defmt, 115200 baud) | TX | GPIO43 (GPIO21 on the C3 SuperMini; on the S3-DevKitC-1, GPIO43 is also its port marked UART). The setup app shows the log without it |
 
+On a board that comes with a display or a CAN transceiver, there is nothing to wire or choose for that part: switch it on in its tab.
+
 If a suggested pin is taken, the app suggests another. The tables below use the suggested pins; use yours if you picked others.
 
 Some pins have a job on the board already:

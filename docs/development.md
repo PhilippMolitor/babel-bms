@@ -10,7 +10,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | --- | --- | --- |
 | `crates/bms-core` | The generic battery state everything shares | `no_std`, host-tested |
 | `crates/checked-bytes` | Reads and writes on byte buffers that return `None` instead of panicking, the checksums and the text cleaner more than one BMS protocol uses. With its `garbage` feature: hostile input for the tests of the other crates | `no_std`, host-tested |
-| `crates/board-pins` | Every board's pins and what each can do, which feature uses which pin (`Pins`, saved in flash and sent as `PINS`), conflict checks and suggestions. Shared by the firmware and the setup app | `no_std`, host-tested |
+| `crates/board-pins` | Every board's pins and what each can do, the parts built into it, which feature uses which pin (`Pins`, saved in flash and sent as `PINS`), conflict checks and suggestions. Shared by the firmware and the setup app | `no_std`, host-tested |
 | `crates/bms-jbd` | JBD frame codec, BLE reassembly, register parsing, and the PIN handshake from both sides (unlocking a module, answering an app) | `no_std`, host-tested |
 | `crates/bms-jk` | JK BLE frame assembly, layout detection and parsing | `no_std`, host-tested on real captures |
 | `crates/bms-daly` | Daly BLE (Modbus style) frames, D2 and 0x81 variants; the older `A5` UART protocol (`a5`) | `no_std`, host-tested (BLE on real captures, `A5` on frames built from the documented layout) |
@@ -68,6 +68,23 @@ The RTC watchdog restarts the board 10 s after the firmware stops running (`firm
 
 Each board is a Cargo feature of the firmware (`board-supermini`, `board-devkitc`, `board-c3-supermini`) that also picks its chip (`esp32s3`, `esp32c3`); `firmware/esp32/src/board.rs` picks its pin table from `crates/board-pins` (name, pads, LED), and xtask builds it for the chip's Rust target (`xtensa-esp32s3-none-elf`, `riscv32imc-unknown-none-elf`). A new board also needs a pin table there; an xtask test checks that each one has it.
 
+### Boards with parts of their own
+
+A board that comes with a display, a CAN transceiver or an isolated BMS port lists them in its table's `built_in`:
+
+```rust
+built_in: &[
+    BuiltIn::can(4, 5),
+    BuiltIn::spi_display(
+        PanelSettings { bgr: Some(true), ..PanelSettings::for_panel(/* Panel::find("st7789-320x170") */) },
+        // Clock, data, DC, CS, reset, backlight.
+        [Some(12), Some(11), Some(9), Some(10), None, Some(38)],
+    ),
+],
+```
+
+That is all a board has to say; the rest follows from it. The part's pins can't be changed or given to anything else, whether the feature is on or not. A display is the one listed, with the settings listed: only its orientation, brightness and layout are the user's. The feature is still off until someone switches it on, which takes one click, as the setup app shows no pins, display list or connection to choose. A board without a light has `led: None`. `EXAMPLE` in `crates/board-pins/src/board.rs` is a complete table, used by the tests; no such board is built. List a UART port only if its isolator is on the board, because the setup app then doesn't ask for one.
+
 The ESP32-C3 has no USB device controller, so it has no HID battery. Its setup console runs on the chip's USB-Serial-JTAG port, the same USB ID (303A:1001) its ROM download mode uses: the setup app asks a port with that ID `HELLO` and treats one that doesn't answer as download mode. `HELLO` says `hid=0`, so the app hides the battery settings. Before it writes an image, the app checks that the chip esptool finds matches the chip in the image's header. The firmware reports its board in `HELLO`, and the setup app picks that board's image. All use the 4 MB flash layout, so a bigger chip leaves the rest unused. The DevKitC-1 v1.0 had its LED on GPIO48: with the DevKitC-1 image it stays dark, the rest works.
 
 ## How pairing works
@@ -78,7 +95,7 @@ JK support covers the JK02 protocol: firmware 10.x (24S layout) and 11.x or newe
 
 ## Features and pins
 
-Every feature is off on a new board. `PINS` (`crates/board-pins`, `firmware/esp32/src/pins.rs`) says which pins CAN, the wired UART and the debug log use; a feature without pins doesn't run. The board checks each change (no pin twice, none the board needs itself), saves it, and restarts by itself when a running driver would have to move: esp-hal gives each pin away once, at start. Changes that need no restart, such as switching a feature off, apply at once.
+Every feature is off on a new board. `PINS` (`crates/board-pins`, `firmware/esp32/src/pins.rs`) says which pins CAN, the wired UART and the debug log use; a feature without pins doesn't run. The board checks each change (no pin twice, none the board needs itself, a built-in part only on its own pins), saves it, and restarts by itself when a running driver would have to move: esp-hal gives each pin away once, at start. Changes that need no restart, such as switching a feature off, apply at once.
 
 ## VESC CAN
 

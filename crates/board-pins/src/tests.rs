@@ -4,6 +4,8 @@ use std::collections::HashSet;
 use std::string::{String, ToString};
 use std::vec::Vec;
 
+use bms_display::panel::{Panel, PanelSettings};
+
 use super::*;
 
 const WIRINGS: [Wiring; 5] = [
@@ -69,7 +71,9 @@ fn tables_hold_each_pin_once_and_only_pins_of_the_chip() {
         for (g, _) in b.care.iter().chain(b.reserved) {
             assert!(set.contains(g), "{}: GPIO{g}", b.name);
         }
-        assert!(set.contains(&b.led) && set.contains(&b.log));
+        for g in b.led.iter().chain([&b.log]) {
+            assert!(set.contains(g), "{}: GPIO{g}", b.name);
+        }
     }
 }
 
@@ -79,15 +83,19 @@ fn a_new_board_uses_only_its_light() {
         let p = Pins::default();
         assert_eq!(p.check(b), Ok(()));
         let used: Vec<u8> = b.gpios().filter(|g| p.owner(b, *g).is_some()).collect();
-        assert_eq!(used, [b.led], "{}", b.name);
+        assert_eq!(used, b.led.as_slice(), "{}", b.name);
     }
 }
 
 #[test]
 fn suggestions_work_in_any_order_with_everything_else_on() {
     // Every order of the features, each display wiring, each board.
-    for b in BOARDS {
+    for b in BOARDS.into_iter().chain([&EXAMPLE]) {
         for display in [Wiring::Spi, Wiring::I2c] {
+            let part = b.built_in(Feature::Display).map(|p| p.wires().wiring());
+            if part.is_some_and(|w| w != display) {
+                continue;
+            }
             let all = [Wiring::Can, Wiring::Uart, display, Wiring::Log];
             for a in all {
                 for c in all {
@@ -144,7 +152,11 @@ fn the_lights_pin_is_free_once_the_light_is_off() {
 
 #[test]
 fn errors_fit_the_protocol() {
-    for e in [PinError::Unavailable(255), PinError::Twice(255)] {
+    for e in [
+        PinError::Unavailable(255),
+        PinError::Twice(255),
+        PinError::BuiltIn(Feature::Display),
+    ] {
         assert!(e.to_string().len() <= 32, "{e}");
     }
 }
@@ -281,7 +293,7 @@ fn garbage_never_panics() {
         }
         // What the firmware does with a record it accepted.
         if let Some(pins) = Pins::from_bytes(&record) {
-            for board in [s3(), c3()] {
+            for board in [s3(), c3(), &EXAMPLE] {
                 let _ = pins.check(board);
                 for gpio in 0..=255 {
                     let _ = pins.owner(board, gpio);
@@ -292,4 +304,92 @@ fn garbage_never_panics() {
             let _ = pins.needs_restart(&Pins::default());
         }
     });
+}
+
+/// What every board's own parts have to be, for the example and any real one.
+#[test]
+fn built_in_parts_are_sound() {
+    for b in BOARDS.into_iter().chain([&EXAMPLE]) {
+        let mut on = Pins::default();
+        for part in b.built_in {
+            // A second part of a feature would never be used.
+            assert_eq!(b.built_in(part.feature()), Some(part), "{}", b.name);
+            on = on.with(part.wires());
+            for (g, _) in part.wires().iter() {
+                let lists = b.care.iter().chain(b.reserved);
+                assert!(!lists.map(|e| e.0).any(|x| x == g), "{}: GPIO{g}", b.name);
+            }
+            if let Some(p) = part.panel() {
+                assert!(p.is_valid(), "{}", b.name);
+            }
+        }
+        // They, and the light, can all run at once.
+        assert_eq!(on.check(b), Ok(()), "{}", b.name);
+    }
+}
+
+#[test]
+fn built_in_parts_run_only_on_their_own_pins() {
+    let b = &EXAMPLE;
+    let own = b.built_in(Feature::Can).unwrap().wires();
+    assert_eq!(Pins::default().with(own).check(b), Ok(()));
+    // Off until switched on, like everything else.
+    assert_eq!(Pins::default().can(), None);
+    for other in [[5, 4], [1, 2]] {
+        let p = Pins::default().with(wires(Wiring::Can, &other));
+        assert_eq!(p.check(b), Err(PinError::BuiltIn(Feature::Can)));
+    }
+    // The built-in display is on SPI; an OLED elsewhere is another display.
+    let oled = Pins::default().with(wires(Wiring::I2c, &[1, 2]));
+    assert_eq!(oled.check(b), Err(PinError::BuiltIn(Feature::Display)));
+}
+
+#[test]
+fn nothing_else_gets_a_built_in_parts_pins() {
+    let b = &EXAMPLE;
+    // GPIO4 is on a header, GPIO11 isn't; both features are off.
+    for g in [4, 11] {
+        assert!(matches!(b.rule(g), Some(Rule::BuiltIn(_))));
+        let p = Pins::default().with(wires(Wiring::Log, &[g]));
+        assert_eq!(p.check(b), Err(PinError::Unavailable(g)));
+    }
+    // The usual pins of a feature may be a part's on this board.
+    let part = |g: &u8| matches!(b.rule(*g), Some(Rule::BuiltIn(_)));
+    let uart = Wiring::Uart.suggest(b, &Pins::default());
+    assert!(!uart.iter().flatten().any(part));
+}
+
+#[test]
+fn a_built_in_display_keeps_its_settings() {
+    let b = &EXAMPLE;
+    let own = b.panel(PanelSettings::default());
+    assert_eq!(own.panel.map(|p| p.id), Some("st7789-320x170"));
+    assert_eq!((own.rotation, own.bgr), (3, Some(true)));
+    assert!(b.allows_panel(&own));
+    // How it is turned and how bright it is are the user's.
+    let turned = PanelSettings {
+        rotation: 1,
+        brightness: 20,
+        ..own.clone()
+    };
+    assert_eq!(b.panel(turned.clone()), turned);
+    // Everything else is the board's, whatever is saved or asked for.
+    let other = PanelSettings::for_panel(Panel::find("ssd1306-128x64").unwrap());
+    let red = PanelSettings {
+        bgr: None,
+        ..turned.clone()
+    };
+    for (s, runs) in [
+        (PanelSettings::default(), &own),
+        (other.clone(), &own),
+        (red, &turned),
+    ] {
+        assert!(!b.allows_panel(&s));
+        assert_eq!(b.panel(s), *runs);
+    }
+    // A board without one takes any display, or none.
+    for s in [PanelSettings::default(), other] {
+        assert!(s3().allows_panel(&s));
+        assert_eq!(s3().panel(s.clone()), s);
+    }
 }

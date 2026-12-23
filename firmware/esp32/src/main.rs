@@ -158,8 +158,8 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(pins::settings_task(wiring).unwrap_or_else(spawn_failed));
     #[cfg(feature = "esp32c3")]
     spawner.spawn(uart_log::drain_task().unwrap_or_else(spawn_failed));
-    if wiring.light {
-        let led = pins::take(board::PINS.led);
+    if let Some(led) = board::PINS.led.filter(|_| wiring.light) {
+        let led = pins::take(led);
         #[cfg(feature = "esp32s3")]
         spawner.spawn(led::led_task(p.RMT, p.RMT_CH0, led).unwrap_or_else(spawn_failed));
         #[cfg(feature = "esp32c3")]

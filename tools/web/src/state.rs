@@ -7,6 +7,7 @@ use bms_console::{
     WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
+use board_pins::{BuiltIn, Feature};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
@@ -123,6 +124,12 @@ fn is_live(link: Option<LinkState>, age_ms: Option<f64>) -> bool {
 }
 
 impl Ui {
+    /// The part on the board that `f` uses, if the board comes with one.
+    pub(crate) fn built_in(self, f: Feature) -> Option<&'static BuiltIn> {
+        let board = self.caps.with(|c| board_pins::board(&c.as_ref()?.board))?;
+        board.built_in(f)
+    }
+
     /// Keeps one line for the log tab's messages; older ones scroll away.
     pub(crate) fn message(&self, line: String) {
         self.log.update(|l| {

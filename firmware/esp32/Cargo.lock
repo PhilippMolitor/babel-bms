@@ -260,6 +260,7 @@ dependencies = [
 name = "board-pins"
 version = "0.1.0"
 dependencies = [
+ "bms-display",
  "defmt 1.2.0",
 ]
 

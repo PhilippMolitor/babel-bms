@@ -5,9 +5,19 @@
 //! to say per board is which pins there are, which ones already have a job,
 //! and which ones the chip reads while it starts.
 //!
+//! A board can also come with parts of its own, such as a display or a CAN
+//! transceiver ([`BuiltIn`]). Their wires are traces on the board, so nobody
+//! chooses their pins, and nothing else can have them.
+//!
 //! Sources: ESP32-S3 and ESP32-C3 datasheets and hardware design guidelines
 //! (strapping pins), Espressif's ESP32-S3-DevKitC-1 v1.1 guide (headers J1
 //! and J3), and the published SuperMini pinouts.
+
+#[cfg(any(test, feature = "example"))]
+use bms_display::panel::Panel;
+use bms_display::panel::PanelSettings;
+
+use crate::{DisplayPins, Feature, Pins, Slots, Wires, Wiring};
 
 /// One position on a header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +44,94 @@ pub enum Rule {
     Care(&'static str),
     /// Not for a feature: the board needs it.
     Reserved(&'static str),
+    /// Wired to a part on the board, and only for that part's feature.
+    BuiltIn(&'static BuiltIn),
+}
+
+/// A part soldered to the board that one feature uses. The feature is still
+/// off until someone switches it on, but there is nothing to choose: it runs
+/// on these pins or not at all.
+#[derive(Debug, PartialEq, Eq)]
+pub struct BuiltIn {
+    wires: Wires,
+    /// A display's kind and settings.
+    panel: Option<PanelSettings>,
+}
+
+impl BuiltIn {
+    /// A CAN transceiver.
+    pub const fn can(tx: u8, rx: u8) -> Self {
+        Self::part(Wiring::Can, [Some(tx), Some(rx), None, None, None, None])
+    }
+
+    /// A UART port for the BMS. Only for one with its isolator on the board:
+    /// the setup app then doesn't ask for one.
+    pub const fn uart(tx: u8, rx: u8) -> Self {
+        Self::part(Wiring::Uart, [Some(tx), Some(rx), None, None, None, None])
+    }
+
+    /// A display on SPI: clock, data, DC, then CS, reset and backlight where
+    /// the board has them. `panel` holds whatever the module needs that is
+    /// not usual for its kind, and how it sits on the board.
+    pub const fn spi_display(panel: PanelSettings, pins: Slots) -> Self {
+        assert!(panel.panel.is_some(), "a built-in display is a known one");
+        Self {
+            panel: Some(panel),
+            ..Self::part(Wiring::Spi, pins)
+        }
+    }
+
+    /// An OLED on I²C.
+    pub const fn i2c_display(panel: PanelSettings, sda: u8, scl: u8, reset: Option<u8>) -> Self {
+        assert!(
+            matches!(panel.panel, Some(p) if !p.color),
+            "only OLEDs have I²C"
+        );
+        Self {
+            panel: Some(panel),
+            ..Self::part(Wiring::I2c, [Some(sda), Some(scl), reset, None, None, None])
+        }
+    }
+
+    /// Fails the build when a wire that needs a pin has none.
+    const fn part(wiring: Wiring, slots: Slots) -> Self {
+        match Wires::new(wiring, slots) {
+            Some(wires) => Self { wires, panel: None },
+            None => panic!("a built-in part has a pin for every wire it needs"),
+        }
+    }
+
+    pub fn wires(&self) -> Wires {
+        self.wires
+    }
+
+    /// The settings a built-in display starts with.
+    pub fn panel(&self) -> Option<&PanelSettings> {
+        self.panel.as_ref()
+    }
+
+    pub fn feature(&self) -> Feature {
+        self.wires.wiring().feature()
+    }
+
+    /// Whether the board can dim it (a display on SPI).
+    pub fn has_backlight(&self) -> bool {
+        matches!(
+            Pins::default().with(self.wires).display(),
+            Some(DisplayPins::Spi { bl: Some(_), .. })
+        )
+    }
+
+    /// What it is called, as in "wired to the board's display".
+    pub fn name(&self) -> &'static str {
+        match self.feature() {
+            Feature::Can => "CAN transceiver",
+            Feature::Uart => "BMS port",
+            Feature::Display => "display",
+            Feature::Log => "log port",
+            Feature::Light => "light",
+        }
+    }
 }
 
 /// A board's pins.
@@ -49,8 +147,10 @@ pub struct Board {
     pub right: &'static [Pad],
     /// Solder pads on the back.
     pub back: &'static [u8],
-    /// The light on the board.
-    pub led: u8,
+    /// Parts on the board, at most one per feature.
+    pub built_in: &'static [BuiltIn],
+    /// The light on the board, if it has one.
+    pub led: Option<u8>,
     /// UART0's default TX: the ROM prints its start-up messages there.
     pub log: u8,
     pub(crate) care: &'static [(u8, &'static str)],
@@ -102,7 +202,8 @@ pub static ESP32S3_SUPERMINI: Board = Board {
     back: &[
         14, 15, 16, 17, 18, 21, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 45, 46, 47, 48,
     ],
-    led: 48,
+    built_in: &[],
+    led: Some(48),
     log: 43,
     care: &[(3, JTAG_STRAP), (46, LOW_STRAP), (43, ROM_LOG)],
     reserved: &[(45, FLASH_STRAP)],
@@ -164,7 +265,8 @@ pub static ESP32S3_DEVKITC: Board = Board {
         Fixed("GND"),
     ],
     back: &[],
-    led: 38,
+    built_in: &[],
+    led: Some(38),
     log: 43,
     care: &[
         (3, JTAG_STRAP),
@@ -205,7 +307,8 @@ pub static ESP32C3_SUPERMINI: Board = Board {
         Gpio(0),
     ],
     back: &[],
-    led: 8,
+    built_in: &[],
+    led: Some(8),
     log: 21,
     // GPIO8 is a start-up pin too, but the light on it already pulls it
     // the way the chip wants; `LED` covers it.
@@ -213,6 +316,58 @@ pub static ESP32C3_SUPERMINI: Board = Board {
     reserved: &[(9, BOOT)],
     spi: [Some(10), Some(3), Some(1), Some(0), Some(20), None],
     i2c: [Some(3), Some(10)],
+};
+
+/// A made-up board with a display and a CAN transceiver of its own, for
+/// tests: not in [`BOARDS`], and no firmware is built for it. It shows what
+/// such a board's table looks like. Its display differs from the usual one of
+/// its kind, some of its pins reach a header, and it has no light.
+#[cfg(any(test, feature = "example"))]
+pub static EXAMPLE: Board = Board {
+    name: "example",
+    label: "Example with display and CAN",
+    chip: "ESP32-S3",
+    usb: UsbEnd::Top,
+    left: &[
+        Gpio(1),
+        Gpio(2),
+        Gpio(3),
+        Gpio(4),
+        Gpio(5),
+        Gpio(6),
+        Gpio(7),
+    ],
+    right: &[
+        Fixed("5V"),
+        Fixed("GND"),
+        Fixed("3V3"),
+        Gpio(43),
+        Gpio(44),
+        Gpio(13),
+        Gpio(12),
+    ],
+    back: &[],
+    built_in: &[
+        BuiltIn::can(4, 5),
+        BuiltIn::spi_display(
+            PanelSettings {
+                rotation: 3,
+                bgr: Some(true),
+                backlight_low: true,
+                ..PanelSettings::for_panel(match Panel::find("st7789-320x170") {
+                    Some(p) => p,
+                    None => panic!("no such panel"),
+                })
+            },
+            [Some(12), Some(11), Some(9), Some(10), None, Some(38)],
+        ),
+    ],
+    led: None,
+    log: 43,
+    care: &[(3, JTAG_STRAP), (43, ROM_LOG)],
+    reserved: &[],
+    spi: S3_SPI,
+    i2c: S3_I2C,
 };
 
 pub static BOARDS: [&Board; 3] = [&ESP32S3_SUPERMINI, &ESP32S3_DEVKITC, &ESP32C3_SUPERMINI];
@@ -240,8 +395,42 @@ impl Board {
             .chain(self.back.iter().copied())
     }
 
+    /// The part on the board that `f` uses, if there is one.
+    pub fn built_in(&self, f: Feature) -> Option<&'static BuiltIn> {
+        self.built_in.iter().find(|b| b.feature() == f)
+    }
+
+    /// The display settings to run with, given the saved ones. A built-in
+    /// display is what it is: only how it is turned and how bright it is are
+    /// the user's. Settings saved for another display don't count.
+    pub fn panel(&self, saved: PanelSettings) -> PanelSettings {
+        let Some(own) = self
+            .built_in(Feature::Display)
+            .and_then(|b| b.panel.clone())
+        else {
+            return saved;
+        };
+        if saved.panel != own.panel {
+            return own;
+        }
+        PanelSettings {
+            rotation: saved.rotation,
+            brightness: saved.brightness,
+            ..own
+        }
+    }
+
+    /// Whether the display can have these settings on this board.
+    pub fn allows_panel(&self, settings: &PanelSettings) -> bool {
+        self.panel(settings.clone()) == *settings
+    }
+
     /// What may use `gpio`; `None` when the board doesn't bring it out.
     pub fn rule(&self, gpio: u8) -> Option<Rule> {
+        let wired = |b: &&BuiltIn| b.wires.iter().any(|(g, _)| g == gpio);
+        if let Some(b) = self.built_in.iter().find(wired) {
+            return Some(Rule::BuiltIn(b));
+        }
         if !self.gpios().any(|g| g == gpio) {
             return None;
         }
@@ -249,12 +438,12 @@ impl Board {
         Some(match (find(self.reserved), find(self.care)) {
             (Some(why), _) => Rule::Reserved(why),
             (None, Some(why)) => Rule::Care(why),
-            (None, None) if gpio == self.led => Rule::Care(LED),
+            (None, None) if self.led == Some(gpio) => Rule::Care(LED),
             (None, None) => Rule::Free,
         })
     }
 
-    /// Whether a feature may use `gpio`.
+    /// Whether a feature may be given `gpio`.
     pub fn usable(&self, gpio: u8) -> bool {
         matches!(self.rule(gpio), Some(Rule::Free | Rule::Care(_)))
     }

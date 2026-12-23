@@ -25,7 +25,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 ## Layout
 
 - `crates/*`: `no_std` logic, tested on the host. One generic `bms_core::BatteryState`; each BMS crate fills it, each output (`hid-power`, `vesc-can`, `bms-display`) reads it. A new BMS or output touches only its own crate plus the wiring in the firmware.
-- `firmware/esp32`: its own Cargo workspace on the `esp` toolchain (Xtensa for the ESP32-S3, RISC-V for the ESP32-C3). Boards are listed in `xtask/src/firmware.rs` (`BOARDS`); each row names a Cargo feature of the firmware and its chip, and `firmware/esp32/src/board.rs` gives that feature its pin table from `crates/board-pins`. A new board is a row, a feature (which enables its chip's feature) and a pin table. Chip differences sit behind the `esp32s3` / `esp32c3` features.
+- `firmware/esp32`: its own Cargo workspace on the `esp` toolchain (Xtensa for the ESP32-S3, RISC-V for the ESP32-C3). Boards are listed in `xtask/src/firmware.rs` (`BOARDS`); each row names a Cargo feature of the firmware and its chip, and `firmware/esp32/src/board.rs` gives that feature its pin table from `crates/board-pins`. A new board is a row, a feature (which enables its chip's feature) and a pin table, which also lists the parts built into the board (`BuiltIn`: a display, a CAN transceiver). Chip differences sit behind the `esp32s3` / `esp32c3` features.
 - `tools/web`: its own workspace, Leptos CSR on wasm32, built with Trunk.
 - `xtask`: every gate and build command.
 

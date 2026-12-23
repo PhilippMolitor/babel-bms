@@ -33,6 +33,7 @@ use esp_hal::spi;
 use esp_hal::spi::master::{Spi, SpiDma};
 use esp_hal::time::Rate;
 
+use crate::board::PINS as BOARD;
 use crate::console;
 use crate::log::{info, warn};
 use crate::pins::take;
@@ -91,10 +92,12 @@ enum Change {
 
 impl Screen {
     async fn load() -> Self {
-        let settings = match STORAGE.lock().await.as_mut() {
+        let saved = match STORAGE.lock().await.as_mut() {
             Some(s) => s.load_panel(),
             None => PanelSettings::default(),
         };
+        // A display built into the board needs no choosing.
+        let settings = BOARD.panel(saved);
         let mut screen = Self {
             settings,
             state: DisplayState::Off,
@@ -167,6 +170,10 @@ impl Screen {
             console::reply(Reply::error("bad display settings"));
             return Change::None;
         };
+        if !BOARD.allows_panel(&new) {
+            console::reply(Reply::error("the display is built in"));
+            return Change::None;
+        }
         if new == self.settings {
             console::reply(self.status());
             return Change::None;

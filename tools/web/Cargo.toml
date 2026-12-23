@@ -55,6 +55,9 @@ web-sys = {
   ]
 }
 
+[dev-dependencies]
+board-pins = { path = "../../crates/board-pins", features = ["example"] }
+
 [lints.clippy]
 # A panic kills the page mid-update; board replies are parsed, not trusted.
 expect_used = "warn"

@@ -139,6 +139,7 @@ dependencies = [
 name = "board-pins"
 version = "0.1.0"
 dependencies = [
+ "bms-display",
  "checked-bytes",
  "defmt",
 ]

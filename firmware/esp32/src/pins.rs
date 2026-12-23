@@ -2,7 +2,8 @@
 //!
 //! A new board has every feature off. Giving a feature its pins switches it
 //! on; the tables of what each board offers and the checks are in the
-//! `board-pins` crate. Pins are handed out once, at start-up, so new pins
+//! `board-pins` crate. A part built into the board has fixed pins and is
+//! switched on by giving its feature exactly those. Pins are handed out once, at start-up, so new pins
 //! save and restart the board. Taking pins away mostly doesn't: CAN and the
 //! UART stop, and the light goes dark.
 

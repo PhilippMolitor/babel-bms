@@ -11,7 +11,7 @@
 use std::future::Future;
 
 use bms_console::{Command, LinkState};
-use board_pins::{Board, Feature, Pins, PinsUpdate, Wiring};
+use board_pins::{Board, BuiltIn, Feature, Pins, PinsUpdate, Wires, Wiring};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -190,7 +190,10 @@ impl Ctx {
         let panel = Memo::new(move |_| ui.screen.panel());
         Effect::new(move |before: Option<(Option<Row>, Pins)>| {
             let (row, pins) = (open.get(), pins.get());
-            let next = row.and_then(Row::feature).map(|(f, usual)| {
+            // Nothing to choose for a part that is built in.
+            let needs = row.and_then(Row::feature);
+            let needs = needs.filter(|(f, _)| board.built_in(*f).is_none());
+            let next = needs.map(|(f, usual)| {
                 let saved = pins.get(f);
                 let wiring = saved.map(|w| w.wiring());
                 let wiring = if f == Feature::Display {
@@ -257,26 +260,31 @@ impl Ctx {
         ok
     }
 
-    /// Gives the feature being set up its chosen pins.
+    /// The pins for the feature being set up: its built-in part's, or the
+    /// chosen ones once every wire has the one it needs.
+    fn wires(self) -> Option<Wires> {
+        let feature = self.open.get().and_then(Row::feature);
+        let part = feature.and_then(|(f, _)| self.board.built_in(f));
+        part.map(BuiltIn::wires)
+            .or_else(|| self.draft.get()?.wires())
+    }
+
+    /// Gives the feature being set up its pins.
     pub(crate) async fn save_pins(self) -> Result<(), String> {
-        let wires = self
-            .draft
-            .get_untracked()
-            .and_then(|d| d.wires())
-            .ok_or("Choose a pin for every wire first.")?;
+        let wires = untrack(|| self.wires()).ok_or("Choose a pin for every wire first.")?;
         self.ui.change_pins(PinsUpdate::assign(wires)).await
     }
 
-    /// Whether the chosen pins differ from the ones in use.
+    /// Whether the feature's pins differ from the ones in use.
     pub(crate) fn pins_changed(self) -> bool {
-        let wires = self.draft.get().and_then(|d| d.wires());
         let now = |f| self.ui.pins.get().and_then(|p| p.pins.get(f));
-        wires.is_some_and(|w| now(w.wiring().feature()) != Some(w))
+        self.wires()
+            .is_some_and(|w| now(w.wiring().feature()) != Some(w))
     }
 
     /// Whether every wire has the pin it needs.
     pub(crate) fn pins_ready(self) -> bool {
-        self.draft.get().is_some_and(|d| d.wires().is_some())
+        self.wires().is_some()
     }
 
     /// Switches a feature with pins off, by taking them away.
@@ -305,6 +313,9 @@ pub(crate) fn Actions(
     #[prop(into, default = "Turn on".into())]
     start: Signal<&'static str>,
     #[prop(into, default = true.into())] ready: Signal<bool>,
+    /// There is something to save while the feature is on.
+    #[prop(default = true)]
+    saves: bool,
     #[prop(into)] save: Callback<()>,
     #[prop(into, optional)] off: Option<Callback<()>>,
     /// Said below, such as that the board restarts.
@@ -318,7 +329,8 @@ pub(crate) fn Actions(
             _ => None,
         }}
         <div class="actions">
-            <button type="button" class="btn primary" disabled=move || ctx.saving() || !ready.get()
+            <button type="button" class="btn primary" hidden=move || on.get() && !saves
+                disabled=move || ctx.saving() || !ready.get()
                 on:click=move |_| save.run(())>
                 {move || if ui.restarting.get() && ctx.work.get() == Work::Saving {
                     "Restarting the board…"
@@ -359,7 +371,7 @@ fn log_info(ui: Ui) -> Info {
 fn LogForm(ctx: Ctx) -> impl IntoView {
     let save = move |()| ctx.run(ctx.save_pins());
     view! {
-        <PinSlots ui=ctx.ui board=ctx.board draft=ctx.draft seen=ctx.seen />
+        <Slots ctx=ctx />
         <Actions
             ctx=ctx
             on=Signal::derive(move || log_info(ctx.ui).is_on())
@@ -371,10 +383,15 @@ fn LogForm(ctx: Ctx) -> impl IntoView {
     }
 }
 
-/// The pins and the fields of a feature that needs both.
+/// The pins of a feature, to choose from; nothing for a built-in part.
 #[component]
 pub(crate) fn Slots(ctx: Ctx) -> impl IntoView {
-    view! { <PinSlots ui=ctx.ui board=ctx.board draft=ctx.draft seen=ctx.seen /> }
+    let choose = Memo::new(move |_| ctx.draft.with(Option::is_some));
+    view! {
+        <Show when=move || choose.get()>
+            <PinSlots ui=ctx.ui board=ctx.board draft=ctx.draft seen=ctx.seen />
+        </Show>
+    }
 }
 
 /// One feature: what it does or is doing, and its panel once opened.
@@ -447,14 +464,12 @@ fn feat_name(row: Row, info: Signal<Info>) -> impl IntoView {
     }
 }
 
-fn light_info(ui: Ui, board: &'static Board) -> Info {
+fn light_info(ui: Ui, board: &'static Board, led: u8) -> Info {
     let Some(p) = ui.pins.get() else {
         return Info::Off("Off".into());
     };
-    match p.pins.owner(board, board.led) {
-        Some((Feature::Light, _)) => {
-            Info::On(Tone::Good, format!("GPIO{}, on the board", board.led))
-        }
+    match p.pins.owner(board, led) {
+        Some((Feature::Light, _)) => Info::On(Tone::Good, format!("GPIO{led}, on the board")),
         Some(_) => Info::Unavailable("Something else uses its pin."),
         None => Info::Off("Off".into()),
     }
@@ -462,9 +477,9 @@ fn light_info(ui: Ui, board: &'static Board) -> Info {
 
 /// The light on the board: nothing to set up, so just a switch.
 #[component]
-fn LightRow(ctx: Ctx) -> impl IntoView {
+fn LightRow(ctx: Ctx, led: u8) -> impl IntoView {
     let ui = ctx.ui;
-    let info = Signal::derive(move || light_info(ui, ctx.board));
+    let info = Signal::derive(move || light_info(ui, ctx.board, led));
     let busy = RwSignal::new(false);
     let flip = move |ev| {
         let on = event_target_checked(&ev);
@@ -647,7 +662,7 @@ fn BoardTab(ctx: Ctx) -> impl IntoView {
             <div class="features">
                 <section class="group">
                     <h2>{ctx.board.label}</h2>
-                    <LightRow ctx=ctx />
+                    {ctx.board.led.map(|led| view! { <LightRow ctx=ctx led=led /> })}
                     <FeatureRow ctx=ctx row=Row::Hotspot fixed=true info=Signal::derive(move || hotspot_info(ui))>
                         <Hotspot ctx=ctx />
                     </FeatureRow>
