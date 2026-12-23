@@ -7,12 +7,11 @@ name: pages
 on:
   push:
     branches: [main]
+    # Every crate, not a list of the ones the web app uses today: the list
+    # went stale once (display panels and pin tables never reached the site).
     paths:
       - "tools/web/**"
-      - "crates/bms-console/**"
-      - "crates/bms-ble/**"
-      - "crates/bms-core/**"
-      - "crates/vesc-can/**"
+      - "crates/**"
       - ".github/workflows/pages.yml"
   # Also started by release.yml after each release.
   workflow_dispatch:
