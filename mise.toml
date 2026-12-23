@@ -10,10 +10,12 @@
 "aqua:rhysd/actionlint" = "1.7.12"  # lints .github/workflows in `cargo xtask check`
 "github:esp-rs/espup" = "0.19.0"  # installs the Xtensa Rust toolchain for the ESP32-S3
 "github:esp-rs/espflash" = "4.7.0"  # flashes the board and builds the merged release image
-"github:trunk-rs/trunk" = "0.22.2"  # builds the web app (tools/web)
+"github:trunk-rs/trunk" = "0.22.3"  # builds the web app (tools/web)
 lefthook = "2.3.3"
-tombi = "1.12.0"  # TOML format and lint
+shellcheck = "0.11.0"  # actionlint runs it on workflow scripts; without the pin only where it happens to be installed
+tombi = "1.12.2"  # TOML format and lint
 typos = "1.53.0"
+zizmor = "1.33.1"  # security lint for .github (unpinned actions, broad permissions)
 
 [settings]
 lockfile = true

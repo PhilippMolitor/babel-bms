@@ -47,6 +47,12 @@ const CHECK: &[(&str, Step)] = &[
     }),
     ("typos", |r| Cmd::new("typos", r).run()),
     ("actionlint", |r| Cmd::new("actionlint", r).run()),
+    ("zizmor", |r| {
+        // Offline: the same result with and without a GitHub token.
+        Cmd::new("zizmor", r)
+            .args(["--offline", "--quiet", ".github"])
+            .run()
+    }),
     ("markers", markers),
     ("clippy host", |r| {
         Cmd::new("cargo", r)
@@ -147,6 +153,19 @@ pub fn check(repo: &Path) -> anyhow::Result<()> {
 pub fn ci(repo: &Path) -> anyhow::Result<()> {
     let steps: Vec<_> = CHECK.iter().chain(CI_EXTRA).copied().collect();
     run_steps(repo, &steps)
+}
+
+/// Checks every lock file against the advisory database: the weekly run
+/// (`advisories.yml`), which needs no firmware toolchain.
+pub fn advisories(repo: &Path) -> anyhow::Result<()> {
+    for dir in [".", WEB, firmware::DIR] {
+        // Inherits the host toolchain from rustup, in the firmware's folder
+        // too: reading its lock file doesn't take the `esp` one.
+        Cmd::new("cargo", &repo.join(dir))
+            .args(["deny", "--locked", "check", "advisories"])
+            .run()?;
+    }
+    Ok(())
 }
 
 /// The target triple of the host toolchain.
