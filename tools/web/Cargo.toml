@@ -3,6 +3,7 @@ name = "babel-bms-web"
 version = "0.1.0"
 edition = "2024"
 description = "BabelBMS web app: set up a board over USB (Web Serial) and install its firmware"
+license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 
 [dependencies]
