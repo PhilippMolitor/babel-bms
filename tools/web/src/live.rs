@@ -138,13 +138,13 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
                 None => match link() {
                     Some(LinkState::Idle) => view! {
                         <p class="empty">{if wired().is_some() {
-                            "The wired link has no pins yet. Set it up below."
+                            "The wired link has no pins yet. Set it up in the BMS tab."
                         } else {
                             "No BMS paired."
                         }}</p>
                     }.into_any(),
                     Some(LinkState::Locked) => view! {
-                        <p class="empty">"The BMS is password protected. Pair it again under Bluetooth below, with its PIN."</p>
+                        <p class="empty">"The BMS is password protected. Pair it again in the BMS tab, with its PIN."</p>
                     }.into_any(),
                     _ => view! {
                         <div class="skeleton" aria-label="Waiting for the BMS">
@@ -214,7 +214,7 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
 #[component]
 fn FirstStep(ui: Ui) -> impl IntoView {
     let start = move |_| {
-        ui.tab.set(Tab::Setup);
+        ui.tab.set(Tab::Bms);
         ui.open.set(Some(Row::Bluetooth));
     };
     view! {
@@ -228,7 +228,7 @@ fn FirstStep(ui: Ui) -> impl IntoView {
                 } else {
                     view! {
                         <h1>"No BMS yet"</h1>
-                        <p>"What you turned on below starts once the board reads a BMS."</p>
+                        <p>"What you turned on starts once the board reads a BMS."</p>
                     }
                 }}
             </div>

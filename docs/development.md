@@ -48,7 +48,7 @@ The ESP32-S3 and ESP32-C3 have a USB download mode in ROM, so no programmer is n
 
 The setup app shows the firmware log in its Log tab under "Device log", over USB and over WiFi (the tab's "Messages" view lists the raw protocol lines and the installer's output): the board keeps its latest 40 lines and streams new ones to every link that sent `LOG on=1` (`firmware/esp32/src/log.rs`). Log with `crate::log::{info, warn, error}`, which take `core::fmt` arguments and also write to defmt. `defmt::debug!` stays on UART only, so command echoes with PINs never reach a page.
 
-The full defmt log, debug lines included, goes out on a UART pin once **Debug log on a pin** is set up in the setup app (suggested: GPIO43, GPIO21 on the ESP32-C3), at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board, on GPIO43: with that pin its port marked UART carries the logs, the port marked USB the battery and setup port.
+The full defmt log, debug lines included, goes out on a UART pin once **Debug log on a pin** is set up in the setup app's Board tab (suggested: GPIO43, GPIO21 on the ESP32-C3), at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board, on GPIO43: with that pin its port marked UART carries the logs, the port marked USB the battery and setup port.
 
 ## Boards
 

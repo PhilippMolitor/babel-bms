@@ -51,10 +51,14 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
     let on = Signal::derive(move || can_info(ui).is_on());
     let draft = RwSignal::new(CanSettings {
         enabled: true,
-        ..ui.can
-            .get_untracked()
-            .map(|c| c.settings)
-            .unwrap_or_default()
+        ..CanSettings::default()
+    });
+    // What the board has, once it says so and whenever that changes.
+    let board = Memo::new(move |_| ui.can.get().map(|c| c.settings));
+    Effect::new(move || {
+        if let Some(s) = board.get() {
+            draft.set(CanSettings { enabled: true, ..s });
+        }
     });
     let edit = move |f: &dyn Fn(&mut CanSettings)| draft.update(|d| f(d));
     let save = move |()| {

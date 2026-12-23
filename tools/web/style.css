@@ -500,6 +500,7 @@ input.switch:focus-visible { box-shadow: var(--focus); }
   border-radius: var(--r) var(--r) 0 0;
 }
 .tab .icon { width: 1rem; height: 1rem; }
+.tab .dot { width: 7px; height: 7px; }
 .tab:hover { color: var(--ink); }
 .tab:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
@@ -635,6 +636,16 @@ input.switch:focus-visible { box-shadow: var(--focus); }
   background: var(--surface);
 }
 .feat.open + .feat { border-top: 0; }
+/* No pins to choose: the features get the whole width. */
+.setup.wide { grid-template-columns: minmax(0, 1fr); }
+.setup.wide > .features { border-right: 0; }
+/* A tab with one feature: nothing to open. */
+.page-feature { padding-bottom: 0.75rem; }
+.page-feature > .feat-head { padding-top: 0; }
+.page-feature.on > .feat-head > .icon { color: var(--accent); }
+.page-feature .feat-name b { font-size: 1.0625rem; }
+.saved { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--good); font-size: 0.875rem; font-weight: 600; }
+.saved .icon { width: 1rem; height: 1rem; }
 .feat-head { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; gap: 0.1rem 0.9rem; align-items: center; padding: 0.85rem 0; }
 .feat-head > .icon { width: 1.2rem; height: 1.2rem; color: var(--ink-3); }
 .feat.on .feat-head > .icon { color: var(--accent); }
@@ -856,7 +867,8 @@ input.switch:focus-visible { box-shadow: var(--focus); }
   .panel { padding: 1.25rem 1rem 1.5rem; }
   .intro { padding: 1.5rem 1.25rem; }
   .section { padding: 1.5rem 1rem; }
-  .tabs { padding: 0 0.5rem; }
+  /* Every tab stays in sight, in two rows. */
+  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 0.25rem 0.5rem; }
   .logline { gap: 0.6rem; padding: 0.05rem 0.75rem; }
   .logline-time { min-width: 0; }
   .logline-kind { min-width: 3.5rem; }
@@ -871,8 +883,8 @@ input.switch:focus-visible { box-shadow: var(--focus); }
   .chart { grid-template-columns: 3rem 1fr; column-gap: 0.35rem; }
   .chart-x.dense span:nth-child(even) { visibility: hidden; }
   .hide-sm { display: none; }
-  .tab { padding: 0.65rem 0.6rem; }
-  .tab .icon { display: none; }
+  .tab { position: relative; flex-direction: column; justify-content: center; gap: 0.2rem; min-height: 3.25rem; margin: 0; padding: 0.4rem 0.2rem; font-size: 0.8125rem; }
+  .tab .dot { position: absolute; top: 0.45rem; left: calc(50% + 0.75rem); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -887,6 +899,7 @@ input.switch:focus-visible { box-shadow: var(--focus); }
 
 /* --- display: preview and layout editor --------------------------------- */
 
+.segmented ~ .half { margin-top: 1.25rem; }
 .osd-box { container-type: inline-size; margin-top: 1rem; }
 .osd-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .osd-add { width: 12rem; }

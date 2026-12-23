@@ -29,7 +29,7 @@ A new board does nothing until you switch something on. In the setup app you pic
 
 1. **Install the firmware.** Open the [setup app](https://babel-bms.molitor.dev/) in Chrome or Edge. Hold the board's **BOOT** button while you plug it in, then click **Install** and pick "USB JTAG/serial debug unit". No other tools needed.
 2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), connect the setup app to the board and click **Pair a BMS over Bluetooth**. Pick yours from the list, enter its PIN if it has one, and check the reading. The board never pairs by itself, so it can't pick up a neighbour's pack.
-3. **Switch on what you want.** Under **Send it to**, set up **This computer**, the **VESC motor controller** or the **BMS's phone app**. Everything else stays off.
+3. **Switch on what you want.** Each has its own tab: **Computer**, **VESC** and **Display**. The BMS's own phone app is switched on in the **BMS** tab. Everything else stays off, and a dot on a tab shows what is on.
 
 The board remembers all of it and reconnects by itself on every start. The LED tells you what it is doing: a short white flash with no BMS set up, blue while it searches or pairs, yellow while it connects, green when data is flowing. The full list is in [wiring](docs/wiring.md#status-led).
 
@@ -51,11 +51,13 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 
 ![Choosing the CAN pins on a picture of the board](docs/images/web-app-pins.png)
 
+![Arranging what the display shows](docs/images/web-app-display.png)
+
 **No computer nearby?** Press the board's **RESET** button three times quickly. It opens a WiFi network called **BabelBMS-xxxx**. Join it with your phone and the same app opens, in any browser. You can rename the network and give it a password in the app. It switches off by itself after 10 minutes with nobody connected.
 
 ## The battery on your computer
 
-The battery is off until you switch it on under **This computer** in the setup app, which also sets what the computer is told. Windows treats the pack like a laptop battery. macOS and Linux treat it as a UPS, and to them "on battery" means the mains failed: macOS alerts that the computer runs on UPS power and should shut down. So you choose when the board says the computer runs on the pack:
+The battery is off until you switch it on in the **Computer** tab of the setup app, which also sets what the computer is told. Windows treats the pack like a laptop battery. macOS and Linux treat it as a UPS, and to them "on battery" means the mains failed: macOS alerts that the computer runs on UPS power and should shut down. So you choose when the board says the computer runs on the pack:
 
 - **Only when low** (default): the computer sees external power and the charge until the pack reaches the warning level, then battery power, so it still warns and shuts down in time. Best on macOS and Linux.
 - **Whenever the pack discharges:** like a laptop battery, with time remaining. Best on Windows.
@@ -67,10 +69,10 @@ The warning level (default 20 %) and the shutdown level (default 5 %) are set th
 
 ## Good to know
 
-- **Switching to another BMS:** pick it in the setup app, under **Bluetooth**. Holding **BOOT** for 3 seconds forgets the current one; the board then waits until you pair another.
+- **Switching to another BMS:** pick it in the setup app's **BMS** tab, under **Bluetooth**. Holding **BOOT** for 3 seconds forgets the current one; the board then waits until you pair another.
 - **Updating from an older version:** a board that is already set up keeps what it used: its BMS, the computer battery, the phone app link, and CAN and UART on their old pins. Only new or erased boards start with everything off.
 - **If the BMS goes away,** the computer shows the battery as missing (on external power) after 30 seconds and the VESC stops getting data after 5 seconds. The board never makes up values, and it keeps trying to reconnect.
-- **Your BMS phone app still works.** The board holds the BMS's only Bluetooth connection, so once you switch on **The BMS's phone app** in the setup app, it offers the app a stand-in with the same service under its own name (**BabelBMS-xxxx** unless you rename it). Connect the app there and it reads and changes the BMS through the board. A JBD app asks for a PIN: by default the one that unlocks the BMS, or one you set. Some apps list only names they know (such as `JK-…` or `DL-…`); give the stand-in such a name if yours doesn't find it. This works while the board reaches the BMS over Bluetooth, not over the wired UART.
+- **Your BMS phone app still works.** The board holds the BMS's only Bluetooth connection, so once you switch on **The BMS's phone app** in the setup app's **BMS** tab, it offers the app a stand-in with the same service under its own name (**BabelBMS-xxxx** unless you rename it). Connect the app there and it reads and changes the BMS through the board. A JBD app asks for a PIN: by default the one that unlocks the BMS, or one you set. Some apps list only names they know (such as `JK-…` or `DL-…`); give the stand-in such a name if yours doesn't find it. This works while the board reaches the BMS over Bluetooth, not over the wired UART.
 - **Locked JBD modules** are unlocked with the PIN you set in the app, or with the common factory PINs. JK, Daly and ANT need no PIN.
 - **VESC defaults:** node ID 10, 500 kbit/s, 10 updates per second.
 

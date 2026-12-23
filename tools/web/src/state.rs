@@ -76,7 +76,7 @@ pub(crate) struct Ui {
     pub(crate) pins: RwSignal<Option<PinsStatus>>,
     /// The firmware can drive a display.
     pub(crate) display: RwSignal<bool>,
-    /// The tab picked, and the feature opened on the Setup tab.
+    /// The tab picked, and the row opened on the BMS tab.
     pub(crate) tab: RwSignal<Tab>,
     pub(crate) open: RwSignal<Option<Row>>,
     /// Counts the `RELAY` and `WIFI` replies: a changed PIN or password
