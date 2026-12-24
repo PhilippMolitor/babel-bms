@@ -203,7 +203,7 @@ Power", which raises the "running on UPS power" alert. It ignores
   `BatteryPresent` clear). Clearing every bit read on macOS as a UPS on
   battery at 0 %, right after plugging in, before the BMS answered.
 - When the board claims battery power is a setting (`hid_power::OnBattery`,
-  the setup app's Computer tab): *whenever the pack discharges* (the Windows
+  the setup app's Computer page): *whenever the pack discharges* (the Windows
   laptop-battery experience), *only when low* (default: external power until
   the warning level, with 3 points of hysteresis, so macOS and Linux don't
   alert at plug-in but still warn and shut down), or *never*. Switching the

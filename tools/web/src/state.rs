@@ -16,7 +16,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::board::{BOARD, js_err, make_link, send};
 use crate::screen::Screen;
-use crate::settings::Tab;
+use crate::settings::Page;
 use crate::setup::{Row, tick};
 use crate::usb;
 use crate::view::pair_error;
@@ -72,8 +72,8 @@ pub(crate) struct Ui {
     pub(crate) caps: RwSignal<Option<Caps>>,
     /// Which feature uses which pins.
     pub(crate) pins: RwSignal<Option<PinsStatus>>,
-    /// The tab picked, and the row opened on the BMS tab.
-    pub(crate) tab: RwSignal<Tab>,
+    /// The page the address names, if any, and the row opened on the BMS page.
+    pub(crate) page: RwSignal<Option<Page>>,
     pub(crate) open: RwSignal<Option<Row>>,
     /// Counts the `RELAY`, `HOTSPOT`, `WIFI` and `MQTT` replies: a changed PIN or password
     /// doesn't show in them.
@@ -110,7 +110,7 @@ pub(crate) struct Ui {
     /// The board's display and its layout.
     pub(crate) screen: Screen,
     pub(crate) error: RwSignal<String>,
-    /// Protocol lines and installer output, for the log tab's messages
+    /// Protocol lines and installer output, for the log page's messages
     /// (without `LOG` lines).
     pub(crate) log: RwSignal<Vec<String>>,
     /// The firmware's log (`LOG` lines).
@@ -144,7 +144,7 @@ impl Ui {
         board.built_in(f)
     }
 
-    /// Keeps one line for the log tab's messages; older ones scroll away.
+    /// Keeps one line for the log page's messages; older ones scroll away.
     pub(crate) fn message(&self, line: String) {
         self.log.update(|l| {
             l.push(line);

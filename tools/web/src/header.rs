@@ -1,6 +1,6 @@
 //! The pack at a glance in the top bar: charge, power and how the power went
-//! over the last two minutes. The bar stays in view, so a change made in a
-//! tab further down shows its effect right there.
+//! over the last two minutes. The bar stays in view, so a change made on
+//! any page shows its effect right there.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -9,7 +9,7 @@ use bms_core::BatteryState;
 use leptos::prelude::*;
 
 use crate::firmware::{Index, default_release};
-use crate::settings::Tab;
+use crate::settings::Page;
 use crate::state::{Conn, FRESH_MS, Ui};
 use crate::view::{icon, soc_tone};
 
@@ -101,7 +101,7 @@ fn power_label(s: &BatteryState) -> String {
     format!("{:.0} W{way}", watts(s).abs())
 }
 
-/// Charge and power of the connected pack, as a link to the battery section.
+/// Charge and power of the connected pack, as a link to the overview.
 /// Shows nothing rather than old figures.
 #[component]
 pub(crate) fn PackGlance(ui: Ui) -> impl IntoView {
@@ -127,7 +127,7 @@ pub(crate) fn PackGlance(ui: Ui) -> impl IntoView {
                     if fault { ", protection active" } else { "" },
                 );
                 view! {
-                    <a class="glance" href="#battery" aria-label=label title="Power over the last 2 minutes">
+                    <a class="glance" href=Page::Overview.href() aria-label=label title="Power over the last 2 minutes">
                         {fault.then(|| view! { <span class="glance-fault">{icon("alert")}</span> })}
                         <b class=format!("num {}", soc_tone(s.soc_percent).class())>{s.soc_percent}" %"</b>
                         {trend.with(Trend::graph).map(|g| view! {
@@ -161,7 +161,7 @@ fn is_update(release: &str, board: &str) -> bool {
         .is_some_and(|(r, b)| r > b)
 }
 
-/// Leads to the Firmware tab when there is a newer release.
+/// Leads to the Firmware page when there is a newer release.
 #[component]
 pub(crate) fn UpdateLink(ui: Ui, index: RwSignal<Option<Result<Index, String>>>) -> impl IntoView {
     let update = Memo::new(move |_| {
@@ -175,7 +175,7 @@ pub(crate) fn UpdateLink(ui: Ui, index: RwSignal<Option<Result<Index, String>>>)
     });
     view! {
         {move || update.get().map(|tag| view! {
-            <a class="update" href="#settings" on:click=move |_| ui.tab.set(Tab::Firmware)>
+            <a class="update" href=Page::Firmware.href()>
                 {icon("download")}"Update to " {tag}
             </a>
         })}

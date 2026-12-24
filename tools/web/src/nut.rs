@@ -6,7 +6,7 @@ use leptos::prelude::*;
 use nut_server::settings::{MAX_PASS, MAX_USER, valid_login};
 
 use crate::levels::Levels;
-use crate::setup::{Actions, Ctx, Info, Power};
+use crate::setup::{Actions, Ctx, Info, NeedsWifi, Power};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
 
@@ -141,6 +141,7 @@ pub(crate) fn NutForm(ctx: Ctx) -> impl IntoView {
         <p class="hint">
             "Works with everything that reads a NUT server, such as Synology and QNAP. On the device, enter this board's network address. If it asks: the UPS is called \u{201c}ups\u{201d}, the port is 3493, and any user name and password work unless you set one below."
         </p>
+        <NeedsWifi ui=ctx.ui />
         <Levels
             name="nut-on-battery"
             question="When should devices see a power cut?"

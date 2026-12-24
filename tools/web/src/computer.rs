@@ -5,6 +5,7 @@ use bms_console::{Command, HidSettings, HidUpdate, OnBattery};
 use leptos::prelude::*;
 
 use crate::levels::Levels;
+use crate::settings::Page;
 use crate::setup::{Actions, Ctx, Info, Power};
 use crate::state::Ui;
 use crate::view::Tone;
@@ -173,6 +174,7 @@ pub(crate) fn ComputerForm(ctx: Ctx) -> impl IntoView {
             "Windows shows a system battery, macOS and Linux a UPS. The computer can warn you and shut down before the pack runs flat. "
             <a class="small-link" href="https://github.com/PhilippMolitor/babel-bms#the-battery-on-your-computer" target="_blank" rel="noopener">"Linux needs a one-time setup"</a>
         </p>
+        <p class="hint">"This is for the computer on the board's USB port. Others on the network get the same from the "<a href=Page::Nut.href()>"network UPS"</a>"."</p>
         <Levels
             name="on-battery"
             question="When should the computer see battery power?"

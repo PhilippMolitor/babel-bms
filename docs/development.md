@@ -63,11 +63,11 @@ The ESP32-S3 and ESP32-C3 have a USB download mode in ROM, so no programmer is n
 
 `cargo xtask flash` writes the firmware with espflash. `cargo xtask image` builds the one merged image the setup app writes at offset 0. Settings live at the end of flash (`firmware/esp32/partitions.csv`), so updates keep them.
 
-The setup app shows the firmware log in its Log tab under "Device log", over USB and over WiFi (the tab's "Messages" view lists the raw protocol lines and the installer's output): the board keeps its latest 40 lines and streams new ones to every link that sent `LOG on=1` (`firmware/esp32/src/log.rs`). Log with `crate::log::{info, warn, error}`, which take `core::fmt` arguments and also write to defmt. `defmt::debug!` stays on UART only, so command echoes with PINs never reach a page.
+The setup app shows the firmware log on its Log page under "Device log", over USB and over WiFi (the page's "Messages" view lists the raw protocol lines and the installer's output): the board keeps its latest 40 lines and streams new ones to every link that sent `LOG on=1` (`firmware/esp32/src/log.rs`). Log with `crate::log::{info, warn, error}`, which take `core::fmt` arguments and also write to defmt. `defmt::debug!` stays on UART only, so command echoes with PINs never reach a page.
 
-The full defmt log, debug lines included, goes out on a UART pin once **Debug log on a pin** is set up in the setup app's Board tab (suggested: GPIO43, GPIO21 on the ESP32-C3), at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board, on GPIO43: with that pin its port marked UART carries the logs, the port marked USB the battery and setup port.
+The full defmt log, debug lines included, goes out on a UART pin once **Debug log on a pin** is set up on the setup app's Log page (suggested: GPIO43, GPIO21 on the ESP32-C3), at 115200 baud: `espflash monitor --log-format defmt` with a USB-UART adapter. The DevKitC-1 has that adapter on board, on GPIO43: with that pin its port marked UART carries the logs, the port marked USB the battery and setup port.
 
-The RTC watchdog restarts the board 10 s after the firmware stops running (`firmware/esp32/src/watchdog.rs`): after a panic, which prints its backtrace to the log pin and then loops, or when a task never yields. The next start logs "restarted by the watchdog", so the setup app's Log tab shows that it happened. Such a restart doesn't count towards the three quick resets. Nothing here notices one task waiting forever while the others run; that is what the stale-data limits are for (`STALE_AFTER` in `main.rs`, `FRESH` in `can.rs`).
+The RTC watchdog restarts the board 10 s after the firmware stops running (`firmware/esp32/src/watchdog.rs`): after a panic, which prints its backtrace to the log pin and then loops, or when a task never yields. The next start logs "restarted by the watchdog", so the setup app's Log page shows that it happened. Such a restart doesn't count towards the three quick resets. Nothing here notices one task waiting forever while the others run; that is what the stale-data limits are for (`STALE_AFTER` in `main.rs`, `FRESH` in `can.rs`).
 
 ## Boards
 
@@ -177,7 +177,7 @@ To check packets after a change, feed them to `bthome-ble`, the Python package H
 The web app is built twice from the same source. The build for the public site has the Cargo feature `site` (`pages.yml`); the copy the board serves (`cargo xtask web-bundle`) is built without it. Only with `site` does the app contain:
 
 - the landing page (`tools/web/src/landing.rs`), shown while no board is connected: what BabelBMS is for, on a simulated pack,
-- the demo (`tools/web/src/demo`), opened with `?demo`. `demo/board.rs` is a board that exists only in the page. It takes the lines of the setup protocol and answers as the firmware does, so every panel works on it unchanged, and `demo/pack.rs` simulates the batteries behind it. The firmware tab doesn't install anything there.
+- the demo (`tools/web/src/demo`), opened with `?demo`. `demo/board.rs` is a board that exists only in the page. It takes the lines of the setup protocol and answers as the firmware does, so every panel works on it unchanged, and `demo/pack.rs` simulates the batteries behind it. The Firmware page doesn't install anything there.
 
 The demo's board sends to Home Assistant and finds four WiFi networks; any password works on them. Once it is on one, every MQTT broker answers and one device uses the network UPS.
 
