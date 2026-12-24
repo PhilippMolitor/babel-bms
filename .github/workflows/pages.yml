@@ -45,6 +45,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tools/web -> target
+      # The site's address, for the on-board page's release list: the
+      # PAGES_URL variable, else what Pages reports (custom domain included).
+      - name: Find the setup site's address
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_URL: ${{ vars.PAGES_URL }}
+        run: .github/scripts/pages-url.sh
+      # `site`: the landing page and the demo, which the board's copy leaves out.
+      - name: Build
+        working-directory: tools/web
+        run: trunk build --release --locked --features site
+      # A version names a commit; a build step that changes a tracked file would
+      # ship something that commit doesn't contain.
+      - name: Check the build left the source as checked out
+        run: git diff --exit-code HEAD
+      # Into the built site, not `public/firmware`: that would change the tracked
+      # placeholder index.json, and the footer would name a dirty version.
       # `cargo xtask dist` wrote the release's index.json in the web app's
       # format, so its files are served as they are. Pre-releases are left out,
       # and so is a release whose files release.yml hasn't uploaded yet: a
@@ -61,24 +78,8 @@ jobs:
             echo "No release with firmware yet: the web app offers none."
             exit 0
           fi
-          gh release download "$tag" --dir tools/web/public/firmware --clobber \
+          gh release download "$tag" --dir tools/web/dist/firmware --clobber \
             --pattern 'babel-bms-*.bin' --pattern index.json
-      # The site's address, for the on-board page's release list: the
-      # PAGES_URL variable, else what Pages reports (custom domain included).
-      - name: Find the setup site's address
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PAGES_URL: ${{ vars.PAGES_URL }}
-        run: |
-          url=$(.github/scripts/pages-url.sh)
-          echo "Setup site: ${url:-built-in default}"
-          if [ -n "$url" ]; then
-            echo "BABEL_BMS_PAGES_URL=$url" >> "$GITHUB_ENV"
-          fi
-      # `site`: the landing page and the demo, which the board's copy leaves out.
-      - name: Build
-        working-directory: tools/web
-        run: trunk build --release --features site
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

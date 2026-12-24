@@ -11,6 +11,9 @@ permissions: {} # each job names what it needs
 
 env:
   CARGO_TERM_COLOR: always
+  # The version everything built here reports: the firmware (the web app
+  # compares it with the releases), the on-board page's footer and index.json.
+  BABEL_BMS_VERSION: ${{ github.ref_name }}
 
 jobs:
   # A tag can point at any commit: build only one that is on main and passed
@@ -55,17 +58,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PAGES_URL: ${{ vars.PAGES_URL }}
-        run: |
-          url=$(.github/scripts/pages-url.sh)
-          echo "Setup site: ${url:-built-in default}"
-          if [ -n "$url" ]; then
-            echo "BABEL_BMS_PAGES_URL=$url" >> "$GITHUB_ENV"
-          fi
+        run: .github/scripts/pages-url.sh
       - name: Build and pack the web app
-        env:
-          # Shown in the on-board page's footer.
-          BABEL_BMS_VERSION: ${{ github.ref_name }}
         run: cargo xtask web-bundle --out web-onboard.bin
+      # A version names a commit; a build step that changes a tracked file would
+      # ship something that commit doesn't contain.
+      - name: Check the build left the source as checked out
+        run: git diff --exit-code HEAD
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-onboard
@@ -111,12 +110,14 @@ jobs:
         run: cargo xtask setup
       - name: Build the image
         env:
-          # Reported to the web app, which compares it with the releases.
-          BABEL_BMS_VERSION: ${{ github.ref_name }}
           BOARD: ${{ matrix.board }}
         run: |
           mkdir -p images
           cargo xtask image --board "$BOARD" --out "images/babel-bms-$BOARD.bin" --no-web
+      # A version names a commit; a build step that changes a tracked file would
+      # ship something that commit doesn't contain.
+      - name: Check the build left the source as checked out
+        run: git diff --exit-code HEAD
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-${{ matrix.board }}
@@ -145,8 +146,6 @@ jobs:
           merge-multiple: true
       # Puts the web app into each board's image and writes index.json.
       - name: Join the images
-        env:
-          BABEL_BMS_VERSION: ${{ github.ref_name }}
         run: cargo xtask dist --bundle parts/web-onboard.bin --images parts --out dist
       - name: Publish the release
         env:

@@ -3,12 +3,13 @@
 #![allow(clippy::unwrap_used)]
 
 fn main() {
-    // The release tag in release builds; reported to the setup app.
+    // Reported to the setup app. xtask sets it (`firmware::version`); a plain
+    // `cargo build` has no version.
     println!("cargo:rerun-if-env-changed=BABEL_BMS_VERSION");
     let version = std::env::var("BABEL_BMS_VERSION")
         .ok()
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| format!("v{}", env!("CARGO_PKG_VERSION")));
+        .unwrap_or_else(|| "dev".into());
     println!("cargo:rustc-env=BABEL_BMS_VERSION={version}");
 
     // The ESP32-C3 (RISC-V) links with rust-lld; only Xtensa needs GCC.
