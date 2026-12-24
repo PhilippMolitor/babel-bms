@@ -615,7 +615,7 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
         let Some(canvas) = canvas.get_untracked() else {
             return;
         };
-        // In a tab that isn't shown.
+        // On a page that isn't shown.
         if canvas.offset_width() == 0 {
             return;
         }

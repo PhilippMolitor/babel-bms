@@ -15,7 +15,7 @@
 //!
 //! Modules: `board` (the link, `src/platform.js`), `state` (what the page
 //! knows, updated from replies), `view` (labels, colours, icons, formats),
-//! `settings` (the tabs under the battery section), `setup` (the features and
+//! `settings` (the pages and the list that leads to them), `setup` (the features and
 //! their panels), `header` (the pack at a glance in the top bar), `pinmap`
 //! (choosing pins on a drawing of the board), `usb`
 //! (the USB IDs the port picker lists), and `number` (number fields), and one per panel: `live`, `pairing`,
@@ -70,9 +70,8 @@ use leptos::task::spawn_local;
 use crate::board::{BOARD, fetch_bytes, is_demo, onboard_info, serial_available};
 use crate::firmware::{Index, index_url};
 use crate::header::{PackGlance, UpdateLink};
-use crate::live::LiveData;
 use crate::screen::Screen;
-use crate::settings::{Settings, Tab};
+use crate::settings::Settings;
 use crate::state::{Conn, PairUi, Ui, now};
 use crate::view::{github_mark, icon, logo};
 
@@ -90,7 +89,7 @@ fn App() -> impl IntoView {
         conn: RwSignal::new(Conn::Disconnected),
         caps: RwSignal::new(None),
         pins: RwSignal::new(None),
-        tab: RwSignal::new(Tab::Bms),
+        page: RwSignal::new(None),
         alarms: RwSignal::new(None),
         open: RwSignal::new(None),
         answers: RwSignal::new(0),
@@ -266,9 +265,6 @@ fn App() -> impl IntoView {
                 _ => ().into_any(),
             }}
 
-            <Show when=connected>
-                <LiveData ui=ui />
-            </Show>
             <Settings ui=ui index=index onboard=Signal::derive(onboard) />
         </main>
 

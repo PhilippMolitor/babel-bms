@@ -25,10 +25,10 @@ Search the [issues](https://github.com/PhilippMolitor/babel-bms/issues) first, t
 - the board, and the firmware version,
 - the BMS brand and model, and whether it is on Bluetooth or UART,
 - what you did, what you expected and what happened instead,
-- the lines from **Device log** in the setup app's **Log** tab, if a board is involved,
+- the lines from **Device log** on the setup app's **Log** page, if a board is involved,
 - the operating system, or the VESC firmware or display, if the problem shows up there.
 
-Read what you paste before you post it: the Log tab's **Messages** view shows the raw lines from the board, which can include your BMS's PIN and Bluetooth address.
+Read what you paste before you post it: the Log page's **Messages** view shows the raw lines from the board, which can include your BMS's PIN and Bluetooth address.
 
 ## Making a change
 

@@ -14,7 +14,7 @@ use gloo_timers::callback::Interval;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::settings::Tab;
+use crate::settings::Page;
 use crate::setup::Row;
 use crate::state::{Ui, now};
 use crate::view::icon;
@@ -93,20 +93,16 @@ fn deliver(line: Option<&str>) {
 /// Says that nothing here is real, and where to look.
 #[component]
 pub(crate) fn Notice(ui: Ui) -> impl IntoView {
-    let go = move |tab: Tab, row: Option<Row>, label: &'static str| {
-        let open = move |_| {
-            ui.tab.set(tab);
-            ui.open.set(row);
-        };
-        view! { <a href="#settings" on:click=open>{label}</a> }
+    let go = move |page: Page, row: Option<Row>, label: &'static str| {
+        view! { <a href=page.href() on:click=move |_| ui.open.set(row)>{label}</a> }
     };
     view! {
         <aside class="demo" aria-label="Demo">
             <p>
                 <b>"This is a demo with a simulated board and battery."</b>
                 " Try anything, nothing real is switched. Choose what "
-                {go(Tab::Computer, None, "your computer")} ", " {go(Tab::Can, None, "a VESC")} ", "
-                {go(Tab::Display, None, "a display")} " and " {go(Tab::Network, None, "Home Assistant")} " get, or " {go(Tab::Bms, Some(Row::Bluetooth), "pair another BMS")} "."
+                {go(Page::Computer, None, "your computer")} ", " {go(Page::Can, None, "a VESC")} ", "
+                {go(Page::Display, None, "a display")} " and " {go(Page::HomeAssistant, None, "Home Assistant")} " get, or " {go(Page::Bms, Some(Row::Bluetooth), "pair another BMS")} "."
             </p>
             <a class="btn" href="./">{icon("x")}"Leave the demo"</a>
         </aside>

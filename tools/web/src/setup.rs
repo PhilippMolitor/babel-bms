@@ -1,9 +1,9 @@
-//! The setup tabs: where the data comes from (BMS), a tab for each thing it
-//! goes to (computer, CAN bus, display), and the board itself. Every feature is
-//! off until switched on here.
+//! The setup pages: where the data comes from (BMS), a page for each thing it
+//! goes to (computer, CAN bus, display, Home Assistant, MQTT, network UPS),
+//! and the board itself. Every feature is off until switched on here.
 //!
-//! A feature with a tab of its own shows its settings right away; the BMS
-//! and Board tabs have a row per feature that opens them. Features that
+//! A feature with a page of its own shows its settings right away; the BMS
+//! and WiFi pages have a row per feature that opens them. Features that
 //! need pins have a map of the board next to them. Saving sends the
 //! feature's settings, then its pins (`PINS`); the board restarts when it
 //! has to hand out new pins, and the page waits for it.
@@ -31,8 +31,8 @@ use crate::onboard::{Hotspot, hotspot_info};
 use crate::pairing::{BluetoothPanel, bluetooth_info};
 use crate::pinmap::{Draft, PinMap, PinSlots};
 use crate::relay::{RelayForm, relay_info, relay_power};
-use crate::settings::Tab;
-use crate::state::Ui;
+use crate::settings::Page;
+use crate::state::{Conn, Ui};
 use crate::switches::{self, SwitchForm, switch_info};
 use crate::view::{Tone, icon};
 
@@ -172,7 +172,7 @@ enum Work {
 /// How long "Saved" shows.
 const SAVED_MS: u32 = 4000;
 
-/// What the open panel works with; every tab has its own.
+/// What the open panel works with; every page has its own.
 #[derive(Clone, Copy)]
 pub(crate) struct Ctx {
     pub(crate) ui: Ui,
@@ -182,12 +182,12 @@ pub(crate) struct Ctx {
     seen: RwSignal<Option<u8>>,
     /// The row that is open.
     open: RwSignal<Option<Row>>,
-    /// The tab is about one feature: there is no row to close.
+    /// The page is about one feature: there is no row to close.
     fixed: bool,
     work: RwSignal<Work>,
-    /// A save is under way in any tab: another one would run into its restart.
+    /// A save is under way on any page: another one would run into its restart.
     busy: RwSignal<bool>,
-    /// The switch of a one-feature tab was flipped on, and its feature needs
+    /// The switch of a one-feature page was flipped on, and its feature needs
     /// choices before it can be on.
     arming: RwSignal<bool>,
 }
@@ -242,7 +242,7 @@ impl Ctx {
         ctx
     }
 
-    /// For a tab that is about `row` alone.
+    /// For a page that is about `row` alone.
     fn fixed(ui: Ui, board: &'static Board, row: Row, busy: RwSignal<bool>) -> Self {
         Self {
             fixed: true,
@@ -251,7 +251,7 @@ impl Ctx {
     }
 
     /// Starts the pins being chosen from the board's, and again when those
-    /// change under them: another tab may have taken one.
+    /// change under them: another page may have taken one.
     fn follow_pins(self) {
         let Self {
             ui, board, open, ..
@@ -318,7 +318,7 @@ impl Ctx {
             if self.fixed {
                 self.work.set(Work::Saved);
                 TimeoutFuture::new(SAVED_MS).await;
-                // The tab may be gone with its board by now.
+                // The page may be gone with its board by now.
                 if self.work.try_get_untracked() == Some(Work::Saved) {
                     self.work.set(Work::Idle);
                 }
@@ -444,7 +444,7 @@ fn log_info(ui: Ui) -> Info {
     match pin_list(ui, Feature::Log) {
         Some(p) => Info::On(Tone::Good, format!("On ({p})")),
         None => Info::Off(
-            "Sends the log to a serial adapter. The Log tab works without it. Needs 1 pin.".into(),
+            "Also sends the log to a serial adapter, debug lines included. Needs 1 pin.".into(),
         ),
     }
 }
@@ -697,67 +697,135 @@ pub(crate) fn poll_wifi(ui: Ui) {
     }
 }
 
-/// What a tab with a single feature says about it, also as a dot on the tab.
-pub(crate) fn tab_info(ui: Ui, tab: Tab) -> Option<Info> {
-    match tab {
-        Tab::Computer => Some(computer_info(ui)),
-        Tab::Can => Some(can_info(ui)),
-        Tab::Display => Some(display_info(ui)),
-        Tab::Alarms => Some(alarms_info(ui)),
-        _ => None,
+/// What the list says about a page: what it is doing and, while something
+/// on it is on, a dot.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Line {
+    pub(crate) tone: Option<Tone>,
+    pub(crate) text: String,
+}
+
+impl From<Info> for Line {
+    fn from(info: Info) -> Self {
+        let (tone, text) = match info {
+            Info::On(tone, text) => (Some(tone), text),
+            // What it would do is said on its page.
+            Info::Off(_) => (None, "Off".into()),
+            Info::Unavailable(why) => (None, why.into()),
+        };
+        Self { tone, text }
     }
 }
 
-/// The body of a setup tab.
+pub(crate) fn page_line(ui: Ui, board: Option<&'static Board>, page: Page) -> Option<Line> {
+    let plain = |text: String| Line { tone: None, text };
+    Some(match page {
+        Page::Overview => plain(crate::live::summary(ui)?),
+        Page::Bms if ui.link.with(|l| l.is_some_and(|l| l.wired)) => uart_info(ui).into(),
+        Page::Bms => bluetooth_info(ui).into(),
+        Page::Alarms => alarms_info(ui).into(),
+        Page::Computer => computer_info(ui).into(),
+        Page::Can => can_info(ui).into(),
+        Page::Display => display_info(ui).into(),
+        Page::HomeAssistant => bthome_info(ui).into(),
+        Page::Mqtt => mqtt_info(ui).into(),
+        Page::Nut => nut_info(ui).into(),
+        Page::Wifi => wifi_info(ui).into(),
+        Page::Pins => plain(board?.label.into()),
+        Page::Firmware => match ui.conn.get() {
+            Conn::Connected { version, .. } => plain(format!("Version {version}")),
+            _ => return None,
+        },
+        Page::Log => return None,
+    })
+}
+
+/// The body of a setup page.
 #[component]
-pub(crate) fn SetupTab(
+pub(crate) fn SetupPage(
     ui: Ui,
     board: &'static Board,
-    tab: Tab,
-    /// A save is under way in any of the tabs.
+    page: Page,
+    /// A save is under way on any of the pages.
     busy: RwSignal<bool>,
 ) -> impl IntoView {
-    match tab {
-        Tab::Bms => view! { <BmsTab ctx=Ctx::new(ui, board, ui.open, busy) /> }.into_any(),
-        Tab::Computer => {
+    let rows = move || Ctx::new(ui, board, RwSignal::new(None), busy);
+    match page {
+        Page::Bms => view! { <BmsPage ctx=Ctx::new(ui, board, ui.open, busy) /> }.into_any(),
+        Page::Computer => {
             let ctx = Ctx::fixed(ui, board, Row::Computer, busy);
             view! {
-                <Page ctx=ctx row=Row::Computer info=Signal::derive(move || computer_info(ui)) power=computer_power(ctx)>
+                <FeaturePage ctx=ctx row=Row::Computer info=Signal::derive(move || computer_info(ui)) power=computer_power(ctx)>
                     <ComputerForm ctx=ctx />
-                </Page>
+                </FeaturePage>
             }
             .into_any()
         }
-        Tab::Can => {
+        Page::Can => {
             let ctx = Ctx::fixed(ui, board, Row::Can, busy);
             view! {
-                <Page ctx=ctx row=Row::Can info=Signal::derive(move || can_info(ui)) power=can_power(ctx)>
+                <FeaturePage ctx=ctx row=Row::Can info=Signal::derive(move || can_info(ui)) power=can_power(ctx)>
                     <CanForm ctx=ctx />
-                </Page>
+                </FeaturePage>
             }
             .into_any()
         }
-        Tab::Display => {
+        Page::Display => {
             let ctx = Ctx::fixed(ui, board, Row::Display, busy);
             // The layout takes the whole width; pins aren't chosen there.
             let views = Views::new(ui);
             view! {
-                <Page ctx=ctx row=Row::Display info=Signal::derive(move || display_info(ui)) power=display_power(ctx) wide=Signal::derive(move || views.layout())>
+                <FeaturePage ctx=ctx row=Row::Display info=Signal::derive(move || display_info(ui)) power=display_power(ctx) wide=Signal::derive(move || views.layout())>
                     <DisplayForm ctx=ctx views=views />
-                </Page>
+                </FeaturePage>
             }
             .into_any()
         }
-        Tab::Network => {
-            view! { <NetworkTab ctx=Ctx::new(ui, board, RwSignal::new(None), busy) /> }.into_any()
+        Page::HomeAssistant => {
+            let ctx = Ctx::fixed(ui, board, Row::HomeAssistant, busy);
+            view! {
+                <FeaturePage ctx=ctx row=Row::HomeAssistant info=Signal::derive(move || bthome_info(ui)) power=bthome_power(ctx)>
+                    <HomeAssistantForm ctx=ctx />
+                </FeaturePage>
+            }
+            .into_any()
         }
-        Tab::Alarms => {
-            view! { <AlarmsTab ctx=Ctx::new(ui, board, RwSignal::new(None), busy) /> }.into_any()
+        Page::Mqtt => {
+            let ctx = Ctx::fixed(ui, board, Row::Mqtt, busy);
+            view! {
+                <FeaturePage ctx=ctx row=Row::Mqtt info=Signal::derive(move || mqtt_info(ui)) power=mqtt_power(ctx)>
+                    <MqttForm ctx=ctx />
+                </FeaturePage>
+            }
+            .into_any()
         }
-        Tab::Board => {
-            view! { <BoardTab ctx=Ctx::new(ui, board, RwSignal::new(None), busy) /> }.into_any()
+        Page::Nut => {
+            let ctx = Ctx::fixed(ui, board, Row::Nut, busy);
+            view! {
+                <FeaturePage ctx=ctx row=Row::Nut info=Signal::derive(move || nut_info(ui)) power=nut_power(ctx)>
+                    <NutForm ctx=ctx />
+                </FeaturePage>
+            }
+            .into_any()
         }
-        Tab::Firmware | Tab::Log => ().into_any(),
+        Page::Alarms => view! { <AlarmsTab ctx=rows() /> }.into_any(),
+        Page::Wifi => view! { <WifiPage ctx=rows() /> }.into_any(),
+        Page::Pins => view! { <PinsPage ctx=rows() /> }.into_any(),
+        Page::Overview | Page::Firmware | Page::Log => ().into_any(),
+    }
+}
+
+/// Says where to switch the home WiFi on, for what can't work without it.
+#[component]
+pub(crate) fn NeedsWifi(ui: Ui) -> impl IntoView {
+    let off = move || !ui.wifi.with(|w| w.as_ref().is_some_and(|w| w.on));
+    view! {
+        <Show when=off>
+            <p class="status">
+                {icon("info")}
+                <span>"Works once the board is on your home WiFi. "<a href=Page::Wifi.href()>"Set up WiFi"</a></span>
+            </p>
+        </Show>
     }
 }
 
@@ -771,10 +839,10 @@ pub(crate) fn BoardSide(ctx: Ctx) -> impl IntoView {
     }
 }
 
-/// A tab with one feature: its switch, and under it the settings while it
+/// A page with one feature: its switch, and under it the settings while it
 /// is on or being set up.
 #[component]
-fn Page(
+fn FeaturePage(
     ctx: Ctx,
     row: Row,
     #[prop(into)] info: Signal<Info>,
@@ -806,9 +874,11 @@ fn Page(
     }
 }
 
-/// Where the data comes from: one BMS, over Bluetooth or a wire.
+/// Where the data comes from: one BMS, over Bluetooth or a wire, and what
+/// else reaches that BMS through the board: its phone app, and switches and
+/// buttons on the board's pins.
 #[component]
-fn BmsTab(ctx: Ctx) -> impl IntoView {
+fn BmsPage(ctx: Ctx) -> impl IntoView {
     let ui = ctx.ui;
     let pins = Memo::new(move |_| ctx.draft.with(Option::is_some));
     view! {
@@ -826,16 +896,23 @@ fn BmsTab(ctx: Ctx) -> impl IntoView {
                         <RelayForm ctx=ctx />
                     </FeatureRow>
                 </section>
+                <section class="group">
+                    <h2>"Switches and buttons"</h2>
+                    {Function::ALL.into_iter().map(|f| view! {
+                        <FeatureRow ctx=ctx row=Row::Switch(f) power=Power::pins(ctx, Feature::Switch(f), "Choose its pin") info=Signal::derive(move || switch_info(ui, f))>
+                            <SwitchForm ctx=ctx function=f />
+                        </FeatureRow>
+                    }).collect_view()}
+                </section>
             </div>
             <Show when=move || pins.get()><BoardSide ctx=ctx /></Show>
         </div>
     }
 }
 
-/// What goes over the air: the networks the board is on, and where it sends
-/// the battery from there.
+/// The networks the board is on: the home's, and its own hotspot.
 #[component]
-fn NetworkTab(ctx: Ctx) -> impl IntoView {
+fn WifiPage(ctx: Ctx) -> impl IntoView {
     let ui = ctx.ui;
     view! {
         <div class="setup wide">
@@ -849,49 +926,49 @@ fn NetworkTab(ctx: Ctx) -> impl IntoView {
                         <Hotspot ctx=ctx />
                     </FeatureRow>
                 </section>
-                <section class="group">
-                    <h2>"Sends the battery to"</h2>
-                    <FeatureRow ctx=ctx row=Row::HomeAssistant power=bthome_power(ctx) info=Signal::derive(move || bthome_info(ui))>
-                        <HomeAssistantForm ctx=ctx />
-                    </FeatureRow>
-                    <FeatureRow ctx=ctx row=Row::Mqtt power=mqtt_power(ctx) info=Signal::derive(move || mqtt_info(ui))>
-                        <MqttForm ctx=ctx />
-                    </FeatureRow>
-                    <FeatureRow ctx=ctx row=Row::Nut power=nut_power(ctx) info=Signal::derive(move || nut_info(ui))>
-                        <NutForm ctx=ctx />
-                    </FeatureRow>
-                </section>
             </div>
         </div>
     }
 }
 
-/// The board itself, and which feature uses which pin.
+/// The board itself: its light, and which feature uses which pin.
 #[component]
-fn BoardTab(ctx: Ctx) -> impl IntoView {
+fn PinsPage(ctx: Ctx) -> impl IntoView {
     let ui = ctx.ui;
     view! {
-        <div class="setup" class:editing=move || ctx.draft.with(Option::is_some)>
+        <div class="setup">
             <div class="features">
                 <section class="group">
                     <h2>{ctx.board.label}</h2>
-                    {ctx.board.led_gpio().map(|led| view! {
-                        <FeatureRow ctx=ctx row=Row::Light power=light_power(ctx) info=Signal::derive(move || light_info(ui, ctx.board, led)) />
-                    })}
+                    {match ctx.board.led_gpio() {
+                        Some(led) => view! {
+                            <FeatureRow ctx=ctx row=Row::Light power=light_power(ctx) info=Signal::derive(move || light_info(ui, ctx.board, led)) />
+                        }.into_any(),
+                        None => view! { <p class="hint">"This board has no status light."</p> }.into_any(),
+                    }}
+                    <p class="hint">"Pins are chosen on the page of the feature that uses them."</p>
+                </section>
+            </div>
+            <BoardSide ctx=ctx />
+        </div>
+    }
+}
+
+/// The log on a pin, under the log itself.
+#[component]
+pub(crate) fn DebugLog(ui: Ui, board: &'static Board, busy: RwSignal<bool>) -> impl IntoView {
+    let ctx = Ctx::new(ui, board, RwSignal::new(None), busy);
+    let pins = Memo::new(move |_| ctx.draft.with(Option::is_some));
+    view! {
+        <div class="setup under" class:editing=pins class:wide=move || !pins.get()>
+            <div class="features">
+                <section class="group">
                     <FeatureRow ctx=ctx row=Row::Log power=Power::pins(ctx, Feature::Log, "Choose its pin") info=Signal::derive(move || log_info(ui))>
                         <LogForm ctx=ctx />
                     </FeatureRow>
                 </section>
-                <section class="group">
-                    <h2>"Switches and buttons for the BMS"</h2>
-                    {Function::ALL.into_iter().map(|f| view! {
-                        <FeatureRow ctx=ctx row=Row::Switch(f) power=Power::pins(ctx, Feature::Switch(f), "Choose its pin") info=Signal::derive(move || switch_info(ui, f))>
-                            <SwitchForm ctx=ctx function=f />
-                        </FeatureRow>
-                    }).collect_view()}
-                </section>
             </div>
-            <BoardSide ctx=ctx />
+            <Show when=move || pins.get()><BoardSide ctx=ctx /></Show>
         </div>
     }
 }

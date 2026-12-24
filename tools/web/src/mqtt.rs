@@ -6,7 +6,7 @@ use mqtt_out::settings::{
     MAX_HOST, MAX_PASS, MAX_PREFIX, MAX_USER, valid_host, valid_login, valid_prefix,
 };
 
-use crate::setup::{Actions, Ctx, Info, Power};
+use crate::setup::{Actions, Ctx, Info, NeedsWifi, Power};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
 
@@ -201,9 +201,11 @@ pub(crate) fn MqttForm(ctx: Ctx) -> impl IntoView {
         <p class="hint">
             "In Home Assistant, set up the MQTT integration first. The battery then shows up as a device. The connection isn't encrypted, so use a broker on your own network."
         </p>
+        <NeedsWifi ui=ui />
+        <h3>"Broker"</h3>
         <div class="fields">
             <label class="field">
-                <span>"Broker address"</span>
+                <span>"Address"</span>
                 <input
                     maxlength=MAX_HOST.to_string()
                     autocomplete="off"
@@ -253,6 +255,7 @@ pub(crate) fn MqttForm(ctx: Ctx) -> impl IntoView {
                 />
             </label>
         </div>
+        <h3>"What is sent"</h3>
         <div class="fields">
             <label class="field">
                 <span>"Topic"</span>

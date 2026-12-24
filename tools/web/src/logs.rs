@@ -1,4 +1,4 @@
-//! The log tab: the firmware's own log, and the raw messages the page and
+//! The log page: the firmware's own log, and the raw messages the page and
 //! the board exchange (for debugging), each in its own view.
 
 use leptos::prelude::*;
@@ -12,7 +12,7 @@ pub(crate) const MAX_LINES: usize = 500;
 /// Messages the page keeps; older ones scroll away.
 pub(crate) const MAX_MESSAGES: usize = 300;
 
-/// The two views of the log tab.
+/// The two views of the log page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
     Device,

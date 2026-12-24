@@ -13,7 +13,7 @@ You choose the pins in the setup app: every feature that needs wires is off unti
 | Alarm output (relay, lamp, fan) | 1 | any free pin no other feature usually takes |
 | Debug log (defmt, 115200 baud) | TX | GPIO43 (GPIO21 on the C3 SuperMini; on the S3-DevKitC-1, GPIO43 is also its port marked UART). The setup app shows the log without it |
 
-On a board that comes with a display or a CAN transceiver, there is nothing to wire or choose for that part: switch it on in its tab.
+On a board that comes with a display or a CAN transceiver, there is nothing to wire or choose for that part: switch it on on its page.
 
 If a suggested pin is taken, the app suggests another. The tables below use the suggested pins; use yours if you picked others.
 
@@ -46,14 +46,14 @@ The ESP32-S3 and ESP32-C3 have a CAN controller (TWAI) but no transceiver. An SN
 
 - The bus needs 120 Ω between CANH and CANL at both ends. Most SN65HVD230 boards have one fitted (often a jumper or a 120 Ω resistor marked `121`); VESCs usually do too. With exactly two devices, keep both.
 - Share GND with the VESC. Without it the transceivers see no common reference.
-- Default bitrate 500 kbit/s and node ID 10 (VESC Tool's default bitrate). Change both in the setup app's **CAN** tab.
+- Default bitrate 500 kbit/s and node ID 10 (VESC Tool's default bitrate). Change both on the setup app's **CAN bus** page.
 - In VESC Tool, set the motor's BMS limit mode if the controller should limit current by cell voltage and temperature.
 
 ## Solar inverter CAN
 
 The board needs the same transceiver, wired to it the same way, and its CANH and CANL go to the inverter's battery (BMS) port. That is usually an RJ45 socket whose pins differ between makers, so look them up in the inverter's manual. Many ports carry RS485 on other pins of the same socket.
 
-- In the setup app's **CAN** tab, choose **Solar inverter** and enter the four limits. On the inverter, choose a Pylontech battery, or lithium over CAN.
+- On the setup app's **CAN bus** page, choose **Solar inverter** and enter the four limits. On the inverter, choose a Pylontech battery, or lithium over CAN.
 - The bus runs at 500 kbit/s. It needs 120 Ω at both ends: the inverter usually has its own, and most SN65HVD230 boards do too.
 - Connect the inverter port's CAN ground, if it has one, to the board's GND. If the pack powers the board, check with a meter that this ground carries no voltage against the board's GND first, or use an isolated CAN transceiver.
 - It hasn't been tried on a real inverter yet. Check on its display that voltage, current direction and limits are right before you leave it alone.
@@ -62,7 +62,7 @@ The board needs the same transceiver, wired to it the same way, and its CANH and
 
 Wire the transceiver as for a VESC, and its CANH, CANL and GND to one of the autopilot's CAN ports. The bus needs 120 Ω at both ends.
 
-- In the setup app's **CAN** tab, choose **Drone**. The bus runs at 1000 kbit/s. The autopilot gives the board its node ID, and the app shows which. If you'd rather set one, switch the automatic node ID off: ArduPilot itself is node 10 and hands out IDs from 125 downwards, so stay clear of those.
+- On the setup app's **CAN bus** page, choose **Drone**. The bus runs at 1000 kbit/s. The autopilot gives the board its node ID, and the app shows which. If you'd rather set one, switch the automatic node ID off: ArduPilot itself is node 10 and hands out IDs from 125 downwards, so stay clear of those.
 - In ArduPilot, set `CAN_P1_DRIVER` to 1 and `CAN_D1_PROTOCOL` to 1 for the first port, and `BATT_MONITOR` to 8, then restart it. In PX4, set `UAVCAN_ENABLE` to 2, so that it hands out node IDs, and switch on `UAVCAN_SUB_BAT`.
 - With several packs, give each board its own battery number. In ArduPilot, set `BATT_SERIAL_NUM` of each battery monitor to the number of the pack it should read (-1 takes any).
 - While the BMS reports a fault or can't be reached, the board says so in its node status, and ArduPilot refuses to arm ("Node 125 unhealthy!").
@@ -70,7 +70,7 @@ Wire the transceiver as for a VESC, and its CANH, CANL and GND to one of the aut
 
 ## Wired UART to the BMS (optional)
 
-Bluetooth needs no wires and is the better choice where it works. A JBD board without its Bluetooth module, or an older Daly board, can be read over its UART port instead: set up **Wired UART** in the setup app's **BMS** tab and choose its pins and protocol. Both protocols run at 9600 baud, 8N1, 3.3 V logic. Check your board's port: some JBD and Daly ports run at 5 V, which then needs an isolator rated for 5 V on that side.
+Bluetooth needs no wires and is the better choice where it works. A JBD board without its Bluetooth module, or an older Daly board, can be read over its UART port instead: set up **Wired UART** on the setup app's **BMS** page and choose its pins and protocol. Both protocols run at 9600 baud, 8N1, 3.3 V logic. Check your board's port: some JBD and Daly ports run at 5 V, which then needs an isolator rated for 5 V on that side.
 
 > **Isolate the link.** The BMS's UART ground is the pack's **B−**, on the cell side of the BMS's low-side switches. If the computer or the VESC runs from the same pack (through P−), a plain wire from that ground to the board's ground bridges those switches: over-current and short-circuit protection stop working. Always go through a digital isolator.
 
@@ -105,13 +105,13 @@ LCDs are on SPI. OLEDs are on I²C, or on SPI if the module has those pins. All 
 
 An I²C module needs SDA and SCL, and pull-up resistors, which nearly every module has fitted. Its address is `0x3C`, on some modules `0x3D`.
 
-Choose the display in the setup app's **Display** tab. It suggests pins, and you can move each wire to any free one. The layout can be arranged before anything is wired.
+Choose the display on the setup app's **Display** page. It suggests pins, and you can move each wire to any free one. The layout can be arranged before anything is wired.
 
-Modules sold under one name differ. If the picture is shifted, has red and blue swapped, or looks like a negative, change that in the same tab under **Display and pins**. Not every display in the list has been tried on hardware.
+Modules sold under one name differ. If the picture is shifted, has red and blue swapped, or looks like a negative, change that on the same page under **Display and pins**. Not every display in the list has been tried on hardware.
 
 ## Switches and buttons (optional)
 
-Charging, discharging and balancing can each get a switch or button, set up in the setup app's **Board** tab. Balancing works only with a JK BMS; the app warns when the connected BMS can't do what you are setting up.
+Charging, discharging and balancing can each get a switch or button, set up on the setup app's **BMS** page, under **Switches and buttons**. Balancing works only with a JK BMS; the app warns when the connected BMS can't do what you are setting up.
 
 | Part | What it does |
 | --- | --- |
@@ -129,7 +129,7 @@ Switching discharging off cuts everything the pack powers, so the board is caref
 
 - Turning discharging off takes a second: hold the button, or leave the switch open. Everything else reacts after 50 ms, which filters out bounces.
 - Only a change counts. Where a switch stands when the board starts, or when the BMS reconnects, switches nothing. A switch can therefore disagree with the BMS, for example after a change in the app; move it once more to bring them together.
-- A press or flip while no BMS is connected is ignored, not remembered. The setup app's **Log** tab shows it.
+- A press or flip while no BMS is connected is ignored, not remembered. The setup app's **Log** page shows it.
 - A wire that comes loose reads as an open contact. A button then does nothing, but a switch turns its function off. For discharging, a button is the safer choice.
 - **If the board runs from the pack too, turning discharging off switches the board off as well.** It then can't turn discharging on again: that takes power from elsewhere, or the BMS's own app or wake-up.
 
@@ -180,4 +180,4 @@ While the WiFi hotspot is on, one more short flash, cyan on an RGB LED, comes be
 | ESP32-S3-DevKitC-1 v1.1 | RGB |
 | ESP32-C3 SuperMini | single color, blue |
 
-The light can be switched off in the setup app's **Board** tab. If the light stays dark or shows red and green swapped, the firmware may be for another board: the ESP32-S3-Zero looks much like an ESP32-S3 SuperMini but has its light on another pin. Pick your board in the setup app's **Firmware** tab and install again; your settings stay.
+The light can be switched off on the setup app's **Pins and light** page. If the light stays dark or shows red and green swapped, the firmware may be for another board: the ESP32-S3-Zero looks much like an ESP32-S3 SuperMini but has its light on another pin. Pick your board in the setup app's **Firmware** tab and install again; your settings stay.

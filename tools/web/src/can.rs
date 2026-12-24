@@ -65,7 +65,7 @@ pub(crate) fn can_info(ui: Ui) -> Info {
     Info::On(tone, format!("{title}{node}{heard} ({pins})"))
 }
 
-/// What answers on the bus, for the line under the tab's name.
+/// What answers on the bus, for the line under the page's name.
 fn heard(c: &CanStatus) -> String {
     match (c.settings.protocol, c.heard) {
         (_, 0) => String::new(),
@@ -188,7 +188,7 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
         {move || ui.can.get().filter(|_| on.get()).map(|c| {
             let (tone, _, detail) = bus_state(c.bus);
             view! {
-                // The line under the tab's name has the state; this is what to do about it.
+                // The line under the page's name has the state; this is what to do about it.
                 {(c.bus != CanBus::Ok).then(|| view! {
                     <p class=format!("status {}", tone.class())>{icon("info")}<span>{detail}</span></p>
                 })}
@@ -257,7 +257,6 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
             </div>
             {move || missing().map(|m| view! { <p class="status">{icon("info")}<span>{m}</span></p> })}
         </Show>
-        <Slots ctx=ctx />
         <h3>"Bus"</h3>
         <div class="fields">
             <label class="field">
@@ -333,6 +332,8 @@ pub(crate) fn CanForm(ctx: Ctx) -> impl IntoView {
                 })
             }}
         </div>
+        // Last: suggested pins are filled in, and rarely change.
+        <Slots ctx=ctx />
         <Actions
             ctx=ctx
             on=on

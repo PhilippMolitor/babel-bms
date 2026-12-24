@@ -6,8 +6,8 @@ use leptos::prelude::*;
 
 use crate::fets::{self, Request};
 use crate::link::protocol_label;
-use crate::settings::Tab;
-use crate::setup::{Row, all_off, has_bms};
+use crate::settings::{Page, go};
+use crate::setup::{Row, all_off};
 use crate::state::Ui;
 use crate::view::{
     cell_axis, fmt_milli, fmt_minutes, icon, kind_label, soc_tone, spread_tone, state_label,
@@ -120,6 +120,24 @@ fn old_reading(age_ms: Option<f64>) -> String {
     }
 }
 
+/// The pack in a few words, for the list of pages.
+pub(crate) fn summary(ui: Ui) -> Option<String> {
+    if !ui.is_live() {
+        return None;
+    }
+    ui.data.with(|d| {
+        let s = d.as_ref()?;
+        let state = if s.is_charging() {
+            "charging"
+        } else if s.is_discharging() {
+            "discharging"
+        } else {
+            "idle"
+        };
+        Some(format!("{} %, {state}", s.soc_percent))
+    })
+}
+
 #[component]
 pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
     let fet_req = RwSignal::new(Request::None);
@@ -135,7 +153,6 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
             .filter(|_| wired().is_none())
     };
     let live = Memo::new(move |_| ui.is_live());
-    let start = move || ui.status.with(Option::is_some) && !has_bms(ui);
     let bms = move || {
         link().map(|s| view! {
             <span class="conn">
@@ -151,20 +168,19 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
         })
     };
     view! {
-        <Show when=move || !start() fallback=move || view! { <FirstStep ui=ui /> }>
         <section class="battery" id="battery">
             <h2 class="sr-only">"Battery"</h2>
             {move || match ui.data.get() {
                 None => view! { <div class="charge">{bms}</div> {match link() {
                     Some(LinkState::Idle) => view! {
                         <p class="empty">{if wired().is_some() {
-                            "The wired link has no pins yet. Set it up in the BMS tab."
+                            "The wired link has no pins yet. Set it up on the BMS page."
                         } else {
                             "No BMS paired."
                         }}</p>
                     }.into_any(),
                     Some(LinkState::Locked) => view! {
-                        <p class="empty">"The BMS is password protected. Pair it again in the BMS tab, with its PIN."</p>
+                        <p class="empty">"The BMS is password protected. Pair it again on the BMS page, with its PIN."</p>
                     }.into_any(),
                     _ => view! {
                         <div class="skeleton" aria-label="Waiting for the BMS">
@@ -227,15 +243,14 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
                 }
             }}
         </section>
-        </Show>
     }
 }
 
 /// Shown for a board without a BMS: the way in.
 #[component]
-fn FirstStep(ui: Ui) -> impl IntoView {
+pub(crate) fn FirstStep(ui: Ui) -> impl IntoView {
     let start = move |_| {
-        ui.tab.set(Tab::Bms);
+        go(Page::Bms);
         ui.open.set(Some(Row::Bluetooth));
     };
     view! {

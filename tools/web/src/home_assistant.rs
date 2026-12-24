@@ -6,6 +6,7 @@ use bms_core::BatteryState;
 use leptos::prelude::*;
 
 use crate::copy::Copy;
+use crate::settings::Page;
 use crate::setup::{Actions, Ctx, Info, Power};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
@@ -30,7 +31,7 @@ fn describe(s: &BthomeStatus, live: bool, over: bool) -> (Tone, String) {
         return if live {
             (
                 Tone::Busy,
-                "Not sending yet. The Log tab says why if this stays.".into(),
+                "Not sending yet. The log says why if this stays.".into(),
             )
         } else {
             (Tone::Busy, "Waiting for BMS data. Nothing is sent.".into())
@@ -210,7 +211,7 @@ pub(crate) fn HomeAssistantForm(ctx: Ctx) -> impl IntoView {
                 <p class="hint">"Current is sent up to "{MAX_CURRENT}" in either direction, the most this Bluetooth format can carry. Above that Home Assistant shows "{MAX_CURRENT}"; power is always exact."</p>
             }.into_any(),
         }}
-        <p class="hint">"Sent over Bluetooth, no WiFi needed. Home Assistant needs Bluetooth itself, or a Bluetooth proxy, within about 10 m of the board."</p>
+        <p class="hint">"Sent over Bluetooth, no WiFi needed. Home Assistant needs Bluetooth itself, or a Bluetooth proxy, within about 10 m of the board. Further away, "<a href=Page::Mqtt.href()>"MQTT"</a>" reaches it over WiFi."</p>
         <Actions
             ctx=ctx
             on=true

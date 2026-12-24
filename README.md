@@ -38,7 +38,7 @@ A new board does nothing until you switch something on. In the setup app you pic
 
 1. **Install the firmware.** Open the [setup app](https://babel-bms.molitor.dev/) in Chrome or Edge. Hold the board's **BOOT** button while you plug it in, then click **Install** and pick "USB JTAG/serial debug unit". No other tools needed.
 2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), connect the setup app to the board and click **Pair a BMS over Bluetooth**. Pick yours from the list, enter its PIN if it has one, and check the reading. The board never pairs by itself, so it can't pick up a neighbour's pack.
-3. **Switch on what you want.** Each has its own tab: **Computer**, **CAN**, **Display** and **Alarms**; Home Assistant and WiFi are under **Network**. The BMS's own phone app is switched on in the **BMS** tab. Everything else stays off, and a dot on a tab shows what is on.
+3. **Switch on what you want.** The app lists its pages in three groups. **Battery** has the readings, the BMS and the alarms. **Sends to** has a page for each place the battery can go: **Computer**, **CAN bus**, **Display**, **Home Assistant**, **MQTT** and **Network UPS**. **Board** has WiFi, the pins, the firmware and the log. The BMS's own phone app is switched on on the **BMS** page. Everything else stays off, and a dot in the list shows what is on.
 
 The board remembers all of it and reconnects by itself on every start. The light on the board tells you what it is doing: a short flash with no BMS set up, a fast blink while it searches or pairs, a slow blink while it connects, steady when data is flowing. RGB lights add a color to each. The full list is in [wiring](docs/wiring.md#status-led).
 
@@ -69,17 +69,17 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 
 **No computer nearby?** Press the board's **RESET** button three times quickly. It opens a WiFi network called **BabelBMS-xxxx**. Join it with your phone and the same app opens, in any browser. You can rename the network and give it a password in the app. It switches off by itself after 10 minutes with nobody connected.
 
-**On your home WiFi.** Switch on **Home WiFi** in the **Network** tab, choose your network and enter its password. The app is then at `http://babelbms-xxxx.local`, with the same four characters as the hotspot's name. Everyone on your network can open it there and change settings, unless you switch on "Ask for a password there" or switch off "Show this page on the home network". The hotspot and USB never ask for that password, so you can replace a forgotten one. The board uses 2.4 GHz WiFi.
+**On your home WiFi.** Switch on **Home WiFi** on the **WiFi** page, choose your network and enter its password. The app is then at `http://babelbms-xxxx.local`, with the same four characters as the hotspot's name. Everyone on your network can open it there and change settings, unless you switch on "Ask for a password there" or switch off "Show this page on the home network". The hotspot and USB never ask for that password, so you can replace a forgotten one. The board uses 2.4 GHz WiFi.
 
 ## Home Assistant
 
-Switch on **Home Assistant** in the **Network** tab. In Home Assistant, open **Settings**, then **Devices & services**: the board is listed as discovered. Press **Add** and paste the key the app shows. Home Assistant needs Bluetooth, or a Bluetooth proxy, near the board.
+Switch on **Home Assistant** on its page. In Home Assistant, open **Settings**, then **Devices & services**: the board is listed as discovered. Press **Add** and paste the key the app shows. Home Assistant needs Bluetooth, or a Bluetooth proxy, near the board.
 
 The Bluetooth format carries at most 32.7 A. Above that, Home Assistant shows 32.7 A and the app says so; the power is always right. When the BMS sends no data, the board sends none either, and Home Assistant shows the values as unavailable after a while.
 
 ## The battery on your computer
 
-The battery is off until you switch it on in the **Computer** tab of the setup app, which also sets what the computer is told. Windows treats the pack like a laptop battery. macOS and Linux treat it as a UPS, and to them "on battery" means the mains failed: macOS alerts that the computer runs on UPS power and should shut down. So you choose when the board says the computer runs on the pack:
+The battery is off until you switch it on on the **Computer** page of the setup app, which also sets what the computer is told. Windows treats the pack like a laptop battery. macOS and Linux treat it as a UPS, and to them "on battery" means the mains failed: macOS alerts that the computer runs on UPS power and should shut down. So you choose when the board says the computer runs on the pack:
 
 - **Only when low** (default): the computer sees external power and the charge until the pack reaches the warning level, then battery power, so it still warns and shuts down in time. Best on macOS and Linux.
 - **Whenever the pack discharges:** like a laptop battery, with time remaining. Best on Windows.
@@ -91,7 +91,7 @@ The warning level (default 20 %) and the shutdown level (default 5 %) are set th
 
 ## The battery on your network
 
-Both need the board on your home WiFi. Switch them on in the **Network** tab of the setup app, below the WiFi settings.
+Both need the board on your home WiFi. Each has its own page in the setup app, **MQTT** and **Network UPS**; the home WiFi is on the **WiFi** page.
 
 **MQTT.** Enter your broker's address, and a user name and password if it wants them. In Home Assistant (2024.11 or newer), set up its MQTT integration first; the battery then shows up as a device with charge, voltage, current, power, temperatures and more. Other programs read the same values as JSON from the topic `babelbms-xxxx/state`, every 10 seconds. You can change the first part of the topic and the seconds, leave Home Assistant out, and let the broker keep the last reading for programs that connect later. The connection isn't encrypted, so use a broker on your own network.
 
@@ -101,9 +101,9 @@ Nobody has tried either with a real board yet. Test the shutdown before you rely
 
 ## Good to know
 
-- **Switching to another BMS:** pick it in the setup app's **BMS** tab, under **Bluetooth**. Holding **BOOT** for 3 seconds forgets the current one; the board then waits until you pair another.
+- **Switching to another BMS:** pick it on the setup app's **BMS** page, under **Bluetooth**. Holding **BOOT** for 3 seconds forgets the current one; the board then waits until you pair another.
 - **If the BMS goes away,** the computer shows the battery as missing (on external power) after 30 seconds and a VESC, inverter or autopilot stops getting battery data after 5 seconds. Home Assistant shows it as unavailable, and devices that use the network UPS lose it; one that was already on battery then shuts down, as with any UPS. The board never makes up values, and it keeps trying to reconnect.
-- **Your BMS phone app still works.** Over Bluetooth, the board holds the BMS's only connection. Once you switch on **The BMS's phone app** in the setup app's **BMS** tab, it offers the app a stand-in with the same service under its own name (**BabelBMS-xxxx** unless you rename it). Connect the app there and it reads and changes the BMS through the board. A JBD app asks for a PIN: by default the one that unlocks the BMS, or one you set. Some apps list only names they know (such as `JK-…` or `DL-…`); give the stand-in such a name if yours doesn't find it. A **JBD on the wired UART** works too, even one without Bluetooth: set a PIN there, as the BMS has none of its own to ask for. A wired Daly doesn't.
+- **Your BMS phone app still works.** Over Bluetooth, the board holds the BMS's only connection. Once you switch on **The BMS's phone app** on the setup app's **BMS** page, it offers the app a stand-in with the same service under its own name (**BabelBMS-xxxx** unless you rename it). Connect the app there and it reads and changes the BMS through the board. A JBD app asks for a PIN: by default the one that unlocks the BMS, or one you set. Some apps list only names they know (such as `JK-…` or `DL-…`); give the stand-in such a name if yours doesn't find it. A **JBD on the wired UART** works too, even one without Bluetooth: set a PIN there, as the BMS has none of its own to ask for. A wired Daly doesn't.
 - **Locked JBD modules** are unlocked with the PIN you set in the app, or with the common factory PINs. JK, Daly and ANT need no PIN.
 - **VESC defaults:** node ID 10, 500 kbit/s, 10 updates per second.
 - **Solar inverters** charge the pack up to the voltage and current you enter, so take those from the datasheets of your cells and BMS. While the BMS blocks charging or discharging, the board tells the inverter that none is allowed. This is new and hasn't been tried on an inverter yet: watch the first full charge.

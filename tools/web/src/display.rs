@@ -53,14 +53,14 @@ pub(crate) fn display_power(ctx: Ctx) -> Power {
     }
 }
 
-/// The two halves of the tab.
+/// The two halves of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
     Layout,
     Hardware,
 }
 
-/// Which half shows. Once the display is set up, the tab opens on the layout.
+/// Which half shows. Once the display is set up, the page opens on the layout.
 #[derive(Clone, Copy)]
 pub(crate) struct Views {
     picked: RwSignal<View>,
