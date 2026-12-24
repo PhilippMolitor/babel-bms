@@ -192,13 +192,35 @@ pub fn elf(repo: &Path, board: &Board) -> PathBuf {
         .join(BIN)
 }
 
-/// Release build for one board; `BABEL_BMS_VERSION` (the release tag)
-/// passes through. Every board of a chip builds to the same ELF path, so
+/// What the firmware's and the web app's build scripts read their version from.
+pub const VERSION_VAR: &str = "BABEL_BMS_VERSION";
+
+/// The version every part of a build reports, the firmware, its web app and
+/// `index.json` alike: the release tag where the release workflow sets
+/// `BABEL_BMS_VERSION`, else what git says.
+pub fn version(repo: &Path) -> String {
+    let described = Cmd::new("git", repo)
+        .args(["describe", "--tags", "--always", "--dirty"])
+        .read();
+    pick_version(env::var(VERSION_VAR).ok(), described.ok())
+}
+
+fn pick_version(tag: Option<String>, described: Option<String>) -> String {
+    [tag, described]
+        .into_iter()
+        .flatten()
+        .map(|v| v.trim().to_owned())
+        .find(|v| !v.is_empty())
+        .unwrap_or_else(|| "dev".into())
+}
+
+/// Release build for one board. Every board of a chip builds to the same ELF path, so
 /// use it before building the next.
 pub fn build(repo: &Path, board: &Board) -> anyhow::Result<PathBuf> {
     cargo(repo)?
         .args(["build", "--release", "--locked"])
         .args(board_args(board))
+        .env(VERSION_VAR, version(repo))
         .run()?;
     Ok(elf(repo, board))
 }
@@ -333,7 +355,7 @@ pub fn flash(repo: &Path, board: &Board) -> anyhow::Result<()> {
 ///
 /// `index.json` is the firmware list the web app reads (`tools/web`,
 /// `firmware/index.json`): the Pages build downloads the latest release's
-/// files into that folder as they are, so nothing rewrites them.
+/// files into the built site as they are, so nothing rewrites them.
 ///
 /// The web app is built once for all boards. `prebuilt` joins what the
 /// release's parallel jobs built instead: the bundle file from `web-bundle`
@@ -362,16 +384,10 @@ pub fn dist(repo: &Path, out: &Path, prebuilt: Option<(&Path, &Path)>) -> anyhow
             }
         }
     }
-    // Same fallback as the firmware's build.rs, so the list names the
-    // version the images report.
-    let version = env::var("BABEL_BMS_VERSION")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| format!("v{}", env!("CARGO_PKG_VERSION")));
     // Set in GitHub Actions; a local dist has no release page to link.
     let repo_name = env::var("GITHUB_REPOSITORY").unwrap_or_default();
     let server = env::var("GITHUB_SERVER_URL").unwrap_or_else(|_| "https://github.com".into());
-    let json = index_json(&repo_name, &server, &version, BOARDS);
+    let json = index_json(&repo_name, &server, &version(repo), BOARDS);
     fs::write(out.join("index.json"), json).context("index.json")?;
     eprintln!("wrote {}", out.display());
     Ok(())
@@ -550,6 +566,18 @@ mod tests {
 }]}
 "#
         );
+    }
+
+    #[test]
+    fn version_is_the_tag_then_what_git_says() {
+        let some = |s: &str| Some(s.to_owned());
+        assert_eq!(pick_version(some("v0.2.0"), some("abc1234\n")), "v0.2.0");
+        assert_eq!(
+            pick_version(some(""), some("v0.1.0-3-gabc1234\n")),
+            "v0.1.0-3-gabc1234"
+        );
+        // Never a number no release has.
+        assert_eq!(pick_version(None, None), "dev");
     }
 
     #[test]

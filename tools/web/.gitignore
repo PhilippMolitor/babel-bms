@@ -1,4 +1,2 @@
 dist/
 target/
-# The latest release's images, downloaded by the Pages build (pages.yml).
-public/firmware/*.bin

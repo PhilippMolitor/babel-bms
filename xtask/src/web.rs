@@ -15,7 +15,7 @@ use anyhow::Context as _;
 use flate2::{Compression, write::GzEncoder};
 use onboard_web::bundle::{self, File};
 
-use crate::cmd::Cmd;
+use crate::{cmd::Cmd, firmware};
 
 pub const DIR: &str = "tools/web";
 
@@ -28,8 +28,9 @@ fn left_out(path: &str) -> bool {
 pub fn bundle(repo: &Path) -> anyhow::Result<Vec<u8>> {
     let dist = repo.join("target").join("web-onboard");
     Cmd::new("trunk", &repo.join(DIR))
-        .args(["build", "--release", "--dist"])
+        .args(["build", "--release", "--locked", "--dist"])
         .args([dist.as_os_str()])
+        .env(firmware::VERSION_VAR, firmware::version(repo))
         .run()?;
     let mut paths = Vec::new();
     walk(&dist, &mut paths)?;

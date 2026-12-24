@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Prints the setup site's address with a trailing slash, for the web app's
-# BABEL_BMS_PAGES_URL (the on-board page fetches the release list from it).
+# Sets BABEL_BMS_PAGES_URL for the job's later steps: the setup site's address
+# with a trailing slash (the on-board page fetches the release list from it).
 #
 # 1. The PAGES_URL Actions variable, when set, wins: an override.
 # 2. Otherwise the address GitHub Pages reports for this repository, which is
@@ -10,9 +10,11 @@ set -euo pipefail
 
 url="${PAGES_URL:-}"
 if [ -z "$url" ]; then
-  url=$(gh api "repos/$GITHUB_REPOSITORY/pages" -q '.html_url // empty' 2>/dev/null || true)
+  # On an error gh prints the answer's body, which is no address.
+  url=$(gh api "repos/$GITHUB_REPOSITORY/pages" -q '.html_url // empty' 2>/dev/null) || url=""
 fi
 if [ -n "$url" ]; then
   case "$url" in */) ;; *) url="$url/" ;; esac
-  echo "$url"
+  echo "BABEL_BMS_PAGES_URL=$url" >> "$GITHUB_ENV"
 fi
+echo "Setup site: ${url:-built-in default}"
