@@ -30,8 +30,10 @@ use esp_bootloader_esp_idf::partitions::{
     PartitionEntry, PartitionType,
 };
 use esp_hal::flash::Flash;
+#[cfg(feature = "esp32s3")]
 use hid_power::Settings as HidSettings;
 use mqtt_out::Settings as MqttSettings;
+use nut_server::Settings as NutSettings;
 use onboard_web::crc32::Crc32;
 use onboard_web::home::HomeSettings;
 use onboard_web::update::{Layout, TABLE_LEN, TABLE_OFFSET};
@@ -412,13 +414,13 @@ impl Storage {
         ok
     }
 
-    pub fn load_nut(&mut self) -> HidSettings {
-        self.read::<{ HidSettings::LEN }>(Record::Nut)
-            .and_then(|b| HidSettings::from_bytes(&b))
+    pub fn load_nut(&mut self) -> NutSettings {
+        self.read::<{ NutSettings::LEN }>(Record::Nut)
+            .and_then(|b| NutSettings::from_bytes(&b))
             .unwrap_or_default()
     }
 
-    pub fn save_nut(&mut self, s: &HidSettings) -> bool {
+    pub fn save_nut(&mut self, s: &NutSettings) -> bool {
         if self.load_nut() == *s {
             return true;
         }

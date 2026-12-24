@@ -5,6 +5,7 @@ use core::fmt::Write;
 use bms_ble::{Addr, BmsKind, Pin};
 use bms_core::FetUpdate;
 use bms_display::Block;
+use onboard_web::login::valid_pass as valid_page_pass;
 
 use crate::alarms::AlarmsUpdate;
 use crate::codec::{
@@ -13,8 +14,8 @@ use crate::codec::{
 use crate::display::{DisplayUpdate, LayoutUpdate, parse_block, write_block};
 use crate::{
     CanLimits, CanProtocol, CanSettings, Error, HidSettings, HomeSettings, Line, LinkSettings,
-    MqttUpdate, OnBattery, PinsUpdate, RelayName, RelayPin, RelaySettings, UartProtocol, WifiName,
-    WifiPass,
+    MqttUpdate, NutUpdate, OnBattery, PagePass, PinsUpdate, RelayName, RelayPin, RelaySettings,
+    UartProtocol, WifiName, WifiPass,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +54,7 @@ pub enum Command {
     Hid(HidUpdate),
     /// `NUT` alone reads the network UPS's settings and state; with
     /// arguments it changes them.
-    Nut(HidUpdate),
+    Nut(NutUpdate),
     /// `MQTT` alone reads the MQTT settings and state; with arguments it
     /// changes them.
     Mqtt(MqttUpdate),
@@ -199,6 +200,8 @@ pub struct WifiUpdate {
     pub pass: Option<WifiPass>,
     /// Serve the setup page on this network.
     pub web: Option<bool>,
+    /// The setup page asks for it there. Empty: none.
+    pub page_pass: Option<PagePass>,
 }
 
 impl WifiUpdate {
@@ -210,10 +213,12 @@ impl WifiUpdate {
     /// a network.
     pub fn apply(&self, settings: &HomeSettings) -> Option<HomeSettings> {
         let web = self.web.unwrap_or(settings.web);
+        let page_pass = self.page_pass.as_ref().unwrap_or(&settings.page_pass);
         let ssid = self.ssid.as_ref().unwrap_or(&settings.ssid);
         if self.ssid.is_some() && ssid.is_empty() {
             return (self.on != Some(true)).then(|| HomeSettings {
                 web,
+                page_pass: page_pass.clone(),
                 ..HomeSettings::default()
             });
         }
@@ -227,6 +232,7 @@ impl WifiUpdate {
         (!on || !ssid.is_empty()).then(|| HomeSettings {
             on,
             web,
+            page_pass: page_pass.clone(),
             ssid: ssid.clone(),
             pass,
         })
@@ -451,6 +457,14 @@ impl Command {
                     ssid: wifi_name(l, "ssid")?,
                     pass: wifi_pass(l)?,
                     web: flag("web")?,
+                    page_pass: match arg(l, "webpass") {
+                        None => None,
+                        Some(v) => Some(
+                            decode(v)
+                                .filter(|p: &PagePass| valid_page_pass(p))
+                                .ok_or(Error::BadArgument)?,
+                        ),
+                    },
                 })
             }
             "WIFISCAN" => Self::WifiScan,
@@ -470,7 +484,7 @@ impl Command {
                 })
             }
             "HID" => Self::Hid(parse_levels(l)?),
-            "NUT" => Self::Nut(parse_levels(l)?),
+            "NUT" => Self::Nut(NutUpdate::parse(l)?),
             "MQTT" => Self::Mqtt(MqttUpdate::parse(l)?),
             "FET" => {
                 let fet = |k| {
@@ -618,6 +632,10 @@ impl Command {
                 if let Some(v) = u.web {
                     write!(w, " web={}", v as u8)?;
                 }
+                if let Some(p) = &u.page_pass {
+                    w.write_str(" webpass=")?;
+                    encode_into(w, p)?;
+                }
                 Ok(())
             }
             Self::WifiScan => w.write_str("WIFISCAN"),
@@ -638,10 +656,7 @@ impl Command {
                 w.write_str("HID")?;
                 write_levels(w, u)
             }
-            Self::Nut(u) => {
-                w.write_str("NUT")?;
-                write_levels(w, u)
-            }
+            Self::Nut(u) => u.write(w),
             Self::Mqtt(u) => u.write(w),
             Self::Fet(u) => {
                 w.write_str("FET")?;

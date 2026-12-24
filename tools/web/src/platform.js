@@ -170,8 +170,17 @@ export class WsLink {
       };
       ws.onclose = () => {
         this.ws = null;
-        if (opened) this.onClose();
-        else reject(new Error("The board doesn't answer. Is this device still on its WiFi?"));
+        if (opened) {
+          this.onClose();
+          return;
+        }
+        // The board wants the password again: the reload brings its login page.
+        fetch(new URL("api/info", document.baseURI), { cache: "no-store" })
+          .then((r) => {
+            if (r.status === 401) location.reload();
+          })
+          .catch(() => {});
+        reject(new Error("The board doesn't answer. Is this device still on its WiFi?"));
       };
     });
   }
@@ -218,6 +227,7 @@ export function uploadFirmware(bytes, onProgress) {
     };
     x.onload = () => {
       if (x.status === 200) resolve(x.responseText);
+      else if (x.status === 401) reject(new Error("The board wants its password. Reload this page to log in."));
       else reject(new Error(x.responseText.trim() || `HTTP ${x.status}`));
     };
     x.onerror = () => reject(new Error("The upload broke off. Is this device still on the board's WiFi?"));

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BabelBMS</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 22rem; margin: 15vh auto 0; padding: 0 1rem; }
+label { display: block; margin-bottom: .25rem; }
+input, button { font: inherit; padding: .5rem .75rem; box-sizing: border-box; width: 100%; }
+input, button { border-radius: .375rem; }
+button { margin-top: .75rem; border: 0; background: #177a5f; color: #fff; }
+small { display: block; margin-top: 1.5rem; opacity: .75; }
+</style>
+</head>
+<body>
+<h1>BabelBMS</h1>
+<form>
+<label for="pass">Password for this board</label>
+<input id="pass" type="password" maxlength="32" autocomplete="current-password" autofocus required>
+<button>Log in</button>
+<p role="alert"></p>
+</form>
+<small>Forgot it? Press RESET on the board three times quickly, join its WiFi and set a new one there, or use USB.</small>
+<script>
+const say = document.querySelector("[role=alert]");
+document.querySelector("form").onsubmit = async (e) => {
+  e.preventDefault();
+  say.textContent = "";
+  try {
+    const r = await fetch("/login", { method: "POST", body: document.getElementById("pass").value });
+    if (r.ok) location.reload();
+    else say.textContent = await r.text();
+  } catch {
+    say.textContent = "The board doesn't answer.";
+  }
+};
+</script>
+</body>
+</html>

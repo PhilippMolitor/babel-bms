@@ -4,8 +4,8 @@ use bms_ble::BmsKind;
 use bms_console::{
     AlarmsStatus, AlarmsUpdate, BthomeStatus, BthomeUpdate, CanStatus, CanUpdate, Command,
     DisplayUpdate, HidStatus, HidUpdate, HotspotStatus, HotspotUpdate, LinkSettings, LinkState,
-    LinkUpdate, LogLine, MqttStatus, MqttUpdate, Network, NutStatus, PinsStatus, PinsUpdate,
-    RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
+    LinkUpdate, LogLine, MqttStatus, MqttUpdate, Network, NutStatus, NutUpdate, PinsStatus,
+    PinsUpdate, RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use board_pins::{BuiltIn, Feature};
@@ -325,7 +325,7 @@ impl Ui {
         send(Command::Wifi(WifiUpdate::default()));
         send(Command::Bthome(BthomeUpdate::default()));
         send(Command::Mqtt(MqttUpdate::default()));
-        send(Command::Nut(HidUpdate::default()));
+        send(Command::Nut(NutUpdate::default()));
         send(Command::Link(LinkUpdate::default()));
         send(Command::Alarms(AlarmsUpdate::default()));
     }

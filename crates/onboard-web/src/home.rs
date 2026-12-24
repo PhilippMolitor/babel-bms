@@ -11,7 +11,8 @@ use checked_bytes::WriteBytes;
 use heapless::{String, Vec};
 
 use crate::crc32::Crc32;
-use crate::wifi::{MAX_NAME, Name, Pass, valid_name, valid_pass};
+use crate::login::{self, PagePass};
+use crate::wifi::{MAX_NAME, MAX_PASS, Name, Pass, valid_name, valid_pass};
 
 const MAGIC: [u8; 4] = *b"BBHW";
 const ON: u8 = 1;
@@ -23,6 +24,8 @@ pub struct HomeSettings {
     pub on: bool,
     /// Serve the setup page on this network.
     pub web: bool,
+    /// The setup page asks for it on this network. Empty: none.
+    pub page_pass: PagePass,
     /// Empty: no network chosen.
     pub ssid: Name,
     /// Empty: an open network.
@@ -34,6 +37,7 @@ impl Default for HomeSettings {
         Self {
             on: false,
             web: true,
+            page_pass: PagePass::new(),
             ssid: Name::new(),
             pass: Pass::new(),
         }
@@ -42,10 +46,11 @@ impl Default for HomeSettings {
 
 impl HomeSettings {
     /// Bytes in flash (a multiple of 4: flash writes whole words).
-    pub const LEN: usize = 108;
+    pub const LEN: usize = 140;
     const FLAGS_AT: usize = 4;
     const SSID_AT: usize = 6;
     const PASS_AT: usize = Self::SSID_AT + MAX_NAME + 1;
+    const PAGE_PASS_AT: usize = Self::PASS_AT + MAX_PASS + 1;
     const CRC_AT: usize = Self::LEN - 4;
 
     pub fn secured(&self) -> bool {
@@ -68,6 +73,11 @@ impl HomeSettings {
         if b.put_at(Self::PASS_AT, self.pass.as_bytes()).is_some() {
             b[Self::PASS_AT - 1] = self.pass.len() as u8;
         }
+        if b.put_at(Self::PAGE_PASS_AT, self.page_pass.as_bytes())
+            .is_some()
+        {
+            b[Self::PAGE_PASS_AT - 1] = self.page_pass.len() as u8;
+        }
         let crc = Crc32::of(&b[..Self::CRC_AT]);
         b[Self::CRC_AT..].copy_from_slice(&crc.to_le_bytes());
         b
@@ -89,14 +99,20 @@ impl HomeSettings {
         };
         let ssid = text(Self::SSID_AT)?;
         let pass = text(Self::PASS_AT)?;
+        let page_pass = text(Self::PAGE_PASS_AT)?;
         let flags = *b.get(Self::FLAGS_AT)?;
         let on = flags & ON != 0;
-        if !valid_name(ssid) || !valid_pass(pass) || (on && ssid.is_empty()) {
+        if !valid_name(ssid)
+            || !valid_pass(pass)
+            || !login::valid_pass(page_pass)
+            || (on && ssid.is_empty())
+        {
             return None;
         }
         Some(Self {
             on,
             web: flags & WEB != 0,
+            page_pass: page_pass.try_into().ok()?,
             ssid: ssid.try_into().ok()?,
             pass: pass.try_into().ok()?,
         })
@@ -203,6 +219,7 @@ mod tests {
         HomeSettings {
             on,
             web,
+            page_pass: PagePass::new(),
             ssid: ssid.try_into().unwrap(),
             pass: pass.try_into().unwrap(),
         }
@@ -210,12 +227,14 @@ mod tests {
 
     #[test]
     fn round_trips_through_flash() {
-        use crate::wifi::MAX_PASS;
         for h in [
             HomeSettings::default(),
             s(true, false, "Home", ""),
             s(false, true, "Küche 2", "correct horse"),
-            s(true, true, &"n".repeat(MAX_NAME), &"p".repeat(MAX_PASS)),
+            HomeSettings {
+                page_pass: "w".repeat(login::MAX_PASS).as_str().try_into().unwrap(),
+                ..s(true, true, &"n".repeat(MAX_NAME), &"p".repeat(MAX_PASS))
+            },
         ] {
             assert_eq!(HomeSettings::from_bytes(&h.to_bytes()), Some(h));
         }

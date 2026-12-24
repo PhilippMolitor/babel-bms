@@ -112,6 +112,7 @@ dependencies = [
  "heapless",
  "hid-power",
  "mqtt-out",
+ "nut-server",
  "onboard-web",
 ]
 
@@ -510,6 +511,7 @@ dependencies = [
  "defmt",
  "heapless",
  "hid-power",
+ "onboard-web",
 ]
 
 [[package]]

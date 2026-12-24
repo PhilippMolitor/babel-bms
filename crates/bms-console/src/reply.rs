@@ -104,6 +104,8 @@ pub struct WifiStatus {
     pub host: HostName,
     /// The setup page is served there.
     pub web: bool,
+    /// It asks for a password there.
+    pub page_locked: bool,
 }
 
 /// What the Home Assistant broadcast is doing.
@@ -500,7 +502,7 @@ impl Reply {
                 }
                 w.write_str(" host=")?;
                 encode_into(w, &s.host)?;
-                write!(w, " web={}", s.web as u8)
+                write!(w, " web={} weblock={}", s.web as u8, s.page_locked as u8)
             }
             Self::Network(n) => {
                 w.write_str("NET ssid=")?;
@@ -666,6 +668,7 @@ impl Reply {
                 retry_secs: arg(l, "retry").map(str::parse).transpose().ok()?,
                 host: decode(arg(l, "host")?)?,
                 web: parse_bool(arg(l, "web")?)?,
+                page_locked: parse_bool(arg(l, "weblock")?)?,
             }),
             "NET" => Self::Network(Network {
                 ssid: decode(arg(l, "ssid")?)?,

@@ -7,6 +7,7 @@
 //!   phones open the setup page by themselves (captive portal).
 //! - [`boots`]: counts quick resets in a row; three start the hotspot.
 //! - [`home`]: the home network the board joins, and the networks in range.
+//! - [`login`]: the password for the setup page on the home network.
 //! - [`mdns`]: answers the board's `.local` name on the home network.
 //! - [`origin`]: tells requests from the board's own page from others.
 //! - [`wifi`]: the hotspot's name and password, as saved in flash.
@@ -20,6 +21,7 @@ pub mod bundle;
 pub mod crc32;
 pub mod dns;
 pub mod home;
+pub mod login;
 pub mod mdns;
 pub mod origin;
 pub mod update;

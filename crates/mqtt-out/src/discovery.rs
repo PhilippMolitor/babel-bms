@@ -216,7 +216,7 @@ mod tests {
     };
 
     fn message(d: Device<'_>) -> std::string::String {
-        let t = Topics::new(d.host);
+        let t = Topics::new(d.host, "");
         let all: std::string::String = pieces(d, &t).map(|p| p.to_string()).collect();
         assert_eq!(all.len(), len(d, &t));
         all
@@ -258,7 +258,7 @@ mod tests {
             board: &long,
             version: &long,
         };
-        let t = Topics::new(d.host);
+        let t = Topics::new(d.host, &"p".repeat(crate::settings::MAX_PREFIX));
         assert!(pieces(d, &t).all(|p| p.len() < MAX_PIECE));
         assert!(message(d).ends_with("}}}"));
     }

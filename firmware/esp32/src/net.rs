@@ -14,7 +14,7 @@
 use core::cell::RefCell;
 use core::pin::pin;
 
-use bms_console::{HomeSettings, Reply, WifiState, WifiStatus, WifiUpdate};
+use bms_console::{HomeSettings, PagePass, Reply, WifiState, WifiStatus, WifiUpdate};
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, Either4, select, select4};
 use embassy_net::udp::{PacketMetadata, UdpSocket};
@@ -130,6 +130,16 @@ pub fn serves_page() -> bool {
     address().is_some() && SHARED.lock(|s| s.borrow().as_ref().is_some_and(|s| s.settings.web))
 }
 
+/// The password the setup page asks for on the home network. Empty: none.
+pub fn page_pass() -> PagePass {
+    SHARED.lock(|s| {
+        let s = s.borrow();
+        s.as_ref()
+            .map(|s| s.settings.page_pass.clone())
+            .unwrap_or_default()
+    })
+}
+
 /// Settings and state for the setup app.
 pub fn status() -> WifiStatus {
     let ip = address();
@@ -149,6 +159,7 @@ pub fn status() -> WifiStatus {
             }),
             host: host(),
             web: settings.web,
+            page_locked: !settings.page_pass.is_empty(),
         }
     })
 }
@@ -495,6 +506,9 @@ impl Net {
         // Asked again for the same network: don't wait for the next attempt.
         let hurry = update.on == Some(true) && address().is_none();
         let rejoin = self.home.rejoins(&next) || hurry;
+        if self.home.page_pass != next.page_pass {
+            web::log_everyone_out();
+        }
         self.home = next;
         self.changed |= rejoin;
         SHARED.lock(|s| {

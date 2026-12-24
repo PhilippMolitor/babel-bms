@@ -4,16 +4,16 @@
 //! the tasks behind it are what it copies.
 
 use bms_alarms::{Active, Alarms, Buzzer, Rules, Settings as AlarmSettings};
-use bms_ble::{BmsKind, Pin};
+use bms_ble::{Addr, BmsKind, Pin};
 use bms_console::log::{Level, LogLine, LogRing, MsgWriter};
 use bms_console::{
     AlarmAction, AlarmsStatus, AlarmsUpdate, BthomeKey, BthomeSettings, BthomeState, BthomeStatus,
     BthomeUpdate, CanBus, CanSettings, CanStatus, Command, DisplayAddr, DisplayState,
     DisplayStatus, DisplayUpdate, HidSettings, HidStatus, HomeSettings, HotspotSettings,
     HotspotStatus, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings, LinkState, MqttSettings,
-    MqttState, MqttStatus, Name, Network, NutStatus, PairError, PinSource, Pins, PinsStatus,
-    PinsUpdate, RelaySettings, RelayStatus, Reply, Status, UartProtocol, WifiState, WifiStatus,
-    WifiUpdate, kind_str,
+    MqttState, MqttStatus, Name, Network, NutSettings, NutStatus, PairError, PinSource, Pins,
+    PinsStatus, PinsUpdate, RelaySettings, RelayStatus, Reply, Status, UartProtocol, WifiState,
+    WifiStatus, WifiUpdate, kind_str,
 };
 use bms_core::BatteryState;
 use bms_display::panel::{Panel, PanelSettings};
@@ -66,7 +66,11 @@ const IP: [u8; 4] = [192, 168, 178, 47];
 enum Job {
     Connect,
     Scan,
-    Pair(Command),
+    Pair {
+        kind: BmsKind,
+        addr: Addr,
+        pin: Option<Pin>,
+    },
 }
 
 struct Paired {
@@ -198,7 +202,7 @@ pub(crate) struct DemoBoard {
     wifi_scan: Option<u64>,
     bthome: BthomeSettings,
     mqtt: MqttSettings,
-    nut: HidSettings,
+    nut: NutSettings,
     screen: Screen,
     alarms: Alarms,
     /// The `ALARMS` line sent last, to send the next when it differs.
@@ -265,7 +269,7 @@ impl DemoBoard {
             wifi_scan: None,
             bthome,
             mqtt: MqttSettings::default(),
-            nut: HidSettings::default(),
+            nut: NutSettings::default(),
             screen: Screen::new(Panel::find("st7789-284x76")),
             alarms: Alarms::new(AlarmSettings {
                 enabled: true,
@@ -374,14 +378,14 @@ impl DemoBoard {
             Command::Pair { .. } if self.link.wired => {
                 Reply::error("the BMS link is set to wired UART")
             }
-            Command::Pair { kind, addr, .. } => {
+            Command::Pair { kind, addr, pin } => {
                 self.set_state(LinkState::Pairing);
                 self.info(format_args!(
                     "app: pair with {} {}",
                     kind_str(kind),
                     DisplayAddr(addr)
                 ));
-                self.job = Some((self.now + PAIR_MS, Job::Pair(c)));
+                self.job = Some((self.now + PAIR_MS, Job::Pair { kind, addr, pin }));
                 return;
             }
             Command::Forget => {
@@ -448,12 +452,12 @@ impl DemoBoard {
                 }
                 None => Reply::error("no MQTT broker entered"),
             },
-            Command::Nut(u) => match u.apply(self.nut) {
-                Some(s) => {
+            Command::Nut(u) => match u.apply(&self.nut) {
+                Ok(s) => {
                     self.nut = s;
                     Reply::Nut(self.nut_status())
                 }
-                None => Reply::error("the shutdown level must be below the warning level"),
+                Err(why) => Reply::error(why),
             },
             Command::Link(u) => {
                 self.set_link(u.apply(self.link));
@@ -565,7 +569,7 @@ impl DemoBoard {
                     self.relink();
                 }
             }
-            Job::Pair(Command::Pair { kind, addr, pin }) => {
+            Job::Pair { kind, addr, pin } => {
                 let found = NEARBY
                     .into_iter()
                     .find(|s| (s.kind, s.addr) == (kind, addr));
@@ -587,7 +591,6 @@ impl DemoBoard {
                 }
                 self.relink();
             }
-            Job::Pair(_) => {}
         }
     }
 
@@ -806,9 +809,11 @@ impl DemoBoard {
     }
 
     fn nut_status(&self) -> NutStatus {
-        let reachable = self.nut.enabled && self.wifi_state == WifiState::Joined;
+        let reachable = self.nut.levels.enabled && self.wifi_state == WifiState::Joined;
         NutStatus {
-            settings: self.nut,
+            levels: self.nut.levels,
+            user: self.nut.login.user.clone(),
+            secured: self.nut.login.is_needed(),
             reachable,
             clients: u8::from(reachable),
         }
@@ -830,6 +835,7 @@ impl DemoBoard {
                 .and_then(left),
             host: "babelbms-1a2b".try_into().unwrap_or_default(),
             web: self.wifi.web,
+            page_locked: !self.wifi.page_pass.is_empty(),
         })
     }
 
