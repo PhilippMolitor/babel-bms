@@ -1,6 +1,6 @@
 //! Which web requests are for this board.
 //!
-//! The setup page has no password, and a browser on the same network can be
+//! The setup page may have no password, and a browser on the same network can be
 //! made to send requests by any website it has open. Two checks keep such
 //! websites out:
 //!

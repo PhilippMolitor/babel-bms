@@ -308,6 +308,7 @@ input.switch:checked::after { transform: translateX(0.95rem); }
 input.switch.pending:checked { background: color-mix(in srgb, var(--accent) 45%, var(--rule-strong)); }
 input.switch:focus-visible { box-shadow: var(--focus); }
 .check + .hint { margin-top: 0.4rem; }
+.fields + .hint { margin-top: 0.5rem; }
 .check { display: flex; align-items: center; gap: 0.7rem; margin-top: 1.25rem; font-weight: 600; font-size: var(--t-md); cursor: pointer; width: fit-content; }
 
 /* A pick of one mode: real radios, one row each, the picked row tinted. */

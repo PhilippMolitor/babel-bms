@@ -661,7 +661,7 @@ pub(crate) fn poll_states(ui: Ui) {
                 .with_untracked(|c| c.is_some_and(|c| c.settings.enabled));
             let nut = ui
                 .nut
-                .with_untracked(|n| n.is_some_and(|n| n.settings.enabled));
+                .with_untracked(|n| n.as_ref().is_some_and(|n| n.levels.enabled));
             if ui.restarting.get_untracked() {
                 return;
             }
@@ -940,7 +940,7 @@ pub(crate) fn all_off(ui: Ui) -> bool {
             .alarms
             .with(|a| a.as_ref().is_some_and(|a| a.settings.enabled))
         && !ui.mqtt.with(|m| m.as_ref().is_some_and(|m| m.on))
-        && !ui.nut.get().is_some_and(|n| n.settings.enabled)
+        && !ui.nut.get().is_some_and(|n| n.levels.enabled)
 }
 
 /// Waits a little; saves check their result this often.

@@ -244,7 +244,8 @@ Checked against the clients of NUT 2.8.3 (`upsc`, `upsmon`) and `aionut`, the li
 
 - `upsmon` shuts its computer down on `OB LB`, or when a UPS that was last seen on battery stops answering. A board that loses the BMS while it reports `OB` therefore shuts them down.
 - `upsmon` treats the status `ALARM` together with lost communication as critical, so the board doesn't use `ALARM`.
-- Synology asks for a UPS called `ups`, QNAP for `qnapups`, each with a fixed login.
+- Synology asks for a UPS called `ups`, QNAP for `qnapups`, each with a fixed login (`monuser` with `secret`, and `admin` with `123456`, as their users report; not checked on a NAS).
+- With a login set on the board, `upsc` is refused, because it never logs in. `upsmon` and `aionut` log in before they ask for anything.
 
 ## 3. References
 

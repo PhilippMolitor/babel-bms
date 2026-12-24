@@ -2,20 +2,27 @@
 
 use bms_console::{Command, MqttSettings, MqttState, MqttStatus, MqttUpdate};
 use leptos::prelude::*;
-use mqtt_out::settings::{MAX_HOST, MAX_PASS, MAX_USER, valid_host, valid_login};
+use mqtt_out::settings::{
+    MAX_HOST, MAX_PASS, MAX_PREFIX, MAX_USER, valid_host, valid_login, valid_prefix,
+};
 
 use crate::setup::{Actions, Ctx, Info, Power};
 use crate::state::Ui;
 use crate::view::{Tone, icon};
 
 /// The fields as typed in.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 struct Draft {
     host: String,
     port: String,
     user: String,
     /// Empty: the saved one, or none.
     pass: String,
+    /// Empty: the board's name.
+    prefix: String,
+    every: String,
+    retain: bool,
+    discovery: bool,
 }
 
 impl Draft {
@@ -25,6 +32,10 @@ impl Draft {
             port: s.port.to_string(),
             user: s.user.to_string(),
             pass: String::new(),
+            prefix: s.prefix.to_string(),
+            every: s.every_secs.to_string(),
+            retain: s.retain,
+            discovery: s.discovery,
         }
     }
 
@@ -48,6 +59,18 @@ impl Draft {
         if !valid_login(user) || !valid_login(&self.pass) {
             return Err(Some("The user name and password can't have line breaks."));
         }
+        let prefix = self.prefix.trim().trim_matches('/');
+        if !valid_prefix(prefix) {
+            return Err(Some(
+                "The topic can have letters, digits, dots, - and _, with / between its parts, up to 64 in all.",
+            ));
+        }
+        let every = self.every.trim().parse().ok();
+        let every = every
+            .filter(|n| (1..=MqttSettings::MAX_EVERY_SECS).contains(n))
+            .ok_or(Some(
+                "The seconds between readings are a number from 1 to 3600.",
+            ))?;
         let too_long = Some("The user name can be at most 32 bytes long, the password 64.");
         Ok(MqttUpdate {
             on: Some(true),
@@ -59,6 +82,10 @@ impl Draft {
             } else {
                 Some(self.pass.as_str().try_into().map_err(|_| too_long)?)
             },
+            prefix: prefix.try_into().ok(),
+            every_secs: Some(every),
+            retain: Some(self.retain),
+            discovery: Some(self.discovery),
         })
     }
 }
@@ -126,10 +153,10 @@ pub(crate) fn MqttForm(ctx: Ctx) -> impl IntoView {
     // What the board has, once it says so and whenever that changes. The
     // state changes all the time: it must not undo what is being typed.
     let board = Memo::new(move |_| ui.mqtt.with(|s| s.as_ref().map(Draft::of)));
-    let draft = RwSignal::new(Draft {
-        port: MqttSettings::DEFAULT_PORT.to_string(),
-        ..Draft::default()
-    });
+    let draft = RwSignal::new(Draft::of(&MqttStatus::new(
+        &MqttSettings::DEFAULT,
+        MqttState::Off,
+    )));
     Effect::new(move || {
         if let Some(d) = board.get() {
             draft.set(d);
@@ -160,6 +187,15 @@ pub(crate) fn MqttForm(ctx: Ctx) -> impl IntoView {
     };
     let field = move |set: fn(&mut Draft, String)| {
         move |ev| draft.update(|d| set(d, event_target_value(&ev)))
+    };
+    let host = move || {
+        ui.wifi
+            .with(|w| w.as_ref().map(|w| w.host.to_string()))
+            .unwrap_or_default()
+    };
+    let state_topic = move || {
+        let typed = draft.with(|d| d.prefix.trim().trim_matches('/').to_string());
+        format!("{}/state", if typed.is_empty() { host() } else { typed })
     };
     view! {
         <p class="hint">
@@ -217,6 +253,48 @@ pub(crate) fn MqttForm(ctx: Ctx) -> impl IntoView {
                 />
             </label>
         </div>
+        <div class="fields">
+            <label class="field">
+                <span>"Topic"</span>
+                <input
+                    maxlength=MAX_PREFIX.to_string()
+                    autocomplete="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    placeholder=host
+                    prop:value=move || draft.with(|d| d.prefix.clone())
+                    on:input=field(|d, v| d.prefix = v)
+                />
+                <small>"The readings are on "<code>{state_topic}</code></small>
+            </label>
+            <label class="field">
+                <span>"Seconds between readings"</span>
+                <input
+                    type="number"
+                    class="num"
+                    min="1"
+                    max=MqttSettings::MAX_EVERY_SECS.to_string()
+                    prop:value=move || draft.with(|d| d.every.clone())
+                    on:input=field(|d, v| d.every = v)
+                />
+                <small>"1 to 3600"</small>
+            </label>
+        </div>
+        <label class="check">
+            <input type="checkbox" class="switch"
+                prop:checked=move || draft.with(|d| d.discovery)
+                on:change=move |ev| draft.update(|d| d.discovery = event_target_checked(&ev)) />
+            "Add the battery to Home Assistant"
+        </label>
+        <label class="check">
+            <input type="checkbox" class="switch"
+                prop:checked=move || draft.with(|d| d.retain)
+                on:change=move |ev| draft.update(|d| d.retain = event_target_checked(&ev)) />
+            "Keep the last reading on the broker"
+        </label>
+        <p class="hint">
+            "Programs that connect later then get a reading at once, but it can be an old one."
+        </p>
         {move || update.get().err().flatten().map(|m| view! {
             <p class="status bad">{icon("alert")}<span>{m}</span></p>
         })}
@@ -240,6 +318,10 @@ mod tests {
             port: port.into(),
             user: user.into(),
             pass: pass.into(),
+            prefix: String::new(),
+            every: "10".into(),
+            retain: false,
+            discovery: true,
         }
     }
 
@@ -262,18 +344,28 @@ mod tests {
         ] {
             assert!(matches!(bad.update(), Err(Some(_))), "{bad:?}");
         }
+        let more = |prefix: &str, every: &str| Draft {
+            prefix: prefix.into(),
+            every: every.into(),
+            ..draft("broker", "1883", "", "")
+        };
+        let u = more("/home/garage/ ", "60").update().unwrap();
+        assert_eq!(u.prefix.as_deref(), Some("home/garage"));
+        assert_eq!(u.every_secs, Some(60));
+        for bad in [more("a/#", "10"), more("", "0"), more("", "3601")] {
+            assert!(matches!(bad.update(), Err(Some(_))), "{bad:?}");
+        }
     }
 
     #[test]
     fn says_what_is_wrong_with_the_broker() {
-        let s = |state| MqttStatus {
-            on: true,
+        let settings = MqttSettings {
+            enabled: true,
             host: "broker".try_into().unwrap(),
             port: 1884,
-            user: Default::default(),
-            secured: false,
-            state,
+            ..MqttSettings::DEFAULT
         };
+        let s = |state| MqttStatus::new(&settings, state);
         assert_eq!(
             describe(&s(MqttState::NoAnswer)).1,
             "No broker answers at broker:1884"

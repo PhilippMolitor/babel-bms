@@ -3,6 +3,7 @@
 
 use bms_console::{Command, Network, WifiState, WifiStatus, WifiUpdate};
 use leptos::prelude::*;
+use onboard_web::login::{MAX_PASS, valid_pass};
 
 use crate::board::send;
 use crate::copy::Copy;
@@ -132,6 +133,16 @@ pub(crate) fn HomeWifiForm(ctx: Ctx) -> impl IntoView {
     let pick = RwSignal::new(Pick::None);
     let pass = RwSignal::new(String::new());
     let web = RwSignal::new(untrack(saved_web));
+    let saved_lock = move || ui.wifi.with(|w| w.as_ref().is_some_and(|w| w.page_locked));
+    let lock = RwSignal::new(untrack(saved_lock));
+    let page_pass = RwSignal::new(String::new());
+    // Why the password for this page can't be saved, if it can't.
+    let page_problem = move || {
+        if !web.get() || !lock.get() {
+            return None;
+        }
+        page_pass.with(|p| page_pass_problem(p, saved_lock()))
+    };
 
     let scan = move || {
         ui.networks.set(Vec::new());
@@ -149,13 +160,15 @@ pub(crate) fn HomeWifiForm(ctx: Ctx) -> impl IntoView {
         if choosing.get() {
             pick.with(|p| p.problem(&pass.get()))
         } else if wrong.get() && !pass.with(String::is_empty) {
-            check_pass(&pass.get())
+            check_pass(&pass.get()).or_else(page_problem)
         } else {
-            None
+            page_problem()
         }
     };
     let changed = move || {
         web.get() != saved_web()
+            || lock.get() != saved_lock()
+            || !page_pass.with(String::is_empty)
             || if choosing.get() {
                 pick.get() != Pick::None
             } else {
@@ -177,12 +190,26 @@ pub(crate) fn HomeWifiForm(ctx: Ctx) -> impl IntoView {
             ssid: ssid.and_then(|s| s.as_str().try_into().ok()),
             pass: new_pass.and_then(|p| p.as_str().try_into().ok()),
             web: Some(web.get_untracked()),
+            page_pass: if !lock.get_untracked() {
+                Some(Default::default())
+            } else {
+                let typed = page_pass.get_untracked();
+                (!typed.is_empty())
+                    .then(|| typed.as_str().try_into().ok())
+                    .flatten()
+            },
         };
         let before = ui.answers.get_untracked();
-        ctx.run(ui.change(Command::Wifi(update), move |ui| {
-            ui.answers.get_untracked() != before
-                && ui.wifi.with_untracked(|w| w.as_ref().is_some_and(|w| w.on))
-        }));
+        ctx.run(async move {
+            ui.change(Command::Wifi(update), move |ui| {
+                ui.answers.get_untracked() != before
+                    && ui.wifi.with_untracked(|w| w.as_ref().is_some_and(|w| w.on))
+            })
+            .await?;
+            // Saved: the field is for a new password again.
+            page_pass.set(String::new());
+            Ok(())
+        });
     };
 
     let list = move || {
@@ -328,10 +355,48 @@ pub(crate) fn HomeWifiForm(ctx: Ctx) -> impl IntoView {
                     on:change=move |ev| web.set(event_target_checked(&ev)) />
                 "Show this page on the home network"
             </label>
-            <p class="hint">
-                "Anyone on "{move || saved().map(|w| w.ssid.to_string())}
-                " can open it and change settings; there is no password. Switched off, the page is only on the hotspot and over USB."
-            </p>
+            <Show
+                when=move || web.get()
+                fallback=|| view! {
+                    <p class="hint">"The page is only on the hotspot and over USB."</p>
+                }
+            >
+                <label class="check">
+                    <input type="checkbox" class="switch"
+                        prop:checked=move || lock.get()
+                        on:change=move |ev| {
+                            page_pass.set(String::new());
+                            lock.set(event_target_checked(&ev));
+                        } />
+                    "Ask for a password there"
+                </label>
+                <Show
+                    when=move || lock.get()
+                    fallback=move || view! {
+                        <p class="hint">
+                            "Without one, anyone on "{move || saved().map(|w| w.ssid.to_string())}
+                            " can open the page and change settings."
+                        </p>
+                    }
+                >
+                    <div class="fields">
+                        <label class="field">
+                            <span>"Password for this page"</span>
+                            <input
+                                type="password"
+                                maxlength=MAX_PASS.to_string()
+                                autocomplete="new-password"
+                                placeholder=move || if saved_lock() { "Unchanged" } else { "" }
+                                prop:value=move || page_pass.get()
+                                on:input=move |ev| page_pass.set(event_target_value(&ev))
+                            />
+                        </label>
+                    </div>
+                    <p class="hint">
+                        "Each browser stays logged in until the board restarts. The hotspot and USB never ask, so you can set a new password there if you forget this one."
+                    </p>
+                </Show>
+            </Show>
         </Show>
         {move || (overheard() && (needs_pass.get() || wrong.get())).then(|| view! {
             <p class="status warn">
@@ -358,6 +423,15 @@ pub(crate) fn HomeWifiForm(ctx: Ctx) -> impl IntoView {
                 }
             })
         />
+    }
+}
+
+/// `Some("")`: something is still missing. `keeps`: the board has one.
+fn page_pass_problem(typed: &str, keeps: bool) -> Option<&'static str> {
+    match typed {
+        "" => (!keeps).then_some(""),
+        _ if !valid_pass(typed) => Some("The password for this page can be at most 32 bytes long."),
+        _ => None,
     }
 }
 
@@ -407,6 +481,7 @@ mod tests {
             retry_secs: None,
             host: "babelbms-1a2b".try_into().unwrap(),
             web: true,
+            page_locked: false,
         }
     }
 
@@ -431,6 +506,14 @@ mod tests {
         );
         assert!(says(WifiState::Failed, None, Some(0)).1.ends_with("again."));
         assert_eq!(says(WifiState::WrongPassword, None, None).0, Tone::Bad);
+    }
+
+    #[test]
+    fn a_locked_page_needs_a_password() {
+        assert_eq!(page_pass_problem("", false), Some(""));
+        assert_eq!(page_pass_problem("", true), None);
+        assert_eq!(page_pass_problem("a", false), None);
+        assert!(page_pass_problem(&"ü".repeat(17), true).is_some_and(|m| !m.is_empty()));
     }
 
     #[test]

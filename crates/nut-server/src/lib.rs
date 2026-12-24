@@ -6,14 +6,16 @@
 //! `server/netlist.c`. A client sends lines of text to TCP port 3493 and gets
 //! lines back.
 //!
-//! The board only tells. Nothing can be switched or set here, so any user
-//! name and password do for the login a client insists on. A client can't
+//! The board only tells: nothing can be switched or set here. Any user name
+//! and password do for the login a client insists on, unless the settings
+//! have one ([`Login`]). Then the board tells nothing about the battery
+//! without it, unlike `upsd`, which lets anyone read. A client can't
 //! announce a shutdown (`FSD`) to the others either: `PRIMARY` is refused,
 //! and each computer runs as a secondary, which shuts itself down when the
 //! status says `OB LB`.
 //!
 //! When the pack counts as a power cut (`OB`) and as empty (`LB`) comes from
-//! the same settings as for the USB battery ([`Settings`]). Without fresh BMS
+//! the same settings as for the USB battery ([`Levels`]). Without fresh BMS
 //! data every question about the battery gets NUT's own answer for that,
 //! `ERR DATA-STALE`.
 #![no_std]
@@ -23,7 +25,10 @@ use core::fmt::{self, Write};
 use bms_core::BatteryState;
 use heapless::String;
 use hid_power::Reporter;
-pub use hid_power::Settings;
+pub use hid_power::Settings as Levels;
+
+pub mod settings;
+pub use settings::{Login, Settings};
 
 /// NUT's port.
 pub const PORT: u16 = 3493;
@@ -46,7 +51,7 @@ pub struct Ups<'a> {
     pub battery: &'a BatteryState,
     /// Tell clients that the mains failed ([`Power::on_battery`]).
     pub on_battery: bool,
-    pub settings: &'a Settings,
+    pub levels: &'a Levels,
     /// Tells this board from others: its name on the network.
     pub serial: &'a str,
 }
@@ -60,8 +65,8 @@ impl Power {
         Self(Reporter::new())
     }
 
-    pub fn on_battery(&mut self, s: &BatteryState, settings: &Settings) -> bool {
-        self.0.on_battery(s, settings)
+    pub fn on_battery(&mut self, s: &BatteryState, levels: &Levels) -> bool {
+        self.0.on_battery(s, levels)
     }
 }
 
@@ -83,12 +88,12 @@ const VARIABLES: &[(&str, &str, Value)] = &[
     (
         "battery.charge.low",
         "Remaining battery level when UPS switches to LB (percent)",
-        |u, w| Some(write!(w, "{}", u.settings.shutdown_percent)),
+        |u, w| Some(write!(w, "{}", u.levels.shutdown_percent)),
     ),
     (
         "battery.charge.warning",
         "Battery level when UPS switches to \"Warning\" state (percent)",
-        |u, w| Some(write!(w, "{}", u.settings.warning_percent)),
+        |u, w| Some(write!(w, "{}", u.levels.warning_percent)),
     ),
     (
         "battery.charger.status",
@@ -152,7 +157,7 @@ fn charge(u: &Ups<'_>) -> u8 {
 /// down, then which way the current flows.
 fn status(u: &Ups<'_>, w: &mut dyn Write) -> fmt::Result {
     w.write_str(if u.on_battery { "OB" } else { "OL" })?;
-    if u.on_battery && charge(u) <= u.settings.shutdown_percent {
+    if u.on_battery && charge(u) <= u.levels.shutdown_percent {
         w.write_str(" LB")?;
     }
     if u.battery.is_charging() {
@@ -230,16 +235,17 @@ impl Answer {
 /// One client's connection.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Session {
-    user: bool,
-    password: bool,
+    /// Whether the user name was the right one, once given.
+    user: Option<bool>,
+    password: Option<bool>,
     login: bool,
 }
 
 impl Session {
     pub const fn new() -> Self {
         Self {
-            user: false,
-            password: false,
+            user: None,
+            password: None,
             login: false,
         }
     }
@@ -251,11 +257,17 @@ impl Session {
 
     /// Answers one line. `ups` is `None` without fresh BMS data; `logins` is
     /// the number of clients logged in, this one included.
-    pub fn answer(&mut self, line: &[u8], ups: Option<&Ups<'_>>, logins: usize) -> Answer {
+    pub fn answer(
+        &mut self,
+        line: &[u8],
+        ups: Option<&Ups<'_>>,
+        login: &Login,
+        logins: usize,
+    ) -> Answer {
         let mut a = Answer::EMPTY;
         let line = core::str::from_utf8(line).unwrap_or("");
         let said = Words::of(line).ok_or(Refusal::BadArgument);
-        let done = said.and_then(|words| self.command(&words, ups, logins, &mut a));
+        let done = said.and_then(|words| self.command(&words, ups, login, logins, &mut a));
         if let Err(refusal) = done {
             a.text.clear();
             say(&mut a.text, format_args!("ERR {}", refusal.as_str()));
@@ -267,11 +279,15 @@ impl Session {
         &mut self,
         words: &Words<'_>,
         ups: Option<&Ups<'_>>,
+        login: &Login,
         logins: usize,
         a: &mut Answer,
     ) -> Result<(), Refusal> {
         let out = &mut a.text;
         match words.command() {
+            "GET" | "LIST" if !self.knows(login) => {
+                return Err(Refusal::AccessDenied);
+            }
             "GET" => return get(words, ups, logins, out),
             "LIST" => return list(words, ups, out),
             "VER" => say(out, format_args!("BabelBMS network UPS")),
@@ -281,21 +297,23 @@ impl Session {
                 format_args!("Commands: HELP VER PROTVER GET LIST USERNAME PASSWORD LOGIN LOGOUT"),
             ),
             "USERNAME" => {
-                words.at(1).ok_or(Refusal::BadArgument)?;
-                if core::mem::replace(&mut self.user, true) {
+                let user = words.at(1).ok_or(Refusal::BadArgument)?;
+                if self.user.is_some() {
                     return Err(Refusal::AlreadySetUser);
                 }
+                self.user = Some(user == login.user);
                 say(out, format_args!("OK"));
             }
             "PASSWORD" => {
-                words.at(1).ok_or(Refusal::BadArgument)?;
-                if core::mem::replace(&mut self.password, true) {
+                let password = words.at(1).ok_or(Refusal::BadArgument)?;
+                if self.password.is_some() {
                     return Err(Refusal::AlreadySetPassword);
                 }
+                self.password = Some(password == login.pass);
                 say(out, format_args!("OK"));
             }
             "LOGIN" => {
-                self.authenticated()?;
+                self.authenticated(login)?;
                 words.ups(1)?;
                 if core::mem::replace(&mut self.login, true) {
                     return Err(Refusal::AlreadyLoggedIn);
@@ -307,16 +325,16 @@ impl Session {
                 say(out, format_args!("OK Goodbye"));
             }
             "PRIMARY" | "MASTER" | "FSD" => {
-                self.authenticated()?;
+                self.authenticated(login)?;
                 words.ups(1)?;
                 return Err(Refusal::AccessDenied);
             }
             "SET" => {
-                self.authenticated()?;
+                self.authenticated(login)?;
                 return Err(Refusal::ReadOnly);
             }
             "INSTCMD" => {
-                self.authenticated()?;
+                self.authenticated(login)?;
                 return Err(Refusal::NoCommand);
             }
             "STARTTLS" => return Err(Refusal::NoTls),
@@ -325,12 +343,21 @@ impl Session {
         Ok(())
     }
 
-    fn authenticated(&self) -> Result<(), Refusal> {
-        if !self.user {
+    /// Whether the client gave the right user name and password.
+    fn knows(&self, login: &Login) -> bool {
+        !login.is_needed() || (self.user, self.password) == (Some(true), Some(true))
+    }
+
+    /// As in `upsd`, a wrong login is refused only once it is used.
+    fn authenticated(&self, login: &Login) -> Result<(), Refusal> {
+        if self.user.is_none() {
             return Err(Refusal::UserMissing);
         }
-        if !self.password {
+        if self.password.is_none() {
             return Err(Refusal::PasswordMissing);
+        }
+        if !self.knows(login) {
+            return Err(Refusal::AccessDenied);
         }
         Ok(())
     }
@@ -557,7 +584,7 @@ mod tests {
 
     use super::*;
 
-    const SETTINGS: Settings = Settings {
+    const LEVELS: Levels = Levels {
         enabled: true,
         on_battery: OnBattery::WhenLow,
         warning_percent: 20,
@@ -582,7 +609,7 @@ mod tests {
         Ups {
             battery,
             on_battery,
-            settings: &SETTINGS,
+            levels: &LEVELS,
             serial: "babelbms-1a2b",
         }
     }
@@ -594,14 +621,18 @@ mod tests {
 
     fn ask_about(line: &str, s: &BatteryState, on_battery: bool) -> StdString {
         let u = ups(s, on_battery);
-        let a = Session::new().answer(line.as_bytes(), Some(&u), 1);
+        let a = Session::new().answer(line.as_bytes(), Some(&u), &Login::ANY, 1);
         assert!(!a.close);
         a.text.to_string()
     }
 
     fn log_in(s: &mut Session) {
         for line in ["USERNAME monuser", "PASSWORD \"se cr\\\"et\"", "LOGIN ups"] {
-            assert_eq!(s.answer(line.as_bytes(), None, 0).text, "OK\n", "{line}");
+            assert_eq!(
+                s.answer(line.as_bytes(), None, &Login::ANY, 0).text,
+                "OK\n",
+                "{line}"
+            );
         }
     }
 
@@ -662,7 +693,7 @@ mod tests {
     #[test]
     fn stale_data_is_refused() {
         for line in ["GET VAR ups ups.status", "LIST VAR ups"] {
-            let a = Session::new().answer(line.as_bytes(), None, 0);
+            let a = Session::new().answer(line.as_bytes(), None, &Login::ANY, 0);
             assert_eq!(a.text, "ERR DATA-STALE\n", "{line}");
         }
     }
@@ -676,7 +707,7 @@ mod tests {
                 current_ma,
                 ..pack()
             };
-            let on_battery = power.on_battery(&s, &SETTINGS);
+            let on_battery = power.on_battery(&s, &LEVELS);
             ask_about("GET VAR ups ups.status", &s, on_battery)
         };
         let is = |s: &str| std::format!("VAR ups ups.status \"{s}\"\n");
@@ -693,24 +724,64 @@ mod tests {
     fn log_in_takes_any_name_and_password_but_needs_both() {
         let mut s = Session::new();
         assert_eq!(
-            s.answer(b"LOGIN ups", None, 0).text,
+            s.answer(b"LOGIN ups", None, &Login::ANY, 0).text,
             "ERR USERNAME-REQUIRED\n"
         );
-        s.answer(b"USERNAME a", None, 0);
+        s.answer(b"USERNAME a", None, &Login::ANY, 0);
         assert_eq!(
-            s.answer(b"LOGIN ups", None, 0).text,
+            s.answer(b"LOGIN ups", None, &Login::ANY, 0).text,
             "ERR PASSWORD-REQUIRED\n"
         );
         let mut s = Session::new();
         log_in(&mut s);
         assert!(s.is_logged_in());
         assert_eq!(
-            s.answer(b"LOGIN ups", None, 1).text,
+            s.answer(b"LOGIN ups", None, &Login::ANY, 1).text,
             "ERR ALREADY-LOGGED-IN\n"
         );
-        let a = s.answer(b"LOGOUT", None, 1);
+        let a = s.answer(b"LOGOUT", None, &Login::ANY, 1);
         assert!(a.close);
         assert_eq!(a.text, "OK Goodbye\n");
+    }
+
+    #[test]
+    fn a_login_from_the_settings_guards_the_readings_too() {
+        let login = Login {
+            user: "monuser".try_into().unwrap(),
+            pass: "secret".try_into().unwrap(),
+        };
+        let battery = pack();
+        let u = ups(&battery, false);
+        let last = |lines: &[&str]| {
+            let mut s = Session::new();
+            let answers = lines.iter().map(|l| {
+                let a = s.answer(l.as_bytes(), Some(&u), &login, 0);
+                a.text.to_string()
+            });
+            answers.last().unwrap()
+        };
+        let denied = "ERR ACCESS-DENIED\n";
+        assert_eq!(last(&["LIST UPS"]), denied);
+        assert_eq!(last(&["GET VAR ups ups.status"]), denied);
+        assert_eq!(last(&["LOGIN ups"]), "ERR USERNAME-REQUIRED\n");
+        for wrong in [
+            ["USERNAME monuser", "PASSWORD Secret"],
+            ["USERNAME other", "PASSWORD secret"],
+        ] {
+            assert_eq!(last(&wrong), "OK\n");
+            assert_eq!(last(&[wrong[0], wrong[1], "LOGIN ups"]), denied);
+            assert_eq!(last(&[wrong[0], wrong[1], "LIST VAR ups"]), denied);
+        }
+        let right = ["USERNAME monuser", "PASSWORD secret"];
+        assert_eq!(last(&[right[0], right[1], "LOGIN ups"]), "OK\n");
+        assert!(last(&[right[0], right[1], "LIST UPS"]).contains("UPS ups"));
+        // A connection has one try, as in `upsd`.
+        assert_eq!(
+            last(&["PASSWORD a", "PASSWORD secret"]),
+            "ERR ALREADY-SET-PASSWORD\n"
+        );
+        // What says nothing about the battery stays open.
+        assert!(!last(&["VER"]).starts_with("ERR"));
     }
 
     #[test]
@@ -725,7 +796,11 @@ mod tests {
             ("INSTCMD ups load.off", "ERR CMD-NOT-SUPPORTED\n"),
             ("STARTTLS", "ERR FEATURE-NOT-CONFIGURED\n"),
         ] {
-            assert_eq!(s.answer(line.as_bytes(), None, 1).text, says, "{line}");
+            assert_eq!(
+                s.answer(line.as_bytes(), None, &Login::ANY, 1).text,
+                says,
+                "{line}"
+            );
         }
     }
 
@@ -788,7 +863,7 @@ mod tests {
                     serial: "babelbms-0123456",
                     ..ups(&s, on_battery)
                 };
-                let a = Session::new().answer(b"LIST VAR qnapups", Some(&u), 1);
+                let a = Session::new().answer(b"LIST VAR qnapups", Some(&u), &Login::ANY, 1);
                 assert!(a.text.ends_with("\nEND LIST VAR qnapups\n"), "{}", a.text);
             }
         }
@@ -812,10 +887,15 @@ mod tests {
             for &byte in input {
                 if buffer.push(byte) {
                     let line = buffer.take();
-                    assert!(session.answer(&line, Some(&u), 1).text.ends_with('\n'));
+                    assert!(
+                        session
+                            .answer(&line, Some(&u), &Login::ANY, 1)
+                            .text
+                            .ends_with('\n')
+                    );
                 }
             }
-            session.answer(input, None, 0);
+            session.answer(input, None, &Login::ANY, 0);
         });
     }
 }

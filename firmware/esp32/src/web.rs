@@ -1,21 +1,25 @@
 //! The on-board web UI's HTTP server (picoserve), on the WiFi hotspot and
 //! the home network, one at a time ([`choose_network`]).
 //!
-//! There is no password. Only requests from the board's own page are
-//! answered (`onboard_web::origin`), so other websites open in a browser on
-//! the same network can't reach it.
+//! Only requests from the board's own page are answered
+//! (`onboard_web::origin`), so other websites open in a browser on the same
+//! network can't reach it. On the home network the page can ask for a
+//! password (`onboard_web::login`): every request without a login then gets
+//! the login page. The hotspot has the password of its WiFi instead.
 //!
 //! | Path | What |
 //! |---|---|
 //! | `GET /ws` | WebSocket: the setup console (`bms-console` lines, one per text message) |
 //! | `GET /api/info` | JSON: `{"onboard":true,"version":..,"slot":..,"web":..}`; the app's sign that it runs on the board |
 //! | `POST /api/update` | body: the merged firmware image; written to the other app slot and `web` |
+//! | `POST /login` | body: the password; sets the login cookie |
 //! | `GET /*` | the web app's files from the `web` partition (`onboard_web::bundle`) |
 //!
 //! Unknown paths redirect to the start page. Without a valid bundle in flash the
 //! start page is a small built-in update page (`fallback.html`), so a board
 //! with a damaged or missing web app can still be updated over WiFi.
 
+use core::cell::RefCell;
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use crate::log::{info, warn};
@@ -23,13 +27,15 @@ use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
 use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
+use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_sync::watch::Watch;
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use onboard_web::SECTOR;
 use onboard_web::bundle::{self, ENTRY_LEN, Entry, HEADER_LEN, Header};
+use onboard_web::login::{self, Logins, Outcome};
 use onboard_web::origin::Own;
 use onboard_web::update::{Action, Updater};
 use picoserve::io::{Read, Write};
@@ -41,7 +47,7 @@ use picoserve::response::{
 use picoserve::routing::{
     Layer, Next, PathRouterService, RequestHandlerService, get, post_service,
 };
-use picoserve::{AppBuilder, AppRouter, ResponseSent};
+use picoserve::{AppRouter, AppWithStateBuilder, ResponseSent};
 use static_cell::StaticCell;
 
 use crate::console::{Session, Sink, VERSION};
@@ -55,11 +61,23 @@ const WS_BUFFER: usize = bms_console::MAX_LINE;
 /// The built-in page for a board without a (valid) web app in flash.
 const FALLBACK_HTML: &str = include_str!("fallback.html");
 
+/// Asks for the password on the home network.
+const LOGIN_HTML: &str = include_str!("login.html");
+
 const UNKNOWN: u8 = 0;
 const VALID: u8 = 1;
 const INVALID: u8 = 2;
 /// Whether the `web` partition holds a bundle whose CRC matches.
 static BUNDLE: AtomicU8 = AtomicU8::new(UNKNOWN);
+
+static LOGINS: BlockingMutex<CriticalSectionRawMutex, RefCell<Logins>> =
+    BlockingMutex::new(RefCell::new(Logins::new()));
+
+/// Ends every login, after the password changed. A console that is open
+/// stays open: it may be the one that changed it.
+pub fn log_everyone_out() {
+    LOGINS.lock(|l| l.borrow_mut().forget());
+}
 
 /// One update at a time; its sector buffer lives here, not on a task stack.
 static UPDATE_BUF: Mutex<CriticalSectionRawMutex, [u8; SECTOR]> = Mutex::new([0; SECTOR]);
@@ -126,7 +144,8 @@ async fn web_task(
     let mut tx = [0u8; 1536];
     let mut http = [0u8; 2048];
     loop {
-        let stack = match network.get().await {
+        let on = network.get().await;
+        let stack = match on {
             Network::Home => Some(home),
             Network::Hotspot => hotspot,
             Network::None => None,
@@ -148,7 +167,8 @@ async fn web_task(
         // A phone that left without a word frees its task after a while.
         socket.set_keep_alive(Some(Duration::from_secs(30)));
         socket.set_timeout(Some(Duration::from_secs(45)));
-        let server = picoserve::Server::new(app, &CONFIG, &mut http);
+        let app = app.shared().with_state(on);
+        let server = picoserve::Server::new(&app, &CONFIG, &mut http);
         if let Err(e) = server.serve(socket).await {
             defmt::debug!("web: connection: {}", defmt::Debug2Format(&e));
         }
@@ -173,10 +193,12 @@ async fn restart_task() {
 
 struct App;
 
-impl AppBuilder for App {
-    type PathRouter = impl picoserve::routing::PathRouter;
+impl AppWithStateBuilder for App {
+    /// The network a request came from.
+    type State = Network;
+    type PathRouter = impl picoserve::routing::PathRouter<Network>;
 
-    fn build_app(self) -> picoserve::Router<Self::PathRouter> {
+    fn build_app(self) -> picoserve::Router<Self::PathRouter, Network> {
         picoserve::Router::from_service(Assets)
             .route(
                 "/ws",
@@ -184,26 +206,28 @@ impl AppBuilder for App {
             )
             .route("/api/info", get(info_json))
             .route("/api/update", post_service(Update))
+            .route("/login", post_service(Login))
             .layer(OwnPage)
     }
 }
 
-/// Answers only requests from the board's own page (`onboard_web::origin`).
+/// Answers only requests from the board's own page (`onboard_web::origin`),
+/// and on the home network from those who gave its password.
 struct OwnPage;
 
-impl<P> Layer<(), P> for OwnPage {
-    type NextState = ();
+impl<P> Layer<Network, P> for OwnPage {
+    type NextState = Network;
     type NextPathParameters = P;
 
     async fn call_layer<
         'a,
         R: Read + 'a,
-        N: Next<'a, R, (), P>,
+        N: Next<'a, R, Network, P>,
         W: ResponseWriter<Error = R::Error>,
     >(
         &self,
         next: N,
-        state: &(),
+        state: &Network,
         path_parameters: P,
         request: RequestParts<'_>,
         response_writer: W,
@@ -242,6 +266,18 @@ impl<P> Layer<(), P> for OwnPage {
         if header("Origin").is_some_and(|o| !own.is_origin(o)) {
             let conn = next.into_connection().await?;
             return (StatusCode::FORBIDDEN, "not from this board's page\n")
+                .write_to(conn, response_writer)
+                .await;
+        }
+        let logs_in = request.method() == "POST" && request.path().encoded() == "/login";
+        if *state == Network::Home
+            && !logs_in
+            && !crate::net::page_pass().is_empty()
+            && !header("Cookie").is_some_and(|c| LOGINS.lock(|l| l.borrow().knows(c)))
+        {
+            let conn = next.into_connection().await?;
+            return Response::new(StatusCode::UNAUTHORIZED, Html(LOGIN_HTML))
+                .with_header("Cache-Control", "no-store")
                 .write_to(conn, response_writer)
                 .await;
         }
@@ -445,10 +481,10 @@ impl Content for FlashFile {
 /// Serves the bundle's files; everything else goes to the start page.
 struct Assets;
 
-impl PathRouterService<()> for Assets {
+impl PathRouterService<Network> for Assets {
     async fn call_path_router_service<R: Read, W: ResponseWriter<Error = R::Error>>(
         &self,
-        _state: &(),
+        _state: &Network,
         _params: (),
         path: Path<'_>,
         request: Request<'_, R>,
@@ -492,15 +528,77 @@ impl PathRouterService<()> for Assets {
     }
 }
 
+/// Takes the password for the home network in the request body.
+struct Login;
+
+impl RequestHandlerService<Network> for Login {
+    async fn call_request_handler_service<R: Read, W: ResponseWriter<Error = R::Error>>(
+        &self,
+        _state: &Network,
+        _params: (),
+        mut request: Request<'_, R>,
+        response_writer: W,
+    ) -> Result<ResponseSent, W::Error> {
+        // One byte more than a password has: a longer one is a wrong one.
+        let mut typed = [0u8; login::MAX_PASS + 1];
+        let mut len = 0;
+        {
+            let mut body = request.body_connection.body().reader();
+            while let Some(rest) = typed.get_mut(len..).filter(|r| !r.is_empty()) {
+                match body.read(rest).await? {
+                    0 => break,
+                    n => len += n,
+                }
+            }
+        }
+        let conn = request.body_connection.finalize().await?;
+        let outcome = LOGINS.lock(|l| {
+            l.borrow_mut().log_in(
+                typed.get(..len).unwrap_or_default(),
+                &crate::net::page_pass(),
+                Instant::now().as_millis(),
+                || {
+                    let mut token = [0; 16];
+                    // The radio is on, which makes these numbers truly random.
+                    esp_hal::rng::Rng::new().read(&mut token);
+                    token
+                },
+            )
+        });
+        match outcome {
+            Outcome::LoggedIn(cookie) => {
+                Response::new(StatusCode::OK, "welcome\n")
+                    .with_header("Set-Cookie", cookie.as_str())
+                    .write_to(conn, response_writer)
+                    .await
+            }
+            Outcome::Wrong => {
+                warn!("web: wrong password for the setup page");
+                (StatusCode::FORBIDDEN, "Wrong password.")
+                    .write_to(conn, response_writer)
+                    .await
+            }
+            Outcome::Wait => {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Wait a second, then try again.",
+                )
+                    .write_to(conn, response_writer)
+                    .await
+            }
+        }
+    }
+}
+
 // --- firmware updates ----------------------------------------------------------
 
 /// Takes the merged firmware image in the request body.
 struct Update;
 
-impl RequestHandlerService<()> for Update {
+impl RequestHandlerService<Network> for Update {
     async fn call_request_handler_service<R: Read, W: ResponseWriter<Error = R::Error>>(
         &self,
-        _state: &(),
+        _state: &Network,
         _params: (),
         mut request: Request<'_, R>,
         response_writer: W,

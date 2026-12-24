@@ -69,7 +69,7 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 
 **No computer nearby?** Press the board's **RESET** button three times quickly. It opens a WiFi network called **BabelBMS-xxxx**. Join it with your phone and the same app opens, in any browser. You can rename the network and give it a password in the app. It switches off by itself after 10 minutes with nobody connected.
 
-**On your home WiFi.** Switch on **Home WiFi** in the **Network** tab, choose your network and enter its password. The app is then at `http://babelbms-xxxx.local`, with the same four characters as the hotspot's name. It has no password there: everyone on your network can open it and change settings. Switch off "Show this page on the home network" if you don't want that. The board uses 2.4 GHz WiFi.
+**On your home WiFi.** Switch on **Home WiFi** in the **Network** tab, choose your network and enter its password. The app is then at `http://babelbms-xxxx.local`, with the same four characters as the hotspot's name. Everyone on your network can open it there and change settings, unless you switch on "Ask for a password there" or switch off "Show this page on the home network". The hotspot and USB never ask for that password, so you can replace a forgotten one. The board uses 2.4 GHz WiFi.
 
 ## Home Assistant
 
@@ -93,9 +93,9 @@ The warning level (default 20 %) and the shutdown level (default 5 %) are set th
 
 Both need the board on your home WiFi. Switch them on in the **Network** tab of the setup app, below the WiFi settings.
 
-**MQTT.** Enter your broker's address, and a user name and password if it wants them. In Home Assistant (2024.11 or newer), set up its MQTT integration first; the battery then shows up as a device with charge, voltage, current, power, temperatures and more. Other programs read the same values as JSON from the topic `babelbms-xxxx/state`, every 10 seconds. The connection isn't encrypted, so use a broker on your own network.
+**MQTT.** Enter your broker's address, and a user name and password if it wants them. In Home Assistant (2024.11 or newer), set up its MQTT integration first; the battery then shows up as a device with charge, voltage, current, power, temperatures and more. Other programs read the same values as JSON from the topic `babelbms-xxxx/state`, every 10 seconds. You can change the first part of the topic and the seconds, leave Home Assistant out, and let the broker keep the last reading for programs that connect later. The connection isn't encrypted, so use a broker on your own network.
 
-**Network UPS.** Switch it on, then add a network UPS (or "NUT server") on the device that should shut down in time, with the board's network address. If it asks, the UPS is called `ups`, the port is 3493, and any user name and password work. As for the computer above, you choose when the devices see a power cut and at which level they shut down. Two devices can stay connected at the same time.
+**Network UPS.** Switch it on, then add a network UPS (or "NUT server") on the device that should shut down in time, with the board's network address. If it asks, the UPS is called `ups`, the port is 3493, and any user name and password work. You can set one, and then no device reads the battery without it. As for the computer above, you choose when the devices see a power cut and at which level they shut down. Two devices can stay connected at the same time.
 
 Nobody has tried either with a real board yet. Test the shutdown before you rely on it.
 

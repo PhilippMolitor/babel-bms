@@ -6,7 +6,7 @@
 
 use core::cell::RefCell;
 
-use bms_console::{HidSettings, HidUpdate, NutStatus, Reply};
+use bms_console::{NutSettings, NutStatus, NutUpdate, Reply};
 use embassy_futures::join::join_array;
 use embassy_futures::select::{Either, select};
 use embassy_net::Stack;
@@ -31,7 +31,7 @@ const IDLE: Duration = Duration::from_secs(IDLE_SECS);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Shared {
-    settings: HidSettings,
+    settings: NutSettings,
     power: Power,
     clients: u8,
     /// Clients logged in, to be told when to shut down.
@@ -39,14 +39,14 @@ struct Shared {
 }
 
 static SHARED: Mutex<CriticalSectionRawMutex, RefCell<Shared>> = Mutex::new(RefCell::new(Shared {
-    settings: HidSettings::DEFAULT,
+    settings: NutSettings::DEFAULT,
     power: Power::new(),
     clients: 0,
     logins: 0,
 }));
 /// The answer being sent. One for all clients, to save RAM.
 static ANSWER: AsyncMutex<CriticalSectionRawMutex, Answer> = AsyncMutex::new(Answer::EMPTY);
-static UPDATES: Channel<CriticalSectionRawMutex, HidUpdate, 2> = Channel::new();
+static UPDATES: Channel<CriticalSectionRawMutex, NutUpdate, 2> = Channel::new();
 
 fn shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
     SHARED.lock(|s| f(&mut s.borrow_mut()))
@@ -54,14 +54,16 @@ fn shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
 
 fn status() -> NutStatus {
     shared(|s| NutStatus {
-        settings: s.settings,
+        levels: s.settings.levels,
+        user: s.settings.login.user.clone(),
+        secured: s.settings.login.is_needed(),
         reachable: net::address().is_some(),
         clients: s.clients,
     })
 }
 
 /// A `NUT` command from the setup app; `Err` when the queue is full.
-pub fn command(update: HidUpdate) -> Result<(), ()> {
+pub fn command(update: NutUpdate) -> Result<(), ()> {
     if update.is_empty() {
         console::reply(Reply::Nut(status()));
         return Ok(());
@@ -77,7 +79,7 @@ pub async fn nut_task(mut home: Home) -> ! {
     }
     loop {
         let serving = async {
-            if !shared(|s| s.settings.enabled) {
+            if !shared(|s| s.settings.levels.enabled) {
                 core::future::pending::<()>().await;
             }
             let ip = home.joined().await;
@@ -95,12 +97,10 @@ pub async fn nut_task(mut home: Home) -> ! {
     }
 }
 
-async fn change(update: &HidUpdate) {
-    let now = shared(|s| s.settings);
-    let Some(next) = update.apply(now) else {
-        return console::reply(Reply::error(
-            "the shutdown level must be below the warning level",
-        ));
+async fn change(update: &NutUpdate) {
+    let next = match update.apply(&shared(|s| s.settings.clone())) {
+        Ok(next) => next,
+        Err(why) => return console::reply(Reply::error(why)),
     };
     let saved = match STORAGE.lock().await.as_mut() {
         Some(st) => st.save_nut(&next),
@@ -174,15 +174,15 @@ fn answer(session: &mut Session, line: &[u8]) -> Answer {
     shared(|s| {
         let on_battery = battery
             .as_ref()
-            .is_some_and(|b| s.power.on_battery(b, &s.settings));
+            .is_some_and(|b| s.power.on_battery(b, &s.settings.levels));
         let ups = battery.as_ref().map(|battery| Ups {
             battery,
             on_battery,
-            settings: &s.settings,
+            levels: &s.settings.levels,
             serial: &serial,
         });
         let before = session.is_logged_in();
-        let a = session.answer(line, ups.as_ref(), s.logins.into());
+        let a = session.answer(line, ups.as_ref(), &s.settings.login, s.logins.into());
         if session.is_logged_in() && !before {
             s.logins = s.logins.saturating_add(1);
         }
