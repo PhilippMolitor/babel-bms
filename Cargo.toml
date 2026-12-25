@@ -32,6 +32,7 @@ hid-power = { path = "crates/hid-power" }
 mqtt-out = { path = "crates/mqtt-out" }
 nut-server = { path = "crates/nut-server" }
 onboard-web = { path = "crates/onboard-web" }
+settings-store = { path = "crates/settings-store" }
 status-light = { path = "crates/status-light" }
 
 # BTHome encrypts with AES-CCM.
@@ -39,6 +40,12 @@ aes = { version = "0.9", default-features = false }
 ccm = { version = "0.6", default-features = false }
 defmt = "1.0"
 heapless = "0.9"
+
+# Settings in flash (crates/settings-store).
+embassy-futures = "0.1"
+embedded-storage = "0.3"
+embedded-storage-async = "0.4"
+sequential-storage = "8.0"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
@@ -52,3 +59,10 @@ unwrap_used = "warn"
 [workspace.lints.rust]
 missing_debug_implementations = "warn"
 unsafe_code = "forbid"
+
+# The tests of settings-store cut the power at hundreds of steps of a save, which is slow unoptimized.
+[profile.dev.package.sequential-storage]
+opt-level = 2
+
+[profile.dev.package.settings-store]
+opt-level = 2

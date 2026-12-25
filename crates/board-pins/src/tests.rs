@@ -239,7 +239,6 @@ fn refuses_erased_damaged_and_half_records() {
         let mut b = good;
         b[i] ^= 1;
         assert_eq!(Pins::from_bytes(&b), None, "byte {i}");
-        assert_eq!(Pins::is_record(&b), i >= 3, "byte {i}");
     }
     // CAN with a TX but no RX, checksum right.
     let mut b = good;
@@ -393,7 +392,7 @@ fn garbage_never_panics() {
         for (to, &from) in record.iter_mut().zip(input) {
             *to = from;
         }
-        let _ = (Pins::is_record(&record), Pins::from_bytes(&record));
+        let _ = Pins::from_bytes(&record);
         // Then with a checksum that holds, whatever the rest says.
         if let Some((sum, body)) = record.split_last_mut() {
             *sum = checksum(body);

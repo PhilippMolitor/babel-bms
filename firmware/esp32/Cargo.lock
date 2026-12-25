@@ -124,6 +124,7 @@ dependencies = [
  "nut-server",
  "onboard-web",
  "picoserve",
+ "settings-store",
  "static_cell",
  "status-light",
  "trouble-host",
@@ -239,6 +240,7 @@ dependencies = [
  "mqtt-out",
  "nut-server",
  "onboard-web",
+ "settings-store",
 ]
 
 [[package]]
@@ -2532,6 +2534,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55388e0a808bf1b1ed832c27687e988a8337aa67266634e7d762ecdebd2ce668"
 
 [[package]]
+name = "sequential-storage"
+version = "8.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1550e4d0c7a6a54e2d7884309dc6bfe206d2d8884cb5498177fd936cb233616d"
+dependencies = [
+ "embedded-storage-async",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2584,6 +2595,17 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
+]
+
+[[package]]
+name = "settings-store"
+version = "0.1.0"
+dependencies = [
+ "defmt 1.2.0",
+ "embassy-futures",
+ "embedded-storage",
+ "embedded-storage-async",
+ "sequential-storage",
 ]
 
 [[package]]

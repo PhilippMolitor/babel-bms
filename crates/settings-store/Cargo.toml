@@ -1,0 +1,25 @@
+[package]
+name = "settings-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std settings in flash that survive a power cut during a save, and the list of settings that were lost"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+defmt = ["dep:defmt"]
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+embassy-futures.workspace = true
+embedded-storage.workspace = true
+embedded-storage-async.workspace = true
+sequential-storage.workspace = true
+
+[dev-dependencies]
+checked-bytes = { workspace = true, features = ["garbage"] }
+
+[lints]
+workspace = true
