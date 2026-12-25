@@ -274,6 +274,15 @@ pub(crate) fn dragged(b: &Block, grow: bool, dx: i32, dy: i32, (cols, rows): (u8
     b
 }
 
+/// How much larger than life the picture is drawn: as large as the page
+/// allows; small displays not absurdly so.
+fn zoom(w: u16, h: u16) -> f64 {
+    (860.0 / f64::from(w)).min(420.0 / f64::from(h)).min(5.0)
+}
+
+/// The tallest picture that stays in view while the page scrolls.
+const PINNED_PX: f64 = 320.0;
+
 /// A drag in progress.
 #[derive(Debug, Clone)]
 struct Drag {
@@ -400,15 +409,6 @@ impl Picked {
         if let Some((_, (w, h))) = self.screen.panel_untracked() {
             self.set(|b| *b = dragged(b, grow, dx, dy, grid(w, h)));
         }
-    }
-
-    /// Whether the block can go there, or be that large.
-    fn can_nudge(self, grow: bool, dx: i32, dy: i32) -> bool {
-        let Some((w, h)) = self.screen.size() else {
-            return false;
-        };
-        self.get(|b| dragged(b, grow, dx, dy, grid(w, h)) != *b)
-            .unwrap_or(false)
     }
 
     fn duplicate(self) {
@@ -558,41 +558,6 @@ fn icon_button(
             disabled=move || disabled.get() on:click=move |_| run()>{icon(name)}</button>
     }
     .into_any()
-}
-
-/// Moving and sizing the picked block without dragging it.
-#[component]
-fn BlockTools(picked: Picked) -> impl IntoView {
-    let nudge = move |name, label, grow, dx, dy| {
-        let stuck = Signal::derive(move || !picked.can_nudge(grow, dx, dy));
-        icon_button(name, label, stuck, move || picked.nudge(grow, dx, dy))
-    };
-    let size = move |get: fn(&Block) -> u8| {
-        view! { <output class="num">{move || picked.get(get).map_or("–".into(), |v| v.to_string())}</output> }
-    };
-    view! {
-        <div class="osd-place" role="group" aria-label="Place on the grid">
-            <div class="osd-tools">
-                <span class="osd-caption">"Move"</span>
-                {nudge("left", "Move left", false, -1, 0)}
-                {nudge("up", "Move up", false, 0, -1)}
-                {nudge("down", "Move down", false, 0, 1)}
-                {nudge("right", "Move right", false, 1, 0)}
-            </div>
-            <div class="osd-tools">
-                <span class="osd-caption">"Width"</span>
-                {nudge("minus", "Narrower", true, -1, 0)}
-                {size(|b| b.w)}
-                {nudge("plus", "Wider", true, 1, 0)}
-            </div>
-            <div class="osd-tools">
-                <span class="osd-caption">"Height"</span>
-                {nudge("minus", "Shorter", true, 0, -1)}
-                {size(|b| b.h)}
-                {nudge("plus", "Taller", true, 0, 1)}
-            </div>
-        </div>
-    }
 }
 
 #[component]
@@ -748,9 +713,8 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
     let size = Memo::new(move |_| screen.size().unwrap_or((1, 1)));
     let frame_style = move || {
         let (w, h) = size.get();
+        let zoom = zoom(w, h);
         let (w, h) = (f64::from(w), f64::from(h));
-        // As large as the page allows; small displays not absurdly so.
-        let zoom = (860.0 / w).min(420.0 / h).min(5.0);
         format!(
             "width:{:.0}px;aspect-ratio:{w}/{h};--cell-x:{:.4}%;--cell-y:{:.4}%",
             w * zoom,
@@ -759,6 +723,12 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
         )
     };
     let round = move || screen.panel().is_some_and(|p| p.round);
+    // A low picture stays in view above the settings that change it; a
+    // tall one would leave them no room.
+    let pinned = move || {
+        let (w, h) = size.get();
+        f64::from(h) * zoom(w, h) <= PINNED_PX
+    };
     let place = move |at: usize| {
         let (w, h) = size.get();
         screen.layout.with(|l| {
@@ -779,7 +749,7 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
     };
 
     view! {
-        <div class="osd-stage" on:pointerdown=move |_| picked.at.set(None)>
+        <div class="osd-stage" class:pinned=pinned on:pointerdown=move |_| picked.at.set(None)>
         <div class="osd" style=frame_style>
             <canvas
                 node_ref=canvas
@@ -820,10 +790,22 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
     }
 }
 
+/// A named group of a block's settings: a tile among the others.
+fn part(name: &'static str, body: impl IntoView + 'static) -> AnyView {
+    view! {
+        <section class="osd-part" aria-label=name>
+            <h4>{name}</h4>
+            <div class="osd-part-body">{body}</div>
+        </section>
+    }
+    .into_any()
+}
+
 /// The settings of the block picked.
 #[component]
 fn Inspector(picked: Picked) -> impl IntoView {
     // Only these change which fields there are; the rest keep their focus.
+    let kind = Memo::new(move |_| picked.get(|b| b.kind));
     let shape = Memo::new(move |_| {
         picked.get(|b| (b.kind, scale_metric(b), b.stops.len(), b.range.is_some()))
     });
@@ -857,32 +839,161 @@ fn Inspector(picked: Picked) -> impl IntoView {
                     <p class="hint">"Pick a block in the picture or in the list to change it. Drag it to move it, or its corner to resize it."</p>
                 }
             >
-                <BlockTools picked=picked />
+                <div class="osd-parts">
+                    <section class="osd-part wide" aria-label="Shows">
+                        <h4>"Shows"</h4>
+                        <div class="osd-part-body">
+                            {kinds(picked)}
+                            <div class="osd-row">
+                                {move || kind.get().map(|kind| content(picked, kind))}
+                                {move || if color.get() {
+                                    chip(picked, "Card", "A lighter panel behind the block", |b| b.card, |b, v| b.card = v)
+                                } else {
+                                    chip(picked, "Frame", "A line around the block", |b| b.card, |b, v| b.card = v)
+                                }}
+                            </div>
+                        </div>
+                    </section>
+                    {move || shape.get().map(|(kind, metric, stops, ranged)| {
+                        fields(picked, kind, metric, stops, ranged, color.get())
+                    })}
+                </div>
             </Show>
-            {move || shape.get().map(|(kind, metric, stops, ranged)| {
-                fields(picked, kind, metric, stops, ranged, color.get())
-            })}
         </div>
     }
 }
 
-/// A number field. `set` gets the text and says whether it makes sense.
-fn number(
+/// What kind of block it is, each with its icon.
+fn kinds(picked: Picked) -> impl IntoView {
+    view! {
+        <div class="segmented" role="group" aria-label="Type">
+            {Kind::ALL.map(|k| view! {
+                <button
+                    class="segment"
+                    type="button"
+                    aria-pressed=move || (picked.get(|b| b.kind) == Some(k)).to_string()
+                    on:click=move |_| picked.set(|b| if b.kind != k {
+                        b.kind = k;
+                        b.style = 0;
+                        // They may not be in the new scale's units.
+                        b.range = None;
+                        b.stops.clear();
+                    })
+                >{icon(kind_icon(k))}{kind_label(k)}</button>
+            }).collect_view()}
+        </div>
+    }
+}
+
+/// The values a block can show, as the list groups them.
+const METRIC_GROUPS: [(&str, &[Metric]); 4] = [
+    (
+        "Pack",
+        &[
+            Metric::Soc,
+            Metric::Voltage,
+            Metric::Current,
+            Metric::Power,
+            Metric::Remaining,
+            Metric::Energy,
+            Metric::Capacity,
+            Metric::TimeLeft,
+        ],
+    ),
+    (
+        "Cells",
+        &[
+            Metric::CellMin,
+            Metric::CellMax,
+            Metric::CellAvg,
+            Metric::CellSpread,
+        ],
+    ),
+    ("Temperature", &[Metric::TempMax, Metric::TempMin]),
+    ("Wear", &[Metric::Health, Metric::Cycles]),
+];
+
+/// What a block of this kind shows: its value and its look. Kinds that
+/// show one thing in one way have nothing to choose.
+fn content(picked: Picked, kind: Kind) -> Vec<AnyView> {
+    let mut main = Vec::new();
+    if kind.has_metric() {
+        main.push(
+            view! {
+                <label class="osd-inline">
+                    <span>"Value"</span>
+                    <select on:change=move |ev| {
+                        if let Some(m) = Metric::parse(&event_target_value(&ev)) {
+                            picked.set(|b| if b.metric != m {
+                                b.metric = m;
+                                b.range = None;
+                                b.stops.clear();
+                            });
+                        }
+                    }>
+                        {METRIC_GROUPS.map(|(group, metrics)| view! {
+                            <optgroup label=group>
+                                {metrics.iter().map(|&m| view! {
+                                    <option value=m.as_str() selected=move || picked.get(|b| b.metric) == Some(m)>{metric_label(m)}</option>
+                                }).collect_view()}
+                            </optgroup>
+                        }).collect_view()}
+                    </select>
+                </label>
+            }
+            .into_any(),
+        );
+    }
+    if kind.styles().len() > 1 {
+        let looks = (0u8..).zip(kind.styles());
+        main.push(segments(
+            picked,
+            "Look",
+            looks.map(|(i, s)| (i, style_label(kind, s))).collect(),
+            |b| b.style,
+            |b, s| {
+                let before = scale_metric(b);
+                b.style = s;
+                if scale_metric(b) != before {
+                    b.range = None;
+                    b.stops.clear();
+                }
+            },
+        ));
+    }
+    if kind == Kind::Graph {
+        main.push(choice(
+            picked,
+            "Time span",
+            WINDOWS.map(|(s, name)| (s, name.into())).to_vec(),
+            |b| {
+                let near = WINDOWS.iter().map(|(s, _)| *s);
+                near.min_by_key(|s| s.abs_diff(b.window)).unwrap_or(600)
+            },
+            |b, s| b.window = s,
+        ));
+    }
+    main
+}
+
+/// A number to type, with its unit after it. `set` gets the text and says
+/// whether it makes sense.
+fn number_input(
     picked: Picked,
-    label: impl Into<String>,
-    hint: &'static str,
+    label: &'static str,
     step: &'static str,
+    unit: &'static str,
     get: impl Fn(&Block) -> String + Copy + Send + Sync + 'static,
     set: impl Fn(&mut Block, &str) -> bool + Copy + 'static,
-) -> AnyView {
+) -> impl IntoView {
     view! {
-        <label class="field">
-            <span>{label.into()}</span>
+        <span class="osd-number">
             <input
                 type="number"
                 class="num"
                 step=step
                 placeholder="auto"
+                aria-label=label
                 prop:value=move || picked.get(get).unwrap_or_default()
                 on:change=move |ev| {
                     let text = event_target_value(&ev);
@@ -893,7 +1004,25 @@ fn number(
                     }
                 }
             />
-            {(!hint.is_empty()).then(|| view! { <small>{hint}</small> })}
+            {(!unit.is_empty()).then_some(unit)}
+        </span>
+    }
+}
+
+/// A number field after its name; `hint` shows on hover.
+fn number(
+    picked: Picked,
+    label: &'static str,
+    hint: &'static str,
+    step: &'static str,
+    unit: &'static str,
+    get: impl Fn(&Block) -> String + Copy + Send + Sync + 'static,
+    set: impl Fn(&mut Block, &str) -> bool + Copy + 'static,
+) -> AnyView {
+    view! {
+        <label class="osd-inline" title=hint>
+            <span>{label}</span>
+            {number_input(picked, label, step, unit, get, set)}
         </label>
     }
     .into_any()
@@ -909,7 +1038,7 @@ fn choice<T: PartialEq + Copy + Send + Sync + 'static>(
 ) -> AnyView {
     let values: Vec<T> = options.iter().map(|(v, _)| *v).collect();
     view! {
-        <label class="field">
+        <label class="osd-inline">
             <span>{label}</span>
             <select on:change=move |ev| {
                 let at = event_target_value(&ev).parse::<usize>().ok();
@@ -926,22 +1055,49 @@ fn choice<T: PartialEq + Copy + Send + Sync + 'static>(
     .into_any()
 }
 
-fn switch(
+/// A few choices side by side, all of them in view.
+fn segments<T: PartialEq + Copy + Send + Sync + 'static>(
     picked: Picked,
     label: &'static str,
+    options: Vec<(T, String)>,
+    get: impl Fn(&Block) -> T + Copy + Send + Sync + 'static,
+    set: impl Fn(&mut Block, T) + Copy + 'static,
+) -> AnyView {
+    view! {
+        <div class="osd-inline">
+            <span>{label}</span>
+            <div class="segmented" role="group" aria-label=label>
+                {options.into_iter().map(|(v, name)| view! {
+                    <button
+                        class="segment"
+                        type="button"
+                        aria-pressed=move || (picked.get(get) == Some(v)).to_string()
+                        on:click=move |_| picked.set(|b| set(b, v))
+                    >{name}</button>
+                }).collect_view()}
+            </div>
+        </div>
+    }
+    .into_any()
+}
+
+/// Something a block has or hasn't: a button that stays pressed. `hint`
+/// shows on hover.
+fn chip(
+    picked: Picked,
+    label: &'static str,
+    hint: &'static str,
     get: impl Fn(&Block) -> bool + Copy + Send + Sync + 'static,
     set: impl Fn(&mut Block, bool) + Copy + 'static,
 ) -> AnyView {
     view! {
-        <label class="osd-switch">
-            <input
-                type="checkbox"
-                class="switch"
-                prop:checked=move || picked.get(get).unwrap_or_default()
-                on:change=move |ev| { let on = event_target_checked(&ev); picked.set(|b| set(b, on)) }
-            />
-            {label}
-        </label>
+        <button
+            type="button"
+            class="osd-chip"
+            title=hint
+            aria-pressed=move || picked.get(get).unwrap_or_default().to_string()
+            on:click=move |_| picked.set(|b| { let on = !get(b); set(b, on) })
+        >{icon("check")}{label}</button>
     }
     .into_any()
 }
@@ -951,13 +1107,8 @@ fn hex(c: Rgb) -> String {
     format!("#{c}")
 }
 
-/// A color role, or a color of one's own.
-fn ink_field(
-    label: impl Into<String>,
-    get: impl Fn() -> Option<Ink> + Copy + Send + Sync + 'static,
-    set: impl Fn(Ink) + Copy + 'static,
-) -> AnyView {
-    let name = |i: Ink| match i {
+fn ink_name(i: Ink) -> &'static str {
+    match i {
         Ink::Text => "Text",
         Ink::Dim => "Quiet",
         Ink::Accent => "Accent",
@@ -965,39 +1116,65 @@ fn ink_field(
         Ink::Warn => "Amber",
         Ink::Bad => "Red",
         Ink::Custom(_) => "Custom",
+    }
+}
+
+/// The display's colors to pick from, as they look on its background, and
+/// a color of one's own.
+fn swatches(
+    screen: Screen,
+    label: &'static str,
+    get: impl Fn() -> Option<Ink> + Copy + Send + Sync + 'static,
+    set: impl Fn(Ink) + Copy + 'static,
+) -> impl IntoView {
+    let palette = move || {
+        let theme = screen.layout.with(|l| l.as_ref().map(|l| l.theme));
+        theme.unwrap_or_default().palette()
     };
     let custom = move || match get() {
         Some(Ink::Custom(c)) => Some(c),
         _ => None,
     };
+    let shown = move || get().map(|i| palette().ink(i));
     view! {
-        <div class="field">
-            <span>{label.into()}</span>
-            <div class="osd-ink">
-                <select aria-label="Color" on:change=move |ev| {
-                    let v = event_target_value(&ev);
-                    set(Ink::parse(&v).unwrap_or(Ink::Custom(Theme::ACCENT)));
-                }>
-                    {Ink::ROLES.map(|r| view! {
-                        <option value=r.to_string() selected=move || get() == Some(r)>{name(r)}</option>
-                    }).collect_view()}
-                    <option value="custom" selected=move || custom().is_some()>"Custom"</option>
-                </select>
-                <input
-                    type="color"
-                    aria-label="Custom color"
-                    hidden=move || custom().is_none()
-                    prop:value=move || custom().map(hex).unwrap_or_default()
-                    on:change=move |ev| {
-                        if let Some(c) = Rgb::parse(event_target_value(&ev).trim_start_matches('#')) {
+        <div class="osd-swatches" role="group" aria-label=label
+                style=move || format!("--ground:{};--ring:{}", hex(palette().ground), hex(palette().text))>
+                {Ink::ROLES.map(|r| view! {
+                    <button
+                        type="button"
+                        class="osd-swatch"
+                        title=ink_name(r)
+                        aria-label=ink_name(r)
+                        aria-pressed=move || (get() == Some(r)).to_string()
+                        style=move || format!("--c:{}", hex(palette().ink(r)))
+                        on:click=move |_| set(r)
+                    ></button>
+                }).collect_view()}
+                <label
+                    class="osd-swatch osd-own"
+                    title="Custom color"
+                    class:on=move || custom().is_some()
+                    style=move || custom().map(|c| format!("--c:{}", hex(c)))
+                >
+                    {icon("plus")}
+                    <input
+                        type="color"
+                        aria-label="Custom color"
+                        prop:value=move || shown().map(hex).unwrap_or_default()
+                        // Starts from the color it has, and counts as picked
+                        // even when the first one offered is kept.
+                        on:click=move |_| if custom().is_none() && let Some(c) = shown() {
                             set(Ink::Custom(c));
                         }
-                    }
-                />
-            </div>
+                        on:change=move |ev| {
+                            if let Some(c) = Rgb::parse(event_target_value(&ev).trim_start_matches('#')) {
+                                set(Ink::Custom(c));
+                            }
+                        }
+                    />
+                </label>
         </div>
     }
-    .into_any()
 }
 
 /// Puts the stops in order; two at the same value make no sense.
@@ -1018,6 +1195,44 @@ fn next_stop(b: &Block) -> Stop {
             _ => Ink::Bad,
         },
     }
+}
+
+/// The values a block's colors are drawn over: its scale, widened to hold
+/// every step.
+fn ramp_range(b: &Block) -> (i32, i32) {
+    let (lo, hi) = b.range.unwrap_or_else(|| scale_metric(b).range());
+    let lo = if b.absolute && b.range.is_none() {
+        lo.max(0)
+    } else {
+        lo
+    };
+    let stops = b.stops.iter().map(|s| s.from);
+    (
+        stops.clone().fold(lo, i32::min),
+        stops.fold(hi, i32::max).max(lo.saturating_add(1)),
+    )
+}
+
+/// A block's colors from the lowest value to the highest, as a CSS
+/// gradient: what `View::color_of` gives, left to right.
+fn ramp(b: &Block, color: impl Fn(Ink) -> Rgb) -> String {
+    let (lo, hi) = ramp_range(b);
+    let at = |v: i32| {
+        let span = f64::from(hi) - f64::from(lo);
+        ((f64::from(v) - f64::from(lo)) * 100.0 / span).clamp(0.0, 100.0)
+    };
+    let mut parts = vec![format!("{} 0%", hex(color(b.ink)))];
+    let mut before = b.ink;
+    for (i, s) in b.stops.iter().enumerate() {
+        // The color changes at once, unless it blends from the step before.
+        if !(b.blend && i > 0) {
+            parts.push(format!("{} {:.1}%", hex(color(before)), at(s.from)));
+        }
+        parts.push(format!("{} {:.1}%", hex(color(s.ink)), at(s.from)));
+        before = s.ink;
+    }
+    parts.push(format!("{} 100%", hex(color(before))));
+    format!("linear-gradient(to right, {})", parts.join(", "))
 }
 
 /// How far back a graph can reach.
@@ -1049,7 +1264,7 @@ fn style_label(kind: Kind, style: &str) -> String {
     .into()
 }
 
-/// The fields for a kind of block.
+/// The groups of a block's settings that depend on what it shows.
 fn fields(
     picked: Picked,
     kind: Kind,
@@ -1059,107 +1274,38 @@ fn fields(
     color: bool,
 ) -> AnyView {
     let shows_number = !matches!(kind, Kind::Status | Kind::Text);
-    // The number on a cells block is their spread, whatever its bars show.
-    let usual = match kind {
-        Kind::Cells => Metric::CellSpread,
-        _ => metric,
-    };
     // Up and down from the middle: the scale has one end to set.
     let delta = kind == Kind::Cells && metric == Metric::CellSpread;
     let unit = metric.unit(false);
-    let with_unit = move |s: &str| {
-        if unit.is_empty() {
-            s.to_string()
-        } else {
-            format!("{s} ({unit})")
-        }
-    };
-    let mut main = vec![choice(
-        picked,
-        "Shows as",
-        Kind::ALL.map(|k| (k, kind_label(k).into())).to_vec(),
-        |b| b.kind,
-        |b, k| {
-            b.kind = k;
-            b.style = 0;
-            // They may not be in the new scale's units.
-            b.range = None;
-            b.stops.clear();
-        },
-    )];
-    if kind.has_metric() {
-        main.push(choice(
-            picked,
-            "Value",
-            Metric::ALL.map(|m| (m, metric_label(m).into())).to_vec(),
-            |b| b.metric,
-            |b, m| {
-                b.metric = m;
-                b.range = None;
-                b.stops.clear();
-            },
-        ));
-    }
-    if kind.styles().len() > 1 {
-        let looks = (0u8..).zip(kind.styles());
-        main.push(choice(
-            picked,
-            "Look",
-            looks.map(|(i, s)| (i, style_label(kind, s))).collect(),
-            |b| b.style,
-            |b, s| {
-                let before = scale_metric(b);
-                b.style = s;
-                if scale_metric(b) != before {
-                    b.range = None;
-                    b.stops.clear();
-                }
-            },
-        ));
-    }
-    if kind == Kind::Graph {
-        main.push(choice(
-            picked,
-            "Time span",
-            WINDOWS.map(|(s, name)| (s, name.into())).to_vec(),
-            |b| {
-                let near = WINDOWS.iter().map(|(s, _)| *s);
-                near.min_by_key(|s| s.abs_diff(b.window)).unwrap_or(600)
-            },
-            |b, s| b.window = s,
-        ));
-    }
-    if kind != Kind::Status {
-        main.push(
-            view! {
-                <label class="field">
-                    <span>{if kind == Kind::Text { "Text" } else { "Label" }}</span>
-                    <input
-                        type="text"
-                        maxlength=MAX_TEXT.to_string()
-                        placeholder=move || picked.get(|b| b.title().to_string()).unwrap_or_default()
-                        prop:value=move || picked.get(|b| b.text.to_string()).unwrap_or_default()
-                        on:change=move |ev| {
-                            let text = event_target_value(&ev);
-                            picked.set(|b| {
-                                b.text.clear();
-                                for c in text.trim().chars().filter(|c| !c.is_control()) {
-                                    if b.text.push(c).is_err() {
-                                        break;
-                                    }
-                                }
-                            });
+    let mut parts = Vec::new();
+
+    let text = move |label: &'static str| {
+        view! {
+            <input
+                type="text"
+                aria-label=label
+                maxlength=MAX_TEXT.to_string()
+                placeholder=move || picked.get(|b| b.title().to_string()).unwrap_or_default()
+                prop:value=move || picked.get(|b| b.text.to_string()).unwrap_or_default()
+                on:change=move |ev| {
+                    let text = event_target_value(&ev);
+                    picked.set(|b| {
+                        b.text.clear();
+                        for c in text.trim().chars().filter(|c| !c.is_control()) {
+                            if b.text.push(c).is_err() {
+                                break;
+                            }
                         }
-                    />
-                </label>
-            }
-            .into_any(),
-        );
-    }
-    if matches!(kind, Kind::Value | Kind::Text) {
-        main.push(choice(
+                    });
+                }
+            />
+        }
+        .into_any()
+    };
+    let align = move || {
+        segments(
             picked,
-            "Alignment",
+            "Align",
             vec![
                 (Align::Left, "Left".into()),
                 (Align::Center, "Center".into()),
@@ -1167,14 +1313,15 @@ fn fields(
             ],
             |b| b.align,
             |b, a| b.align = a,
-        ));
-    }
-    if kind != Kind::Status {
-        main.push(number(
+        )
+    };
+    let height = move || {
+        number(
             picked,
-            "Text height (pixels)",
+            "Height",
             "Empty fits it to the block",
             "1",
+            "px",
             |b| match b.size {
                 0 => String::new(),
                 size => size.to_string(),
@@ -1183,37 +1330,135 @@ fn fields(
                 b.size = s.parse().unwrap_or(0);
                 true
             },
+        )
+    };
+    let bold = move || chip(picked, "Bold", "", |b| b.bold, |b, v| b.bold = v);
+
+    if kind == Kind::Text {
+        parts.push(part("Text", vec![text("Text"), align(), height(), bold()]));
+    } else if shows_number {
+        parts.push(part(
+            "Label",
+            vec![
+                chip(picked, "Show", "", |b| b.label, |b, v| b.label = v),
+                text("Label"),
+            ],
         ));
-    }
-    if shows_number {
-        let mut decimals = vec![(None, format!("Usual ({})", usual.decimals()))];
+        let mut main = Vec::new();
+        if kind != Kind::Value {
+            main.push(chip(picked, "Show", "", |b| b.value, |b, v| b.value = v));
+        }
+        main.push(chip(picked, "Unit", "", |b| b.unit, |b, v| b.unit = v));
+        if metric.signed() && kind.has_metric() {
+            main.push(chip(
+                picked,
+                "No sign",
+                "Shows the value without its sign",
+                |b| b.absolute,
+                |b, v| b.absolute = v,
+            ));
+        }
+        main.push(bold());
+        let mut decimals = vec![(None, "Auto".into())];
         decimals.extend((0..=3).map(|n| (Some(n), n.to_string())));
-        main.push(choice(
+        main.push(segments(
             picked,
             "Decimals",
             decimals,
             |b| b.decimals,
             |b, d| b.decimals = d,
         ));
-        main.push(number(
-            picked,
-            "Smoothing (seconds)",
-            "0 shows every reading as it is",
-            "0.1",
-            |b| format!("{}", f64::from(b.smooth) / 10.0),
-            |b, s| {
-                let v = s.parse::<f64>().unwrap_or(0.0);
-                b.smooth = (v * 10.0).round().clamp(0.0, 255.0) as u8;
-                true
-            },
-        ));
+        if kind == Kind::Value {
+            main.push(align());
+        }
+        main.push(height());
+        parts.push(part("Number", main));
     }
+
+    if kind.has_range() {
+        let auto = match kind {
+            Kind::Graph | Kind::Cells => "Follows the values",
+            _ => "Usual for this value",
+        };
+        let mut main = vec![segments(
+            picked,
+            "Range",
+            vec![(false, auto.into()), (true, "Fixed".into())],
+            |b| b.range.is_some(),
+            move |b, fixed| {
+                if b.range.is_some() != fixed {
+                    b.range = fixed.then(|| metric.range());
+                }
+            },
+        )];
+        if ranged && !delta {
+            main.push(number(
+                picked,
+                "From",
+                "",
+                "any",
+                unit,
+                move |b| b.range.map(|r| to_units(metric, r.0)).unwrap_or_default(),
+                move |b, s| {
+                    let set = from_units(metric, s).zip(b.range);
+                    set.map(|(v, r)| b.range = Some((v, r.1))).is_some()
+                },
+            ));
+        }
+        if ranged {
+            main.push(number(
+                picked,
+                if delta { "Up and down to" } else { "To" },
+                "",
+                "any",
+                unit,
+                move |b| b.range.map(|r| to_units(metric, r.1)).unwrap_or_default(),
+                move |b, s| {
+                    let set = from_units(metric, s).zip(b.range);
+                    set.map(|(v, r)| b.range = Some((r.0, v))).is_some()
+                },
+            ));
+        }
+        if kind == Kind::Graph {
+            main.push(chip(
+                picked,
+                "Grid and scale",
+                "",
+                |b| b.scale,
+                |b, v| b.scale = v,
+            ));
+        }
+        parts.push(part("Scale", main));
+    }
+
+    // An OLED has one color; there a step can only invert its block.
+    if kind != Kind::Status && (color || kind.has_metric() || kind == Kind::Battery) {
+        parts.push(colors(picked, kind, metric, stops, color));
+    }
+
     if kind != Kind::Text {
+        let mut main = Vec::new();
+        if shows_number {
+            main.push(number(
+                picked,
+                "Smoothing",
+                "0 shows every reading as it is",
+                "0.1",
+                "s",
+                |b| format!("{}", f64::from(b.smooth) / 10.0),
+                |b, s| {
+                    let v = s.parse::<f64>().unwrap_or(0.0);
+                    b.smooth = (v * 10.0).round().clamp(0.0, 255.0) as u8;
+                    true
+                },
+            ));
+        }
         main.push(number(
             picked,
-            "New value every (seconds)",
+            "New value every",
             "At most; the BMS is read once a second",
             "0.1",
+            "s",
             |b| format!("{}", f64::from(b.every) / 10.0),
             |b, s| {
                 let v = s.parse::<f64>().unwrap_or(0.5);
@@ -1221,137 +1466,118 @@ fn fields(
                 true
             },
         ));
+        parts.push(part("Timing", main));
     }
+    parts.into_any()
+}
 
-    let mut switches = Vec::new();
-    if !matches!(kind, Kind::Status | Kind::Text) {
-        switches.push(switch(picked, "Label", |b| b.label, |b, v| b.label = v));
-        if kind != Kind::Value {
-            switches.push(switch(picked, "Number", |b| b.value, |b, v| b.value = v));
-        }
-        switches.push(switch(picked, "Unit", |b| b.unit, |b, v| b.unit = v));
-        if metric.signed() && kind.has_metric() {
-            switches.push(switch(
-                picked,
-                "Without sign",
-                |b| b.absolute,
-                |b, v| b.absolute = v,
-            ));
-        }
-    }
-    if kind == Kind::Graph {
-        switches.push(switch(
-            picked,
-            "Grid and scale",
-            |b| b.scale,
-            |b, v| b.scale = v,
-        ));
-    }
-    if kind != Kind::Status {
-        switches.push(switch(picked, "Bold", |b| b.bold, |b, v| b.bold = v));
-    }
-    let card = if color { "On a card" } else { "Frame" };
-    switches.push(switch(picked, card, |b| b.card, |b, v| b.card = v));
-
-    let scale = kind.has_range().then(|| {
-        let auto = match kind {
-            Kind::Graph | Kind::Cells => "Follows the values",
-            _ => "Usual for this value",
-        };
-        let bounds = ranged.then(|| {
-            view! {
-                {(!delta).then(|| number(picked, with_unit("From"), "", "any",
-                    move |b| b.range.map(|r| to_units(metric, r.0)).unwrap_or_default(),
-                    move |b, s| from_units(metric, s).zip(b.range).map(|(v, r)| b.range = Some((v, r.1))).is_some()))}
-                {number(picked, with_unit(if delta { "Up and down to" } else { "To" }), "", "any",
-                    move |b| b.range.map(|r| to_units(metric, r.1)).unwrap_or_default(),
-                    move |b, s| from_units(metric, s).zip(b.range).map(|(v, r)| b.range = Some((r.0, v))).is_some())}
-            }
-        });
+/// A block's color, and the values from which it takes another.
+fn colors(picked: Picked, kind: Kind, metric: Metric, stops: usize, color: bool) -> AnyView {
+    let screen = picked.screen;
+    let unit = metric.unit(false);
+    let base = color.then(|| {
         view! {
-            <h4>"Scale"</h4>
-            <div class="fields">
-                {choice(picked, "Range", vec![(false, auto.into()), (true, "Fixed".into())],
-                    |b| b.range.is_some(),
-                    move |b, fixed| b.range = fixed.then(|| metric.range()))}
-                {bounds}
+            <div class="osd-inline">
+                {(stops > 0).then_some(view! { <span>"Below the first step"</span> })}
+                {swatches(screen, "Color", move || picked.get(|b| b.ink), move |i| picked.set(|b| b.ink = i))}
             </div>
         }
     });
-
-    // An OLED has one color; there a "red" value inverts its block.
-    let colors = (kind != Kind::Status && (color || kind.has_metric() || kind == Kind::Battery))
-        .then(|| {
-            let base = color.then(|| {
-                ink_field(
-                    if stops > 0 { "Below the first step" } else { "Color" },
-                    move || picked.get(|b| b.ink),
-                    move |i| picked.set(|b| b.ink = i),
-                )
+    if kind == Kind::Text {
+        return part("Color", base);
+    }
+    let palette = move || {
+        let theme = screen.layout.with(|l| l.as_ref().map(|l| l.theme));
+        theme.unwrap_or_default().palette()
+    };
+    // The steps at a glance, over the values they apply to.
+    let strip = (color && stops > 0).then(|| {
+        let end = move |last: bool| {
+            let v = picked.get(|b| {
+                let (lo, hi) = ramp_range(b);
+                to_units(metric, if last { hi } else { lo })
             });
-            let steps = (0..stops).map(|i| {
-                let from = number(
-                    picked,
-                    with_unit("From"),
-                    "",
-                    "any",
-                    move |b| {
-                        let s = b.stops.get(i);
-                        s.map(|s| to_units(metric, s.from)).unwrap_or_default()
-                    },
-                    move |b, s| {
-                        let (Some(v), Some(stop)) = (from_units(metric, s), b.stops.get_mut(i))
-                        else {
-                            return false;
-                        };
-                        stop.from = v;
-                        sort_stops(b);
-                        true
-                    },
-                );
-                let ink = ink_field(
-                    if color { "Color" } else { "Color (red inverts the block)" },
-                    move || picked.get(|b| b.stops.get(i).map(|s| s.ink)).flatten(),
-                    move |ink| {
-                        picked.set(|b| {
-                            if let Some(s) = b.stops.get_mut(i) {
-                                s.ink = ink;
-                            }
-                        });
-                    },
-                );
-                view! {
-                    <div class="osd-stop">
-                        {from}
-                        {ink}
-                        <button class="btn quiet" type="button" aria-label="Remove this color step"
-                            on:click=move |_| picked.set(|b| if i < b.stops.len() { b.stops.remove(i); })
-                        >{icon("x")}</button>
-                    </div>
+            format!("{} {unit}", v.unwrap_or_default())
+        };
+        view! {
+            <div class="osd-ramp" aria-hidden="true">
+                <i style=move || picked.get(|b| format!("background:{}", ramp(b, |i| palette().ink(i))))></i>
+                <span class="num">{move || end(false)}</span>
+                <span class="num">{move || end(true)}</span>
+            </div>
+        }
+    });
+    let steps = (0..stops).map(|i| {
+        let ink = move || picked.get(|b| b.stops.get(i).map(|s| s.ink)).flatten();
+        let set_ink = move |ink: Ink| {
+            picked.set(|b| {
+                if let Some(s) = b.stops.get_mut(i) {
+                    s.ink = ink;
                 }
             });
-            let steps = steps.collect_view();
-            let full = stops >= MAX_STOPS;
-            view! {
-                <h4>"Colors by value"</h4>
-                {base}
-                {(kind != Kind::Text).then(|| view! {
-                    {steps}
-                    <div class="toolbar">
-                        <button class="btn" type="button" disabled=full
-                            on:click=move |_| picked.set(|b| { let s = next_stop(b); let _ = b.stops.push(s); })
-                        >{icon("plus")}"Add a color step"</button>
-                        {(color && stops > 1).then(|| switch(picked, "Blend between steps", |b| b.blend, |b, v| b.blend = v))}
-                    </div>
-                })}
-            }
-        });
-
+        };
+        view! {
+            <li class="osd-stop">
+                <label class="osd-inline">
+                    <span>"From"</span>
+                    {number_input(picked, "From", "any", unit,
+                        move |b| {
+                            let s = b.stops.get(i);
+                            s.map(|s| to_units(metric, s.from)).unwrap_or_default()
+                        },
+                        move |b, s| {
+                            let (Some(v), Some(stop)) = (from_units(metric, s), b.stops.get_mut(i))
+                            else {
+                                return false;
+                            };
+                            stop.from = v;
+                            sort_stops(b);
+                            true
+                        })}
+                </label>
+                {if color {
+                    swatches(screen, "Color from this value", ink, set_ink).into_any()
+                } else {
+                    view! {
+                        <div class="segmented" role="group" aria-label="The block from this value">
+                            <button class="segment" type="button"
+                                aria-pressed=move || (ink() != Some(Ink::Bad)).to_string()
+                                on:click=move |_| set_ink(Ink::Text)>"As usual"</button>
+                            <button class="segment" type="button"
+                                aria-pressed=move || (ink() == Some(Ink::Bad)).to_string()
+                                on:click=move |_| set_ink(Ink::Bad)>"Inverted"</button>
+                        </div>
+                    }.into_any()
+                }}
+                <button class="btn quiet osd-icon" type="button" aria-label="Remove this step" title="Remove this step"
+                    on:click=move |_| picked.set(|b| if i < b.stops.len() { b.stops.remove(i); })
+                >{icon("x")}</button>
+            </li>
+        }
+    });
+    let steps = steps.collect_view();
+    let full = stops >= MAX_STOPS;
+    let has_steps = stops > 0;
+    let hint = if color {
+        "A step gives the block another color from a value on, such as red below 20 %."
+    } else {
+        "A step inverts the block from a value on, so it stands out."
+    };
     view! {
-        <div class="fields">{main}</div>
-        <div class="osd-switches">{switches}</div>
-        {scale}
-        {colors}
+        <section class="osd-part" class:stepped=has_steps aria-label="Color">
+            <h4>"Color"</h4>
+            <div class="osd-part-body osd-colors">
+                {base}
+                {strip}
+                {(stops > 0).then(|| view! { <ul class="osd-stops">{steps}</ul> })}
+                <div class="osd-row">
+                    <button class="btn" type="button" disabled=full title=hint
+                        on:click=move |_| picked.set(|b| { let s = next_stop(b); let _ = b.stops.push(s); })
+                    >{icon("plus")}{if color { "Color step" } else { "Step" }}</button>
+                    {(color && stops > 1).then(|| chip(picked, "Blend", "Blends from step to step instead of switching", |b| b.blend, |b, v| b.blend = v))}
+                </div>
+            </div>
+        </section>
     }
     .into_any()
 }
@@ -1371,35 +1597,35 @@ fn ThemeFields(screen: Screen) -> impl IntoView {
     let color = Memo::new(move |_| screen.panel().is_some_and(|p| p.color));
     let pick = |ev: &web_sys::Event| Rgb::parse(event_target_value(ev).trim_start_matches('#'));
     view! {
-        <div class="osd-group">
-            <h3>"Whole display"</h3>
-            <div class="fields">
-                <div class="field">
-                    <span>"Mode"</span>
-                    <div class="segmented" role="group" aria-label="Mode">
-                        <button class="segment" type="button" aria-pressed=move || (!theme.get().light).to_string() on:click=move |_| set(&|t| t.light = false)>"Dark"</button>
-                        <button class="segment" type="button" aria-pressed=move || theme.get().light.to_string() on:click=move |_| set(&|t| t.light = true)>"Light"</button>
+        <div class="osd-parts">
+            <section class="osd-part wide" aria-label="Whole display">
+                <h4>"Whole display"</h4>
+                <div class="osd-part-body">
+                    <div class="osd-inline">
+                        <span>"Mode"</span>
+                        <div class="segmented" role="group" aria-label="Mode">
+                            <button class="segment" type="button" aria-pressed=move || (!theme.get().light).to_string() on:click=move |_| set(&|t| t.light = false)>"Dark"</button>
+                            <button class="segment" type="button" aria-pressed=move || theme.get().light.to_string() on:click=move |_| set(&|t| t.light = true)>"Light"</button>
+                        </div>
                     </div>
-                </div>
-                <div class="field">
-                    <span>"Temperatures"</span>
-                    <div class="segmented" role="group" aria-label="Temperatures">
-                        <button class="segment" type="button" aria-pressed=move || (!theme.get().fahrenheit).to_string() on:click=move |_| set(&|t| t.fahrenheit = false)>"°C"</button>
-                        <button class="segment" type="button" aria-pressed=move || theme.get().fahrenheit.to_string() on:click=move |_| set(&|t| t.fahrenheit = true)>"°F"</button>
+                    <div class="osd-inline">
+                        <span>"Temperatures"</span>
+                        <div class="segmented" role="group" aria-label="Temperatures">
+                            <button class="segment" type="button" aria-pressed=move || (!theme.get().fahrenheit).to_string() on:click=move |_| set(&|t| t.fahrenheit = false)>"°C"</button>
+                            <button class="segment" type="button" aria-pressed=move || theme.get().fahrenheit.to_string() on:click=move |_| set(&|t| t.fahrenheit = true)>"°F"</button>
+                        </div>
                     </div>
-                </div>
-                <Show when=move || color.get()>
-                    <label class="field">
-                        <span>"Accent color"</span>
-                        <input
-                            type="color"
-                            prop:value=move || hex(theme.get().accent)
-                            on:change=move |ev| if let Some(c) = pick(&ev) { set(&|t| t.accent = c) }
-                        />
-                    </label>
-                    <div class="field">
-                        <span>"Background"</span>
-                        <div class="osd-ink">
+                    <Show when=move || color.get()>
+                        <label class="osd-inline">
+                            <span>"Accent"</span>
+                            <input
+                                type="color"
+                                prop:value=move || hex(theme.get().accent)
+                                on:change=move |ev| if let Some(c) = pick(&ev) { set(&|t| t.accent = c) }
+                            />
+                        </label>
+                        <div class="osd-inline">
+                            <span>"Background"</span>
                             <select aria-label="Background" on:change=move |ev| {
                                 let own = event_target_value(&ev) == "own";
                                 set(&|t| t.background = own.then(|| t.palette().ground));
@@ -1415,10 +1641,10 @@ fn ThemeFields(screen: Screen) -> impl IntoView {
                                 on:change=move |ev| if let Some(c) = pick(&ev) { set(&|t| t.background = Some(c)) }
                             />
                         </div>
-                    </div>
-                </Show>
-            </div>
-            <p class="hint">{format!("Up to {MAX_BLOCKS} blocks. Only {MAX_GRAPHS} graphs can have their own time span.")}</p>
+                    </Show>
+                    <p class="hint">{format!("Up to {MAX_BLOCKS} blocks. Only {MAX_GRAPHS} graphs can have their own time span.")}</p>
+                </div>
+            </section>
         </div>
     }
 }
@@ -1527,6 +1753,55 @@ mod tests {
         sort_stops(&mut b);
         assert!(b.is_valid((71, 19)));
         assert_eq!(b.stops[3].ink, Ink::Good);
+    }
+
+    #[test]
+    fn every_value_is_in_the_list_once() {
+        let listed: Vec<Metric> = METRIC_GROUPS
+            .iter()
+            .flat_map(|(_, metrics)| metrics.iter().copied())
+            .collect();
+        assert_eq!(listed, Metric::ALL);
+    }
+
+    #[test]
+    fn the_strip_shows_the_colors_of_the_steps() {
+        let name = |i: Ink| match i {
+            Ink::Bad => Rgb::hex(0xFF_0000),
+            Ink::Good => Rgb::hex(0x00_FF00),
+            _ => Rgb::hex(0x00_00FF),
+        };
+        let stop = |from, ink| Stop { from, ink };
+        let mut b = Block {
+            ink: Ink::Bad,
+            ..Block::default()
+        };
+        assert_eq!(ramp_range(&b), (0, 100_000));
+        b.stops.push(stop(20_000, Ink::Text)).unwrap();
+        b.stops.push(stop(50_000, Ink::Good)).unwrap();
+        // Each color up to the next step, then the next at once.
+        assert_eq!(
+            ramp(&b, name),
+            "linear-gradient(to right, #ff0000 0%, #ff0000 20.0%, #0000ff 20.0%, \
+             #0000ff 50.0%, #00ff00 50.0%, #00ff00 100%)"
+        );
+        // Blending starts at the first step, as on the display.
+        b.blend = true;
+        assert_eq!(
+            ramp(&b, name),
+            "linear-gradient(to right, #ff0000 0%, #ff0000 20.0%, #0000ff 20.0%, \
+             #00ff00 50.0%, #00ff00 100%)"
+        );
+        // A step outside the scale widens the strip instead of leaving it.
+        b.stops.push(stop(150_000, Ink::Bad)).unwrap();
+        assert_eq!(ramp_range(&b), (0, 150_000));
+        // Without its sign, a value has nothing below zero.
+        let signed = Block {
+            metric: Metric::Current,
+            absolute: true,
+            ..Block::default()
+        };
+        assert_eq!(ramp_range(&signed), (0, 100_000));
     }
 
     #[test]
