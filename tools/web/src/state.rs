@@ -5,7 +5,7 @@ use bms_console::{
     AlarmsStatus, AlarmsUpdate, BthomeStatus, BthomeUpdate, CanStatus, CanUpdate, Command,
     DisplayUpdate, HidStatus, HidUpdate, HotspotStatus, HotspotUpdate, LinkSettings, LinkState,
     LinkUpdate, LogLine, MqttStatus, MqttUpdate, Network, NutStatus, NutUpdate, PinsStatus,
-    PinsUpdate, RelayStatus, RelayUpdate, Reply, Status, WifiStatus, WifiUpdate,
+    PinsUpdate, RelayStatus, RelayUpdate, Reply, Secret, Status, WifiStatus, WifiUpdate,
 };
 use bms_core::BatteryState;
 use board_pins::{BuiltIn, Feature};
@@ -17,7 +17,7 @@ use wasm_bindgen::prelude::*;
 use crate::board::{BOARD, js_err, make_link, send};
 use crate::screen::Screen;
 use crate::settings::Page;
-use crate::setup::{Row, tick};
+use crate::setup::{Row, TICKS_PER_SEC, tick};
 use crate::usb;
 use crate::view::pair_error;
 
@@ -75,8 +75,8 @@ pub(crate) struct Ui {
     /// The page the address names, if any, and the row opened on the BMS page.
     pub(crate) page: RwSignal<Option<Page>>,
     pub(crate) open: RwSignal<Option<Row>>,
-    /// Counts the `RELAY`, `HOTSPOT`, `WIFI` and `MQTT` replies: a changed PIN or password
-    /// doesn't show in them.
+    /// Counts the `RELAY`, `HOTSPOT`, `WIFI`, `MQTT` and `NUT` replies: a changed PIN or
+    /// password doesn't show in them.
     pub(crate) answers: RwSignal<u32>,
     pub(crate) status: RwSignal<Option<Status>>,
     pub(crate) devices: RwSignal<Vec<Device>>,
@@ -109,6 +109,10 @@ pub(crate) struct Ui {
     pub(crate) alarms: RwSignal<Option<AlarmsStatus>>,
     /// The board's display and its layout.
     pub(crate) screen: Screen,
+    /// The passwords and PINs asked for with `SECRETS`, and how many the
+    /// board sent once it is through.
+    pub(crate) secrets: RwSignal<Vec<Secret>>,
+    pub(crate) secrets_count: RwSignal<Option<u8>>,
     pub(crate) error: RwSignal<String>,
     /// Protocol lines and installer output, for the log page's messages
     /// (without `LOG` lines).
@@ -166,6 +170,10 @@ impl Ui {
                 }
             });
         }
+        // Passwords stay out of the messages, which people copy into bug reports.
+        if let Some(Reply::Secret(s)) = reply {
+            return self.secrets.update(|v| v.push(s));
+        }
         self.message(line.clone());
         let Some(reply) = reply else {
             return;
@@ -197,7 +205,8 @@ impl Ui {
                     board: board.to_string(),
                 })
             }
-            Reply::Log(_) => {}
+            Reply::Log(_) | Reply::Secret(_) => {}
+            Reply::SecretsDone { count } => self.secrets_count.set(Some(count)),
             Reply::Status(s) => self.status.set(Some(s)),
             Reply::Device {
                 kind,
@@ -231,7 +240,10 @@ impl Ui {
                 self.mqtt.set(Some(s));
                 self.answers.update(|n| *n = n.wrapping_add(1));
             }
-            Reply::Nut(s) => self.nut.set(Some(s)),
+            Reply::Nut(s) => {
+                self.nut.set(Some(s));
+                self.answers.update(|n| *n = n.wrapping_add(1));
+            }
             Reply::Hotspot(w) => {
                 self.hotspot.set(Some(w));
                 self.answers.update(|n| *n = n.wrapping_add(1));
@@ -339,7 +351,12 @@ impl Ui {
         self.error.set(String::new());
         send(cmd);
         // 5 s: the board writes to flash, and may be busy with the BMS.
-        for _ in 0..100 {
+        self.wait(5, done).await
+    }
+
+    /// Waits until `done`, or for the board's complaint, for up to `secs`.
+    pub(crate) async fn wait(self, secs: u32, done: impl Fn(&Ui) -> bool) -> Result<(), String> {
+        for _ in 0..secs * TICKS_PER_SEC {
             if done(&self) {
                 return Ok(());
             }

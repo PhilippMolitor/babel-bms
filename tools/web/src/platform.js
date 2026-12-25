@@ -240,6 +240,19 @@ export async function readFile(file) {
   return new Uint8Array(await file.arrayBuffer());
 }
 
+// Hands the browser a text to download as a file.
+export function saveFile(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/toml" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Safari reads it only after the click is through.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 // Asks for the board in ROM download mode. Must run straight from a click.
 // `filters` is a JSON list of Web Serial filters; an empty list shows every
 // serial port, for a board behind a bridge nobody listed.

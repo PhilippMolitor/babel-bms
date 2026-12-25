@@ -34,6 +34,13 @@ extern "C" {
     #[wasm_bindgen(js_name = onboardInfo)]
     pub(crate) async fn onboard_info() -> JsValue;
 
+    /// The bytes of a file picked on the page.
+    #[wasm_bindgen(js_name = readFile, catch)]
+    pub(crate) async fn read_file(file: &web_sys::File) -> Result<JsValue, JsValue>;
+    /// Hands the browser a text to download as a file.
+    #[wasm_bindgen(js_name = saveFile)]
+    pub(crate) fn save_file(name: &str, text: &str);
+
     #[wasm_bindgen(js_name = pickRomPort, catch)]
     pub(crate) async fn pick_rom_port(filters: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = flashImage, catch)]

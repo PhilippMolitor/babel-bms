@@ -46,15 +46,16 @@
 //! | `FET chg=1 dsg=0 bal=1` | switch the BMS's charge and/or discharge FET, or its balancer (`1` on, `0` off; any may be left out) → `OK` once the BMS was sent the write, or `ERR`. `DATA` shows the result; `STATUS ... fets=1` says the BMS in reach takes the FET switches, and `bal=` in `DATA` that it takes the balancer switch too |
 //! | `HOTSPOT name=Garage%20pack pass=secret123` | change and save either (empty `name` = default, empty `pass` = open); used from the next hotspot start → `HOTSPOT ..` |
 //! | `WIFI` | → `WIFI on=1 ssid=Home secured=1 state=joined ip=192.168.1.23 rssi=-61 host=babelbms-1a2b web=1 weblock=0`: the home network the board joins. `state`: `off`, `joining`, `joined`, `wrong-password`, `not-found` or `failed` (`reason=no-address`: the network gave no address); `ip` and `rssi` (dBm) once joined; `retry`: seconds until the next attempt, while the board waits for it; `host`: its name there, with `.local` behind it; `web`: the setup page is served there, `weblock`: it asks for a password. Also sent on every change of state |
-//! | `WIFI on=1 ssid=Home pass=secret123` | change and save any of those and join at once → `WIFI ..`. Empty `pass`: an open network, also when a new `ssid` comes without one. Empty `ssid`: forget the network. `web=0`: no setup page on it. `webpass`: the password the page asks for there (up to 32 bytes, empty: none), kept when the network changes. Neither password is ever sent back |
+//! | `WIFI on=1 ssid=Home pass=secret123` | change and save any of those and join at once → `WIFI ..`. Empty `pass`: an open network, also when a new `ssid` comes without one. Empty `ssid`: forget the network. `web=0`: no setup page on it. `webpass`: the password the page asks for there (up to 32 bytes, empty: none), kept when the network changes. `WIFI` lines never have either password |
 //! | `WIFISCAN` | look for WiFi networks: one `NET ssid=.. rssi=-55 secured=1` each, the strongest first, then `WIFISCAN count=N`. Hidden networks and names that aren't text are left out |
 //! | `BTHOME` | → `BTHOME on=1 encrypt=1 key=<32 hex digits> name=BabelBMS%201A2B state=sending`: the broadcast for Home Assistant (`crates/bthome`). `state`: `off`, `sending` or `waiting` (no fresh BMS data). `key` once there is one, `name` as Home Assistant shows it. Also sent on every change of state |
-//! | `BTHOME on=1 encrypt=0 key=new` | change and save any of those, at once → `BTHOME ..`. `key=new`: the board makes a new key, as it does when first switched on |
+//! | `BTHOME on=1 encrypt=0 key=new` | change and save any of those, at once → `BTHOME ..`. `key=new`: the board makes a new key, as it does when first switched on; `key=<32 hex digits>`: that one, such as from a backup |
 //! | `MQTT` | → `MQTT on=1 host=homeassistant.local port=1883 user=me secured=1 prefix= every=10 retain=0 ha=1 state=connected`: the broker readings are published to (`crates/mqtt-out`). `prefix`: what the topics start with (empty: `host` from `WIFI`); `every`: seconds between readings; `retain`: the broker keeps the last one; `ha`: Home Assistant is told what the values are. `state`: `off`, `no-wifi`, `connecting`, `connected`, `not-found` (its name), `no-answer` or `denied` (the login). Also sent on every change of state |
-//! | `MQTT on=1 host=192.168.1.5 port=1883 user=me pass=secret123` | change and save any of those and connect at once → `MQTT ..`. Empty `user`: no login. Another `host` or `user` without a `pass` drops the saved one. The password is never sent back |
+//! | `MQTT on=1 host=192.168.1.5 port=1883 user=me pass=secret123` | change and save any of those and connect at once → `MQTT ..`. Empty `user`: no login. Another `host` or `user` without a `pass` drops the saved one. `MQTT` lines never have the password |
 //! | `MQTT prefix=home/garage every=60 retain=1 ha=0` | the same for the rest. `prefix`: letters, digits, `.`, `-` and `_`, with `/` between levels, empty for the board's name; `every`: 1 to 3600 |
 //! | `NUT` | → `NUT on=1 when=low warn=20 shut=5 user=me secured=1 net=1 clients=2`: the pack as a network UPS (`crates/nut-server`), with the keys of `HID`. `user`: the user name clients need, empty if any login will do; `net`: the board is on the home network; `clients`: connections open now |
-//! | `NUT on=1 when=low warn=20 shut=5 user=me pass=secret123` | change and save any of those; applies at once → `NUT ..`. Empty `user`: any login will do. Another `user` needs a `pass`. The password is never sent back |
+//! | `NUT on=1 when=low warn=20 shut=5 user=me pass=secret123` | change and save any of those; applies at once → `NUT ..`. Empty `user`: any login will do. Another `user` needs a `pass`. `NUT` lines never have the password |
+//! | `SECRETS` | for a backup of the settings: every password and PIN saved, one `SECRET of=bms\|app\|hotspot\|wifi\|page\|mqtt\|nut value=..` each, then `SECRETS count=N`. Only to the link that asked. `bms`: the PIN of the paired BMS; `app`: the one of `RELAY`; `page`: `webpass` of `WIFI` |
 //!
 //! The same lines travel over the board's WiFi (its hotspot and the home
 //! network), one per WebSocket text message.
@@ -108,11 +109,13 @@ mod line_reader;
 pub mod log;
 mod network;
 mod reply;
+mod secrets;
 
 pub use alarms::{AlarmAction, AlarmsStatus, AlarmsUpdate};
 pub use codec::{DisplayAddr, decode, kind_str, parse_addr, parse_kind};
 pub use command::{
-    BthomeUpdate, CanUpdate, Command, HidUpdate, HotspotUpdate, LinkUpdate, RelayUpdate, WifiUpdate,
+    BthomeUpdate, CanUpdate, Command, HidUpdate, HotspotUpdate, KeyChange, LinkUpdate, RelayUpdate,
+    WifiUpdate,
 };
 pub use display::{
     DisplayState, DisplayStatus, DisplayUpdate, LayoutAction, LayoutStatus, LayoutUpdate,
@@ -124,6 +127,7 @@ pub use reply::{
     BthomeState, BthomeStatus, CanBus, CanStatus, HidStatus, HotspotStatus, LinkState, PairError,
     PinsStatus, RelayStatus, Reply, Status, WifiState, WifiStatus,
 };
+pub use secrets::{MAX_SECRET, Secret, SecretOf};
 
 #[cfg(test)]
 mod tests {
@@ -508,14 +512,13 @@ mod tests {
         roundtrip_cmd(Command::Bthome(BthomeUpdate {
             on: Some(true),
             encrypt: Some(false),
-            new_key: true,
+            key: Some(KeyChange::New),
         }));
-        // The board makes the key: nobody can set a weak one.
-        for bad in [
-            "BTHOME on=2",
-            "BTHOME key=",
-            "BTHOME key=231d39c1d7cc1ab1aee224cd096db932",
-        ] {
+        roundtrip_cmd(Command::Bthome(BthomeUpdate {
+            key: BthomeKey::parse("231d39c1d7cc1ab1aee224cd096db932").map(KeyChange::Set),
+            ..BthomeUpdate::default()
+        }));
+        for bad in ["BTHOME on=2", "BTHOME key=", "BTHOME key=231d39c1"] {
             assert_eq!(Command::parse(bad), Err(Error::BadArgument), "{bad}");
         }
         let status = BthomeStatus {
@@ -782,6 +785,28 @@ mod tests {
         assert!(l.len() < MAX_LINE, "{}", l.len());
         assert!(l.trim_end().ends_with(" bal=0"));
         assert_eq!(Reply::parse(&l), Some(Reply::Data(s)));
+    }
+
+    #[test]
+    fn secrets() {
+        roundtrip_cmd(Command::Secrets);
+        roundtrip_reply(Reply::SecretsDone { count: 7 });
+        // The longest, every byte percent-encoded.
+        let longest = "%".repeat(MAX_SECRET);
+        for of in SecretOf::ALL {
+            let secret = Secret::new(of, &longest).unwrap();
+            assert_eq!(
+                std::format!("{secret:?}"),
+                std::format!("Secret({})", of.as_str())
+            );
+            let r = Reply::Secret(secret);
+            assert!(r.to_line().ends_with('\n'), "cut");
+            roundtrip_reply(r);
+        }
+        assert_eq!(Secret::new(SecretOf::Mqtt, ""), None);
+        for bad in ["SECRET", "SECRET of=x value=1", "SECRET of=mqtt value=%"] {
+            assert_eq!(Reply::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

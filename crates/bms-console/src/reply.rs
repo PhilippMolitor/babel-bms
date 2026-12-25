@@ -17,6 +17,7 @@ use crate::codec::{
 use crate::command::{parse_via, via_str};
 use crate::display::{DisplayStatus, LayoutStatus, parse_block, write_block};
 use crate::log::{Level, LogLine};
+use crate::secrets::Secret;
 use crate::{
     BthomeKey, CanLimits, CanProtocol, CanSettings, HidSettings, Line, LinkSettings, MqttStatus,
     Name, NutStatus, OnBattery, PinSource, Pins, PinsUpdate, RelayName, UartProtocol, WifiName,
@@ -388,6 +389,11 @@ pub enum Reply {
     Block(u8, Block),
     Pins(PinsStatus),
     Alarms(AlarmsStatus),
+    /// A password or PIN (`SECRETS`).
+    Secret(Secret),
+    SecretsDone {
+        count: u8,
+    },
     /// A firmware log line (after `LOG on=1`).
     Log(LogLine),
     Ok,
@@ -575,6 +581,8 @@ impl Reply {
                 w.write_str("ALARMS")?;
                 s.write(w)
             }
+            Self::Secret(s) => s.write(w),
+            Self::SecretsDone { count } => write!(w, "SECRETS count={count}"),
             Self::Log(l) => {
                 write!(w, "LOG t={} lvl={} msg=", l.ms, l.level.as_str())?;
                 encode_into(w, &l.msg)
@@ -710,6 +718,10 @@ impl Reply {
                 restart: parse_bool(arg(l, "restart")?)?,
             }),
             "ALARMS" => Self::Alarms(AlarmsStatus::parse(l)?),
+            "SECRET" => Self::Secret(Secret::parse(l)?),
+            "SECRETS" => Self::SecretsDone {
+                count: arg(l, "count")?.parse().ok()?,
+            },
             "LINK" => Self::Link(LinkSettings {
                 wired: parse_via(arg(l, "via")?)?,
                 protocol: UartProtocol::parse(arg(l, "proto")?)?,

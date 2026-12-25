@@ -30,6 +30,7 @@ BabelBMS (`babel-bms` in code) is Rust firmware for an ESP32-S3 or ESP32-C3 boar
 | Status light: patterns, kinds of LED | `crates/status-light/src/lib.rs`, `firmware/esp32/src/led.rs` |
 | Switches and buttons that switch the BMS | `crates/bms-switches/src/lib.rs`, `firmware/esp32/src/switches.rs` |
 | Alarms: rules, beeps, what the output does | `crates/bms-alarms/src/lib.rs`, `firmware/esp32/src/alarms.rs`, `tools/web/src/alarms.rs` (the page) |
+| Settings backup: the TOML file, what a restore does | `tools/web/src/backup/file.rs`, `restore.rs`, `crates/bms-console/src/secrets.rs` |
 | Which pins a board has, which feature uses which | `crates/board-pins/src/lib.rs`, `firmware/esp32/src/pins.rs` |
 | Firmware tasks, flash layout | `firmware/esp32/src/main.rs`, `firmware/esp32/partitions.csv` |
 

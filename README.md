@@ -38,7 +38,7 @@ A new board does nothing until you switch something on. In the setup app you pic
 
 1. **Install the firmware.** Open the [setup app](https://babel-bms.molitor.dev/) in Chrome or Edge. Hold the board's **BOOT** button while you plug it in, then click **Install** and pick "USB JTAG/serial debug unit". No other tools needed.
 2. **Pair with your BMS.** Close the BMS phone app (a BMS accepts only one Bluetooth connection), connect the setup app to the board and click **Pair a BMS over Bluetooth**. Pick yours from the list, enter its PIN if it has one, and check the reading. The board never pairs by itself, so it can't pick up a neighbour's pack.
-3. **Switch on what you want.** The app lists its pages in three groups. **Battery** has the readings, the BMS and the alarms. **Sends to** has a page for each place the battery can go: **Computer**, **CAN bus**, **Display**, **Home Assistant**, **MQTT** and **Network UPS**. **Board** has WiFi, the pins, the firmware and the log. The BMS's own phone app is switched on on the **BMS** page. Everything else stays off, and a dot in the list shows what is on.
+3. **Switch on what you want.** The app lists its pages in three groups. **Battery** has the readings, the BMS and the alarms. **Sends to** has a page for each place the battery can go: **Computer**, **CAN bus**, **Display**, **Home Assistant**, **MQTT** and **Network UPS**. **Board** has WiFi, the pins, the backup, the firmware and the log. The BMS's own phone app is switched on on the **BMS** page. Everything else stays off, and a dot in the list shows what is on.
 
 The board remembers all of it and reconnects by itself on every start. The light on the board tells you what it is doing: a short flash with no BMS set up, a fast blink while it searches or pairs, a slow blink while it connects, steady when data is flowing. RGB lights add a color to each. The full list is in [wiring](docs/wiring.md#status-led).
 
@@ -61,6 +61,7 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 - put the board on your home WiFi, so the app opens from any device there,
 - send the readings to an MQTT broker, and be a network UPS for a NAS or other computers,
 - switch the status light off,
+- save all settings to a file and restore them, on this board or another one,
 - update the firmware. Your settings are kept.
 
 ![Choosing the CAN pins on a picture of the board](docs/images/web-app-pins.png)
@@ -70,6 +71,8 @@ The [setup app](https://babel-bms.molitor.dev/) works in Chrome or Edge with the
 **No computer nearby?** Press the board's **RESET** button three times quickly. It opens a WiFi network called **BabelBMS-xxxx**. Join it with your phone and the same app opens, in any browser. You can rename the network and give it a password in the app. It switches off by itself after 10 minutes with nobody connected.
 
 **On your home WiFi.** Switch on **Home WiFi** on the **WiFi** page, choose your network and enter its password. The app is then at `http://babelbms-xxxx.local`, with the same four characters as the hotspot's name. Everyone on your network can open it there and change settings, unless you switch on "Ask for a password there" or switch off "Show this page on the home network". The hotspot and USB never ask for that password, so you can replace a forgotten one. The board uses 2.4 GHz WiFi.
+
+**Backup.** The **Backup** page saves everything set up on the board as one [TOML file](tools/web/src/backup/example.toml) that you can read and edit. It has your passwords, PINs and keys in plain text, so keep it private. To restore it, pick the file and choose which parts to take. A file with a mistake in it changes nothing, and the app says what is wrong and where. On another model of board, features whose pins it doesn't have stay off. To pair again with a BMS, the board has to be near it.
 
 ## Home Assistant
 

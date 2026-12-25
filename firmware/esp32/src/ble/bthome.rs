@@ -9,7 +9,7 @@
 //! The settings come from the setup app's `BTHOME` command and are saved in
 //! flash, with the upper half of the packet counter.
 
-use bms_console::{BthomeState, BthomeStatus, BthomeUpdate, Name, Reply};
+use bms_console::{BthomeState, BthomeStatus, BthomeUpdate, KeyChange, Name, Reply};
 use bthome::{Broadcast, DeviceName, Key, Packet, Settings, device_name, scan_response};
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -140,11 +140,15 @@ impl Sender {
         let mut next = self.settings.clone();
         next.on = update.on.unwrap_or(next.on);
         next.encrypt = update.encrypt.unwrap_or(next.encrypt);
-        if update.new_key || (next.on && next.key.is_none()) {
-            let mut key = [0u8; 16];
-            // The radio is on, which makes these numbers truly random.
-            esp_hal::rng::Rng::new().read(&mut key);
-            next.set_key(Key(key));
+        match update.key {
+            Some(KeyChange::Set(key)) => next.restore_key(key),
+            None if !next.on || next.key.is_some() => {}
+            Some(KeyChange::New) | None => {
+                let mut key = [0u8; 16];
+                // The radio is on, which makes these numbers truly random.
+                esp_hal::rng::Rng::new().read(&mut key);
+                next.set_key(Key(key));
+            }
         }
         if next != self.settings {
             if !save(&next).await {

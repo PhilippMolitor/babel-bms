@@ -20,6 +20,7 @@
 //! (choosing pins on a drawing of the board), `usb`
 //! (the USB IDs the port picker lists), and `number` (number fields), and one per panel: `live`, `pairing`,
 //! `link` (UART), `computer`, `can`, `relay`, `home_wifi`, `home_assistant`, `onboard`, `firmware`, `logs`,
+//! `backup` (the settings as a TOML file, and back),
 //! `display` (with `editor`, the layout editor, and `screen`, which keeps the
 //! layout in step with the board).
 //!
@@ -28,6 +29,7 @@
 //! simulated board, opened with `?demo`).
 
 mod alarms;
+mod backup;
 mod board;
 mod can;
 mod computer;
@@ -114,6 +116,8 @@ fn App() -> impl IntoView {
         relay: RwSignal::new(None),
         screen: Screen::new(),
         restarting: RwSignal::new(false),
+        secrets: RwSignal::new(Vec::new()),
+        secrets_count: RwSignal::new(None),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),
         logs: RwSignal::new(Vec::new()),

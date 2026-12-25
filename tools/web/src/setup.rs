@@ -18,6 +18,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 use crate::alarms::{self, AlarmsTab, alarms_info};
+use crate::backup::BackupPage;
 use crate::board::send;
 use crate::can::{CanForm, can_info, can_power};
 use crate::computer::{ComputerForm, computer_info, computer_power};
@@ -736,7 +737,7 @@ pub(crate) fn page_line(ui: Ui, board: Option<&'static Board>, page: Page) -> Op
             Conn::Connected { version, .. } => plain(format!("Version {version}")),
             _ => return None,
         },
-        Page::Log => return None,
+        Page::Backup | Page::Log => return None,
     })
 }
 
@@ -811,6 +812,7 @@ pub(crate) fn SetupPage(
         Page::Alarms => view! { <AlarmsTab ctx=rows() /> }.into_any(),
         Page::Wifi => view! { <WifiPage ctx=rows() /> }.into_any(),
         Page::Pins => view! { <PinsPage ctx=rows() /> }.into_any(),
+        Page::Backup => view! { <BackupPage ui=ui board=board busy=busy /> }.into_any(),
         Page::Overview | Page::Firmware | Page::Log => ().into_any(),
     }
 }
@@ -1020,7 +1022,10 @@ pub(crate) fn all_off(ui: Ui) -> bool {
         && !ui.nut.get().is_some_and(|n| n.levels.enabled)
 }
 
-/// Waits a little; saves check their result this often.
+/// How often saves check their result.
+pub(crate) const TICKS_PER_SEC: u32 = 20;
+
+/// Waits for the next of those checks.
 pub(crate) async fn tick() {
-    TimeoutFuture::new(50).await;
+    TimeoutFuture::new(1_000 / TICKS_PER_SEC).await;
 }

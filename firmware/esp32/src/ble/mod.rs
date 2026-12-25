@@ -415,7 +415,8 @@ impl App {
             | Command::Relay(_)
             | Command::Alarms(_)
             | Command::Mqtt(_)
-            | Command::Nut(_) => {}
+            | Command::Nut(_)
+            | Command::Secrets => {}
         }
     }
 

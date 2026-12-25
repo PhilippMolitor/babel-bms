@@ -1,0 +1,225 @@
+# BabelBMS settings, saved on 2026-12-25. Board: ESP32-S3 SuperMini.
+# Restore them on the Backup page of the setup app.
+# This file has your passwords, PINs and keys in plain text: keep it private.
+
+board = "esp32s3-supermini"
+firmware = "v1.2.3"
+
+[bms]
+connection = "bluetooth"
+uart-protocol = "daly"
+
+[bms.bluetooth]
+kind = "jbd"
+address = "A4:C1:37:20:6B:91"
+random-address = false
+pin = "654321"
+
+[bms.phone-app]
+on = true
+name = "Van battery"
+pin = "112233"
+
+# Each rule: what to watch, the limit it starts at (above or below), where it ends again,
+# and how long the limit has to be passed first. output switches the alarm output on.
+[alarms]
+on = true
+
+[[alarms.rules]]
+watch = "charge-percent"
+below = 15
+ends-at = 17
+after-seconds = 5
+sound = "none"
+output = false
+
+[[alarms.rules]]
+watch = "cell-volts"
+above = 3.65
+ends-at = 3.55
+after-seconds = 2
+sound = "repeat"
+output = true
+
+[[alarms.rules]]
+watch = "cell-difference-millivolts"
+above = 80
+ends-at = 70
+after-seconds = 5
+sound = "none"
+output = false
+
+[[alarms.rules]]
+watch = "pack-volts"
+below = 11.6
+ends-at = 11.716
+after-seconds = 5
+sound = "none"
+output = false
+
+[[alarms.rules]]
+watch = "charging-amps"
+above = 50
+ends-at = 45
+after-seconds = 5
+sound = "none"
+output = false
+
+[[alarms.rules]]
+watch = "discharging-amps"
+above = 90.5
+ends-at = 81.45
+after-seconds = 5
+sound = "none"
+output = false
+
+[[alarms.rules]]
+watch = "temperature-celsius"
+below = -2.5
+ends-at = -0.5
+after-seconds = 5
+sound = "none"
+output = false
+
+[[alarms.rules]]
+watch = "no-data"
+after-seconds = 60
+sound = "none"
+output = false
+
+# power-cut: when the computer is told that it runs on the battery: always, low or never.
+[computer]
+on = false
+power-cut = "always"
+warning-percent = 25
+shutdown-percent = 8
+
+# device: vesc, inverter or dronecan. An autopilot (dronecan) gives node-id 0 an ID.
+[can]
+on = true
+device = "inverter"
+bitrate-kbps = 500
+node-id = 10
+updates-per-second = 10
+battery-number = 1
+
+[can.inverter-limits]
+charge-volts = 14.2
+discharge-volts = 11.2
+charge-amps = 50
+discharge-amps = 80.5
+
+[display]
+panel = "ssd1306-128x64"
+rotation = 180
+brightness-percent = 40
+i2c-address = 0x3D
+
+# Places and sizes of blocks are in steps of 4 pixels. What a block leaves out is as usual.
+[display.layout]
+light = false
+accent = "29d3a5"
+fahrenheit = true
+
+[[display.layout.blocks]]
+kind = "text"
+text = "Van"
+x = 0
+y = 0
+width = 16
+height = 4
+
+[[display.layout.blocks]]
+kind = "bar"
+metric = "soc"
+x = 0
+y = 4
+width = 16
+height = 5
+range = [10, 90.5]
+
+[[display.layout.blocks]]
+kind = "value"
+metric = "time"
+x = 16
+y = 0
+width = 16
+height = 6
+align = "right"
+color-steps = [[0, "bad"], [1800, "good"]]
+
+[home-assistant]
+on = true
+encrypt = true
+key = "00112233445566778899aabbccddeeff"
+
+[mqtt]
+on = true
+host = "broker.lan"
+port = 1884
+user = "van"
+password = "pa ss=%wörd"
+topic-prefix = "van/battery"
+every-seconds = 30
+retain = true
+announce-to-home-assistant = false
+
+# power-cut: when devices are told that the mains failed: always, low or never.
+[network-ups]
+on = true
+power-cut = "never"
+warning-percent = 30
+shutdown-percent = 10
+user = "monitor"
+password = "s3cret"
+
+# setup-page: whether this board's setup page opens from the home network.
+[wifi.home]
+on = true
+network = "FRITZ!Box 7590 KL"
+password = "correct horse"
+setup-page = true
+setup-page-password = "let me in"
+
+# Without a name it has the board's own, without a password it is open.
+[wifi.hotspot]
+name = "Van"
+password = "battery staple"
+
+# GPIO numbers. A feature that isn't listed has no pins and is off.
+[pins]
+status-light = false
+
+[pins.can]
+tx = 4
+rx = 5
+
+[pins.uart]
+tx = 6
+rx = 7
+
+[pins.display]
+bus = "i2c"
+sda = 8
+scl = 9
+
+[pins.debug-log]
+tx = 43
+
+[pins.charging-switch]
+pin = 1
+kind = "switch"
+closes-to = "gnd"
+
+[pins.discharging-switch]
+pin = 2
+kind = "button"
+closes-to = "3v3"
+
+[pins.buzzer]
+pin = 10
+sounds-on = "low"
+
+[pins.alarm-output]
+pin = 11
+on-when = "high"

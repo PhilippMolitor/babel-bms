@@ -1140,3 +1140,27 @@ input[type="range"] { padding: 0; border: 0; background: none; cursor: pointer; 
 .rules:empty { display: none; }
 .rules > .feat:first-child { border-top: 0; }
 .try { display: flex; align-items: center; gap: 0.75rem; margin-top: 1.25rem; }
+
+/* Backup: a file's parts, side by side where there is room */
+.file-btn { cursor: pointer; }
+.file-btn:has(input:focus-visible) { box-shadow: var(--focus); }
+.file-btn.disabled { opacity: 0.5; cursor: not-allowed; }
+.file-btn input { cursor: inherit; }
+.group > h2 + .hint { margin-top: 0.4rem; }
+.group:has(> .actions) { padding-bottom: 1.5rem; }
+.backup-file { margin-top: 1.5rem; }
+.backup-file b { display: block; overflow-wrap: anywhere; }
+.backup-file small { color: var(--ink-3); font-size: var(--t-sm); }
+.part-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 0.5rem; margin: 1rem 0 0.75rem; }
+.part-pick { display: flex; align-items: flex-start; gap: 0.7rem; padding: 0.6rem 0.75rem; border-radius: var(--r); background: color-mix(in srgb, var(--ink) 4%, transparent); cursor: pointer; }
+.part-pick > input { flex: none; width: 1.1rem; height: 1.1rem; margin-top: 0.2rem; accent-color: var(--accent); cursor: inherit; }
+.part-pick > span:not(.spinner, .done, .failed) { flex: 1; min-width: 0; }
+.part-pick b { display: block; font-size: var(--t-md); font-weight: 600; }
+.part-pick small { display: block; color: var(--ink-3); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.part-pick small.note { margin-top: 0.25rem; color: var(--warn); }
+.part-pick small.failed { margin-top: 0.25rem; color: var(--bad); }
+.part-pick.off b { color: var(--ink-3); font-weight: 500; }
+.part-pick > .spinner, .part-pick > .done, .part-pick > .failed { flex: none; margin-top: 0.2rem; }
+.part-pick > .done { color: var(--good); }
+.part-pick > .failed { color: var(--bad); }
+.problems { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: var(--t-sm); overflow-wrap: anywhere; }

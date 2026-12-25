@@ -124,6 +124,7 @@ pub(crate) fn icon(name: &'static str) -> impl IntoView {
         "minus" => "M5 12h14",
         "trash" => "M3 6h18M8 6V3h8v3M6 6l1 15h10l1-15M10 11v5M14 11v5",
         "copy" => "M9 9h11v11H9zM5 15H4V4h11v1",
+        "file" => "M14 2H6v20h12V6zM14 2v4h4M9 12h6M9 16h6",
         "undo" => "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
         "redo" => "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
         "left" => "M19 12H5M11 6l-6 6 6 6",

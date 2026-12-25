@@ -183,9 +183,15 @@ The demo's board sends to Home Assistant and finds four WiFi networks; any passw
 
 A new command in the setup protocol needs an answer in `demo/board.rs` too; the compiler points at the missing match arm.
 
+## Settings backup
+
+The Backup page (`tools/web/src/backup`) turns what the board said about its settings into a TOML file and back; the board knows nothing of files. `file.rs` has the format and checks a file completely before anything is sent, `restore.rs` turns it into the commands for this board. Status lines never have passwords, so the page asks for them with `SECRETS`; the answers go only to the link that asked and stay out of the Log page. Whoever can open the setup page can get them, as they can already change every setting.
+
+A new setting belongs in the file too: add its key to `file.rs` and a value other than the usual one to `example.toml`. The tests restore that file to the demo's board and expect the same file back.
+
 ## Setup protocol
 
-The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 proto=vesc id=10 kbps=500 hz=10`, `HOTSPOT name=Garage%20pack pass=secret123`, `WIFI on=1 ssid=Home pass=secret123`, `MQTT on=1 host=homeassistant.local`, `NUT on=1`, `BOOTLOADER`.
+The board shows up as a USB serial port ("BabelBMS Battery") next to the battery. The protocol is plain text lines (`crates/bms-console`), so a serial terminal works too: `HELLO`, `STATUS`, `SCAN`, `PAIR kind=jbd addr=A4:C1:37:12:34:56 rnd=0 pin=123456`, `FORGET`, `WATCH on=1`, `PINS can=4,5`, `CAN on=1 proto=vesc id=10 kbps=500 hz=10`, `HOTSPOT name=Garage%20pack pass=secret123`, `WIFI on=1 ssid=Home pass=secret123`, `MQTT on=1 host=homeassistant.local`, `NUT on=1`, `SECRETS`, `BOOTLOADER`.
 
 ## Releases
 

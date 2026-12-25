@@ -785,6 +785,20 @@ impl PinsUpdate {
         u
     }
 
+    /// Makes the pins `pins`: a feature without any there is switched off.
+    pub fn all(pins: Pins) -> Self {
+        Self {
+            can: Some(pins.can),
+            uart: Some(pins.uart),
+            display: Some(pins.display),
+            log: Some(pins.log),
+            switches: pins.switches.map(Some),
+            buzzer: Some(pins.buzzer),
+            alarm_out: Some(pins.alarm_out),
+            light: Some(pins.light),
+        }
+    }
+
     /// Switches `f` off.
     pub fn off(f: Feature) -> Self {
         let mut u = Self::default();

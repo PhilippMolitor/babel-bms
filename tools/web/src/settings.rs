@@ -33,6 +33,7 @@ pub(crate) enum Page {
     Nut,
     Wifi,
     Pins,
+    Backup,
     Firmware,
     Log,
 }
@@ -58,7 +59,7 @@ impl Group {
 }
 
 impl Page {
-    const ALL: [Page; 13] = [
+    const ALL: [Page; 14] = [
         Page::Overview,
         Page::Bms,
         Page::Alarms,
@@ -70,6 +71,7 @@ impl Page {
         Page::Nut,
         Page::Wifi,
         Page::Pins,
+        Page::Backup,
         Page::Firmware,
         Page::Log,
     ];
@@ -83,7 +85,7 @@ impl Page {
             | Page::HomeAssistant
             | Page::Mqtt
             | Page::Nut => Group::SendsTo,
-            Page::Wifi | Page::Pins | Page::Firmware | Page::Log => Group::Board,
+            Page::Wifi | Page::Pins | Page::Backup | Page::Firmware | Page::Log => Group::Board,
         }
     }
 
@@ -100,6 +102,7 @@ impl Page {
             Page::Nut => "Network UPS",
             Page::Wifi => "WiFi",
             Page::Pins => "Pins and light",
+            Page::Backup => "Backup",
             Page::Firmware => "Firmware",
             Page::Log => "Log",
         }
@@ -118,6 +121,7 @@ impl Page {
             Page::Nut => "server",
             Page::Wifi => "wifi",
             Page::Pins => "chip",
+            Page::Backup => "file",
             Page::Firmware => "download",
             Page::Log => "terminal",
         }
@@ -136,6 +140,7 @@ impl Page {
             Page::Nut => "network-ups",
             Page::Wifi => "wifi",
             Page::Pins => "pins",
+            Page::Backup => "backup",
             Page::Firmware => "firmware",
             Page::Log => "log",
         }
