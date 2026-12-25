@@ -5,7 +5,7 @@
 //! Only in the build for the public site (the `site` feature), as is the
 //! page that leads to it (`landing.rs`).
 
-mod board;
+pub(crate) mod board;
 pub(crate) mod pack;
 
 use std::cell::RefCell;

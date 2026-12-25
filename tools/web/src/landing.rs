@@ -177,7 +177,7 @@ fn Band(
 #[component]
 fn Group(by: &'static str, children: Children) -> impl IntoView {
     view! {
-        <div class="group">
+        <div class="topic">
             <h3>{by}</h3>
             <div class="points">{children()}</div>
         </div>

@@ -15,7 +15,7 @@ use wasm_bindgen::prelude::*;
 
 use bms_console::{Command, HotspotUpdate};
 
-use crate::board::{fetch_bytes, js_err};
+use crate::board::{fetch_bytes, js_err, read_file};
 use crate::firmware::{FwUi, Index, PAGES_URL, connected_board, default_release};
 use crate::setup::{Actions, Ctx, Info};
 use crate::state::{Conn, Ui};
@@ -28,8 +28,6 @@ extern "C" {
         bytes: &js_sys::Uint8Array,
         on_progress: &Closure<dyn FnMut(f64, f64)>,
     ) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(js_name = readFile, catch)]
-    async fn read_file(file: &web_sys::File) -> Result<JsValue, JsValue>;
 }
 
 /// Uploads `bytes` and follows the board through its restart.

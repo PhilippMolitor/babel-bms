@@ -13,9 +13,9 @@ use crate::codec::{
 };
 use crate::display::{DisplayUpdate, LayoutUpdate, parse_block, write_block};
 use crate::{
-    CanLimits, CanProtocol, CanSettings, Error, HidSettings, HomeSettings, Line, LinkSettings,
-    MqttUpdate, NutUpdate, OnBattery, PagePass, PinsUpdate, RelayName, RelayPin, RelaySettings,
-    UartProtocol, WifiName, WifiPass,
+    BthomeKey, CanLimits, CanProtocol, CanSettings, Error, HidSettings, HomeSettings, Line,
+    LinkSettings, MqttUpdate, NutUpdate, OnBattery, PagePass, PinsUpdate, RelayName, RelayPin,
+    RelaySettings, UartProtocol, WifiName, WifiPass,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +83,8 @@ pub enum Command {
     /// `ALARMS` alone reads the alarms; with arguments it changes, silences
     /// or tests them.
     Alarms(AlarmsUpdate),
+    /// Send every saved password and PIN (`SECRET ..`), for a backup.
+    Secrets,
 }
 
 /// Changes to the Bluetooth passthrough settings; `None` keeps a setting
@@ -248,8 +250,17 @@ impl WifiUpdate {
 pub struct BthomeUpdate {
     pub on: Option<bool>,
     pub encrypt: Option<bool>,
-    /// The board makes a new key.
-    pub new_key: bool,
+    pub key: Option<KeyChange>,
+}
+
+/// Another key for the Home Assistant broadcast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum KeyChange {
+    /// The board makes a new one.
+    New,
+    /// This one, such as from a backup.
+    Set(BthomeKey),
 }
 
 impl BthomeUpdate {
@@ -483,10 +494,13 @@ impl Command {
                 Self::Bthome(BthomeUpdate {
                     on: flag("on")?,
                     encrypt: flag("encrypt")?,
-                    new_key: match arg(l, "key") {
-                        None => false,
-                        Some("new") => true,
-                        Some(_) => return Err(Error::BadArgument),
+                    key: match arg(l, "key") {
+                        None => None,
+                        Some("new") => Some(KeyChange::New),
+                        Some(k) => {
+                            let key = BthomeKey::parse(k).ok_or(Error::BadArgument)?;
+                            Some(KeyChange::Set(key))
+                        }
                     },
                 })
             }
@@ -556,6 +570,7 @@ impl Command {
             }
             "PINS" => Self::Pins(PinsUpdate::parse(|k| arg(l, k)).ok_or(Error::BadArgument)?),
             "ALARMS" => Self::Alarms(AlarmsUpdate::parse(l).ok_or(Error::BadArgument)?),
+            "SECRETS" => Self::Secrets,
             _ => return Err(Error::UnknownCommand),
         })
     }
@@ -656,10 +671,11 @@ impl Command {
                 if let Some(v) = u.encrypt {
                     write!(w, " encrypt={}", v as u8)?;
                 }
-                if u.new_key {
-                    w.write_str(" key=new")?;
+                match &u.key {
+                    None => Ok(()),
+                    Some(KeyChange::New) => w.write_str(" key=new"),
+                    Some(KeyChange::Set(k)) => write!(w, " key={k}"),
                 }
-                Ok(())
             }
             Self::Hid(u) => {
                 w.write_str("HID")?;
@@ -713,6 +729,7 @@ impl Command {
                 w.write_str("ALARMS")?;
                 u.write(w)
             }
+            Self::Secrets => w.write_str("SECRETS"),
             Self::Link(u) => {
                 w.write_str("LINK")?;
                 if let Some(v) = u.wired {

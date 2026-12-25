@@ -12,12 +12,13 @@
 //! switching to the BMS link via `fet.rs`. Replies and
 //! status changes go to every open link; `DATA` lines only to the links that
 //! asked with `WATCH`, and the firmware log (`log.rs`) only to the links that
-//! asked with `LOG`.
+//! asked with `LOG`. Passwords and PINs go only to the link that asked for
+//! them with `SECRETS`.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bms_console::log::{Level, LogLine, MsgWriter};
-use bms_console::{Command, Line, LineReader, LinkState, Name, Reply, Status};
+use bms_console::{Command, Line, LineReader, LinkState, Name, Reply, Secret, SecretOf, Status};
 use core::cell::RefCell;
 use defmt::debug;
 use embassy_futures::join::join3;
@@ -30,6 +31,7 @@ use embassy_time::{Duration, Ticker, Timer, with_timeout};
 
 use crate::display::Ask;
 use crate::log::info;
+use crate::storage::{STORAGE, Storage};
 
 /// Firmware version (the release tag in release builds).
 pub const VERSION: &str = env!("BABEL_BMS_VERSION");
@@ -78,6 +80,8 @@ static WATCH: PerLink<AtomicBool> = PerLink::new(AtomicBool::new(false), AtomicB
 static LOG: PerLink<AtomicBool> = PerLink::new(AtomicBool::new(false), AtomicBool::new(false));
 /// Each link's place in the firmware log (see `bms_console::LogRing`).
 static LOG_CURSOR: PerLink<AtomicU32> = PerLink::new(AtomicU32::new(0), AtomicU32::new(0));
+/// Whether a link asked for the saved passwords and PINs.
+static SECRETS: PerLink<AtomicBool> = PerLink::new(AtomicBool::new(false), AtomicBool::new(false));
 /// Bumped by every new WiFi session; older ones end (newest browser wins).
 static WIFI_SESSION: AtomicU32 = AtomicU32::new(0);
 
@@ -284,6 +288,11 @@ fn handle(line: &str, sink: Sink) {
                 reply_to(sink, Reply::error("busy"));
             }
         }
+        Command::Secrets => {
+            SECRETS.of(sink).store(true, Ordering::Relaxed);
+            // Also wakes the session, which sends them (`next_secret`).
+            reply_to(sink, Reply::Ok);
+        }
         Command::Display(update) => display(sink, Ask::Panel(update)),
         Command::Layout(update) => display(sink, Ask::Layout(update)),
         Command::ReadBlock(n) => display(sink, Ask::Read(n)),
@@ -296,12 +305,32 @@ fn handle(line: &str, sink: Sink) {
     }
 }
 
+/// The password or PIN saved for `of`, if there is one.
+fn secret(st: &mut Storage, of: SecretOf) -> Option<Secret> {
+    match of {
+        SecretOf::Bms => Secret::new(of, &st.load_pairing()?.pin?),
+        SecretOf::App => Secret::new(of, &st.load_relay().pin),
+        SecretOf::Hotspot => Secret::new(of, &st.load_hotspot().pass),
+        SecretOf::Wifi => Secret::new(of, &st.load_home().pass),
+        SecretOf::Page => Secret::new(of, &st.load_home().page_pass),
+        SecretOf::Mqtt => Secret::new(of, &st.load_mqtt().pass),
+        SecretOf::Nut => Secret::new(of, &st.load_nut().login.pass),
+    }
+}
+
+/// How far a link is with the passwords and PINs it asked for.
+struct Secrets {
+    left: &'static [SecretOf],
+    sent: u8,
+}
+
 /// One client on a link: its incoming commands and outgoing lines.
 pub struct Session {
     sink: Sink,
     ticker: Ticker,
     /// For WiFi: this session's number in [`WIFI_SESSION`].
     id: u32,
+    secrets: Option<Secrets>,
 }
 
 impl Session {
@@ -319,11 +348,13 @@ impl Session {
         OUT.of(sink).clear();
         WATCH.of(sink).store(false, Ordering::Relaxed);
         LOG.of(sink).store(false, Ordering::Relaxed);
+        SECRETS.of(sink).store(false, Ordering::Relaxed);
         OPEN.of(sink).store(true, Ordering::Relaxed);
         Self {
             sink,
             ticker: Ticker::every(Duration::from_secs(1)),
             id,
+            secrets: None,
         }
     }
 
@@ -354,6 +385,9 @@ impl Session {
             if let Ok(l) = OUT.of(sink).try_receive() {
                 return Some(l);
             }
+            if let Some(l) = self.next_secret().await {
+                return Some(l);
+            }
             if let Some(l) = self.next_log_line() {
                 return Some(l);
             }
@@ -377,6 +411,32 @@ impl Session {
                 Either3::Third(()) => {}
             }
         }
+    }
+
+    /// The next password or PIN this link asked for, one at a time: all of
+    /// them don't fit in its queue.
+    async fn next_secret(&mut self) -> Option<Line> {
+        let asked = SECRETS.of(self.sink);
+        if asked.load(Ordering::Relaxed) {
+            asked.store(false, Ordering::Relaxed);
+            self.secrets = Some(Secrets {
+                left: &SecretOf::ALL,
+                sent: 0,
+            });
+        }
+        let secrets = self.secrets.as_mut()?;
+        // The only wait: after it nothing can get lost.
+        let mut storage = STORAGE.lock().await;
+        while let Some((of, left)) = secrets.left.split_first() {
+            secrets.left = left;
+            if let Some(s) = storage.as_mut().and_then(|st| secret(st, *of)) {
+                secrets.sent = secrets.sent.saturating_add(1);
+                return Some(Reply::Secret(s).to_line());
+            }
+        }
+        let count = secrets.sent;
+        self.secrets = None;
+        Some(Reply::SecretsDone { count }.to_line())
     }
 
     /// The next firmware log line this link hasn't had, if it asked for them.

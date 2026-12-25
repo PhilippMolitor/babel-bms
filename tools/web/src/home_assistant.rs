@@ -1,7 +1,7 @@
 //! Home Assistant: the readings as a BTHome broadcast over Bluetooth,
 //! the key Home Assistant asks for, and what it gets.
 
-use bms_console::{BthomeState, BthomeStatus, BthomeUpdate, Command};
+use bms_console::{BthomeState, BthomeStatus, BthomeUpdate, Command, KeyChange};
 use bms_core::BatteryState;
 use leptos::prelude::*;
 
@@ -155,7 +155,7 @@ pub(crate) fn HomeAssistantForm(ctx: Ctx) -> impl IntoView {
     let new_key = move |_| {
         let before = key.get_untracked();
         let update = BthomeUpdate {
-            new_key: true,
+            key: Some(KeyChange::New),
             ..BthomeUpdate::default()
         };
         ctx.run(ui.change(Command::Bthome(update), move |_| {

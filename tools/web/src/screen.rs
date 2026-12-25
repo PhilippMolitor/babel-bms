@@ -175,6 +175,9 @@ impl Sync {
 /// How long the board may take to answer before the command counts as lost.
 const ANSWER_MS: u32 = 2000;
 
+/// How long replacing the whole layout may take: a command for each block.
+const REPLACE_SECS: u32 = 20;
+
 /// The display as the page knows it; all `Copy` handles.
 #[derive(Clone, Copy)]
 pub(crate) struct Screen {
@@ -346,6 +349,22 @@ impl Screen {
     /// Whether everything here is also in the board's flash.
     pub(crate) fn all_saved(self) -> bool {
         self.sent.get() && self.saved.get()
+    }
+}
+
+impl Screen {
+    /// Puts `l` on the board and saves it there.
+    pub(crate) async fn replace(self, ui: crate::state::Ui, l: Layout) -> Result<(), String> {
+        // With another panel the board's own layout is read first.
+        let read = move |_: &crate::state::Ui| self.layout.with_untracked(Option::is_some);
+        ui.wait(REPLACE_SECS, read).await?;
+        if !self.edit(|now| *now = l) {
+            return Err("The layout doesn't fit this display.".into());
+        }
+        self.save();
+        let saved =
+            move |_: &crate::state::Ui| self.sent.get_untracked() && self.saved.get_untracked();
+        ui.wait(REPLACE_SECS, saved).await
     }
 }
 

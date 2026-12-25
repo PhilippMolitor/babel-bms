@@ -10,10 +10,10 @@ use bms_console::{
     AlarmAction, AlarmsStatus, AlarmsUpdate, BthomeKey, BthomeSettings, BthomeState, BthomeStatus,
     BthomeUpdate, CanBus, CanSettings, CanStatus, Command, DisplayAddr, DisplayState,
     DisplayStatus, DisplayUpdate, Groups, HidSettings, HidStatus, HomeSettings, HotspotSettings,
-    HotspotStatus, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings, LinkState, MqttSettings,
-    MqttState, MqttStatus, Name, Network, NutSettings, NutStatus, PairError, PinSource, Pins,
-    PinsStatus, PinsUpdate, RelaySettings, RelayStatus, Reply, Status, UartProtocol, WifiState,
-    WifiStatus, WifiUpdate, kind_str,
+    HotspotStatus, KeyChange, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings, LinkState,
+    MqttSettings, MqttState, MqttStatus, Name, Network, NutSettings, NutStatus, PairError,
+    PinSource, Pins, PinsStatus, PinsUpdate, RelaySettings, RelayStatus, Reply, Secret, SecretOf,
+    Status, UartProtocol, WifiState, WifiStatus, WifiUpdate, kind_str,
 };
 use bms_core::BatteryState;
 use bms_display::panel::{Panel, PanelSettings};
@@ -466,6 +466,7 @@ impl DemoBoard {
                 Reply::Link(self.link)
             }
             Command::Pins(u) => self.set_pins(&u),
+            Command::Secrets => self.tell_secrets(),
             Command::Display(u) => self.set_display(&u),
             Command::Alarms(u) => self.set_alarms(&u),
             Command::Layout(u) => self.screen.layout(&u),
@@ -845,11 +846,34 @@ impl DemoBoard {
         let s = &mut self.bthome;
         s.on = u.on.unwrap_or(s.on);
         s.encrypt = u.encrypt.unwrap_or(s.encrypt);
-        if u.new_key {
-            let [first, second] = KEYS.map(BthomeKey);
-            s.key = Some(if s.key == Some(first) { second } else { first });
+        match u.key {
+            Some(KeyChange::New) => {
+                let [first, second] = KEYS.map(BthomeKey);
+                s.set_key(if s.key == Some(first) { second } else { first });
+            }
+            Some(KeyChange::Set(key)) => s.restore_key(key),
+            None => {}
         }
         self.bthome_status()
+    }
+
+    fn tell_secrets(&mut self) -> Reply {
+        let bms = self.paired.as_ref().and_then(|p| p.pin.as_deref());
+        let all = [
+            (SecretOf::Bms, bms.unwrap_or_default()),
+            (SecretOf::App, &self.relay.pin),
+            (SecretOf::Hotspot, &self.hotspot.pass),
+            (SecretOf::Wifi, &self.wifi.pass),
+            (SecretOf::Page, &self.wifi.page_pass),
+            (SecretOf::Mqtt, &self.mqtt.pass),
+            (SecretOf::Nut, &self.nut.login.pass),
+        ];
+        let saved = all.into_iter().filter_map(|(of, s)| Secret::new(of, s));
+        let before = self.out.len();
+        self.out.extend(saved.map(Reply::Secret));
+        Reply::SecretsDone {
+            count: (self.out.len() - before) as u8,
+        }
     }
 
     fn bthome_status(&self) -> Reply {

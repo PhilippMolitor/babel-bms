@@ -96,6 +96,18 @@ impl Settings {
         }
     }
 
+    /// Takes a key from a backup. One that isn't in use here was in use
+    /// before, by a board that has forgotten how far its counter was, and
+    /// Home Assistant ignores packets that count from lower down again. So
+    /// the counter goes on from the middle, further than nearly any board
+    /// gets, with as many starts left.
+    pub fn restore_key(&mut self, key: Key) {
+        if self.key != Some(key) {
+            self.set_key(key);
+            self.counter = self.counter.max(u16::MAX / 2);
+        }
+    }
+
     pub fn to_bytes(&self) -> [u8; Self::LEN] {
         let mut b = [0u8; Self::LEN];
         b[..4].copy_from_slice(&MAGIC);
@@ -177,5 +189,19 @@ mod tests {
         assert_eq!(s.claim(), None);
         s.set_key(Key([2; 16]));
         assert_eq!(s.claim(), Some(1));
+    }
+
+    #[test]
+    fn a_restored_key_counts_on_from_further_up() {
+        let mut s = Settings::default();
+        s.restore_key(Key([1; 16]));
+        assert_eq!(s.key, Some(Key([1; 16])));
+        assert_eq!(s.claim(), Some(0x8000));
+        // The key in use: nothing to skip.
+        s.restore_key(Key([1; 16]));
+        assert_eq!(s.claim(), Some(0x8001));
+        s.counter = 0x9000;
+        s.restore_key(Key([2; 16]));
+        assert_eq!(s.claim(), Some(0x9001));
     }
 }

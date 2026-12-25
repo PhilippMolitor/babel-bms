@@ -23,6 +23,7 @@ bthome = { path = "../../crates/bthome" }
 can-bus = { path = "../../crates/can-bus" }
 console_error_panic_hook = "0.1"
 gloo-timers = { version = "0.4", features = ["futures"] }
+heapless = "0.9"
 js-sys = "0.3"
 leptos = { version = "0.8", features = ["csr"] }
 mqtt-out = { path = "../../crates/mqtt-out" }
@@ -30,6 +31,16 @@ nut-server = { path = "../../crates/nut-server" }
 onboard-web = { path = "../../crates/onboard-web" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = {
+  version = "1",
+  default-features = false,
+  features = [
+    "display",
+    "parse",
+    "serde",
+    "std",
+  ]
+}
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = {

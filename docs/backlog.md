@@ -17,3 +17,7 @@ Later work. Each item has an id (used in commits), a why, and a complexity (S, M
 - **HID-2 Accessory battery on macOS (M).** macOS types a HID power device whose top-level usage is `0x84:0x06` Peripheral Device as an accessory battery, not a UPS: no "on UPS power" alert, and no UPS shutdown either (which Macs with their own battery skip anyway). Windows' `hidbatt` only takes the UPS collection, so this would be a second descriptor behind a setting. Check how macOS shows it before offering it.
 - **HID-4 Own USB product ID and a serial number per board (S).** The firmware uses pid.codes' test pair `1209:0001`, which is not meant for distribution, and reports the serial number `0001` on every board, so two boards on one computer can't be told apart. pid.codes gives IDs only to projects under a recognized open source license; Espressif gives them to devices built on its chips (`espressif/usb-pids`). The serial number can come from the chip's MAC address. USB IDs are a stop-and-ask item (`AGENTS.md`).
 - **HID-3 Get the final USB IDs into UPower's list (S).** Once the board has its own VID/PID (`HID-4`), send it to NUT (which generates UPower's `95-upower-hid.hwdb`) so Linux needs no manual step.
+
+## Web app
+
+- **WEB-1 Make the settings backup smaller (M).** Reading and writing TOML adds about 160 KB to the packed web app, which leaves about 59 KB free in the board's `web` partition (0xE0000 bytes). Most of it is the code serde derives for each table of `tools/web/src/backup/file.rs`; a table-driven reader and writer would need less.

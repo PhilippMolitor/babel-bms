@@ -108,7 +108,7 @@ pub(crate) fn computer_info(ui: Ui) -> Info {
 
 /// Sends the settings; the computer reads what the board is only when it
 /// connects, so switching it on or off restarts the board.
-async fn apply(
+pub(crate) async fn apply(
     ui: Ui,
     update: HidUpdate,
     has: impl Fn(HidSettings) -> bool + 'static,
