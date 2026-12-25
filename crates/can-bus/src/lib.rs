@@ -207,8 +207,10 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Off: a board that lost its settings must not send a VESC's frames to
+    /// whatever else it is wired to.
     pub const DEFAULT: Self = Self {
-        enabled: true,
+        enabled: false,
         protocol: Protocol::Vesc,
         node_id: Protocol::Vesc.default_node_id(),
         kbps: Protocol::Vesc.default_kbps(),
@@ -338,6 +340,7 @@ mod tests {
         b[4] ^= 1;
         assert_eq!(Settings::from_bytes(&b), None);
         assert!(Settings::default().is_valid());
+        assert!(!Settings::default().enabled);
         assert!(!Settings { kbps: 300, ..s }.is_valid());
         let with = |protocol, node_id| Settings {
             protocol,
@@ -366,6 +369,7 @@ mod tests {
     #[test]
     fn an_inverter_needs_every_limit() {
         let with = |limits| Settings {
+            enabled: true,
             protocol: Protocol::Inverter,
             limits,
             ..Settings::default()

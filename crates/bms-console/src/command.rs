@@ -35,6 +35,9 @@ pub enum Command {
     Watch(bool),
     /// Send firmware log lines (`LOG ..`), starting with the ones kept.
     Log(bool),
+    /// `LOST` alone reads which settings were lost; `true` (`clear=1`)
+    /// stops listing them.
+    Lost(bool),
     Bootloader,
     /// `CAN` alone reads the CAN settings; with arguments it changes them.
     Can(CanUpdate),
@@ -420,6 +423,10 @@ impl Command {
                     .and_then(parse_bool)
                     .ok_or(Error::BadArgument)?,
             ),
+            "LOST" => Self::Lost(match arg(l, "clear") {
+                None => false,
+                Some(v) => parse_bool(v).ok_or(Error::BadArgument)?,
+            }),
             "BOOTLOADER" => Self::Bootloader,
             "CAN" => {
                 fn num<T: core::str::FromStr>(l: &str, k: &str) -> Result<Option<T>, Error> {
@@ -590,6 +597,8 @@ impl Command {
             Self::Forget => w.write_str("FORGET"),
             Self::Watch(on) => write!(w, "WATCH on={}", *on as u8),
             Self::Log(on) => write!(w, "LOG on={}", *on as u8),
+            Self::Lost(false) => w.write_str("LOST"),
+            Self::Lost(true) => w.write_str("LOST clear=1"),
             Self::Bootloader => w.write_str("BOOTLOADER"),
             Self::Can(u) => {
                 w.write_str("CAN")?;

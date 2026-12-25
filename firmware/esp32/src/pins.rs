@@ -18,7 +18,7 @@ use esp_hal::gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Out
 
 use crate::board::PINS as BOARD;
 use crate::console;
-use crate::log::{info, warn};
+use crate::log::info;
 use crate::storage::STORAGE;
 
 /// The pins in use since start-up.
@@ -33,21 +33,13 @@ pub async fn load() -> Pins {
         // Nothing can be saved: nothing is switched on either.
         None => Pins::default(),
     };
-    let pins = match pins.check(&BOARD) {
-        Ok(()) => pins,
-        // Saved by firmware for another board.
-        Err(e) => {
-            warn!("saved pins: {}; every feature stays off", e);
-            Pins::default()
-        }
-    };
     RUNNING.lock(|r| r.set(Some(pins)));
     pins
 }
 
 /// A pin [`load`] returned, for the one feature it belongs to.
 pub fn take(gpio: u8) -> AnyPin<'static> {
-    // Safety: `Pins::check` made sure that the pin exists on this board and
+    // Safety: `Pins::check` (`Storage::load_pins`) made sure that the pin exists on this board and
     // that one feature has it, or it is one a built-in part needs held,
     // which `check` gives to nobody. `main` hands each feature its pins once, and
     // touches no other pins than the board's own BOOT and USB, which

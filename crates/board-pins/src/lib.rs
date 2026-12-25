@@ -624,12 +624,6 @@ impl Pins {
         b
     }
 
-    /// Whether these bytes are, or once were, a pins record: a damaged one
-    /// must not read as a board that never had one.
-    pub fn is_record(b: &[u8; Self::LEN]) -> bool {
-        b[..3] == Self::MAGIC
-    }
-
     /// `None` for erased, foreign or damaged bytes.
     pub fn from_bytes(b: &[u8; Self::LEN]) -> Option<Self> {
         if b[..3] != Self::MAGIC || b[Self::LEN - 1] != checksum(&b[..Self::LEN - 1]) || b[3] > 1 {

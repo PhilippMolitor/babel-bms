@@ -11,7 +11,6 @@
 //! - [`mdns`]: answers the board's `.local` name on the home network.
 //! - [`origin`]: tells requests from the board's own page from others.
 //! - [`wifi`]: the hotspot's name and password, as saved in flash.
-//! - [`words`]: records of any length as the whole words flash writes.
 //!
 //! The firmware only moves bytes between these and the flash or the network.
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
@@ -26,7 +25,6 @@ pub mod mdns;
 pub mod origin;
 pub mod update;
 pub mod wifi;
-pub mod words;
 
 /// Flash sector size: every region here is erased and written in sectors.
 pub const SECTOR: usize = 4096;

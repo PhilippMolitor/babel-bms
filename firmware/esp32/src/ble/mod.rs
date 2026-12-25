@@ -271,7 +271,9 @@ pub async fn ble_task(controller: Controller) -> ! {
                     let wired = link::current().map_or(wired, |l| l.wired);
                     app.command(cmd, wired).await;
                 }
-                Either4::Third(()) => app.forget().await,
+                Either4::Third(()) => {
+                    app.forget().await;
+                }
             }
         }
     };
@@ -297,7 +299,9 @@ impl App {
                 let pin_before = p.pin.clone();
                 let result = run_session(self.stack, &mut self.central, &mut p, false).await;
                 if p.pin != pin_before {
-                    save(&p).await;
+                    if !save(&p).await {
+                        console::reply(Reply::error("saving the PIN failed"));
+                    }
                     self.pairing = Some(p);
                     show_pairing(&self.pairing);
                 }
@@ -371,9 +375,12 @@ impl App {
                     Ok(Err(e)) => Err(e.into()),
                     Err(_) => Err(PairError::Failed),
                 };
+                let result = match result {
+                    Ok(()) if !save(&p).await => Err(PairError::NotSaved),
+                    r => r,
+                };
                 match result {
                     Ok(()) => {
-                        save(&p).await;
                         console::reply(Reply::Paired {
                             kind,
                             addr,
@@ -390,14 +397,16 @@ impl App {
                 }
             }
             Command::Forget => {
-                self.forget().await;
-                console::reply(Reply::Ok);
+                if self.forget().await {
+                    console::reply(Reply::Ok);
+                }
             }
             // Handled by the console or the CAN task.
             Command::Hello
             | Command::Status
             | Command::Watch(_)
             | Command::Log(_)
+            | Command::Lost(_)
             | Command::Bootloader
             | Command::Can(_)
             | Command::Hotspot(_)
@@ -420,19 +429,27 @@ impl App {
         }
     }
 
-    async fn forget(&mut self) {
-        if let Some(s) = STORAGE.lock().await.as_mut() {
-            s.forget_pairing();
+    /// Forgets the BMS, unless the flash still has it afterwards.
+    async fn forget(&mut self) -> bool {
+        let forgotten = match STORAGE.lock().await.as_mut() {
+            Some(s) => s.forget_pairing(),
+            None => true,
+        };
+        if !forgotten {
+            console::reply(Reply::error("forgetting the BMS failed"));
+            return false;
         }
         self.pairing = None;
         self.backoff = BACKOFF_MIN;
         show_pairing(&self.pairing);
+        true
     }
 }
 
-async fn save(p: &Pairing) {
-    if let Some(s) = STORAGE.lock().await.as_mut() {
-        s.save_pairing(p);
+async fn save(p: &Pairing) -> bool {
+    match STORAGE.lock().await.as_mut() {
+        Some(s) => s.save_pairing(p),
+        None => false,
     }
 }
 

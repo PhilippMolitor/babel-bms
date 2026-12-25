@@ -22,6 +22,7 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `crates/bms-ble` | Recognising BMSes in BLE advertisements, the stored pairing, the rules a live link follows (when to give up, PIN order), the phone app passthrough (`relay`: its settings, advertisement and what crosses) | `no_std`, host-tested |
 | `crates/bms-console` | Setup protocol on the board's USB serial port and WebSocket | `no_std`, host-tested |
 | `crates/onboard-web` | WiFi and on-board web UI: hotspot and home network settings, asset bundle format, update checks, captive DNS, `.local` name, request checks, quick-reset counter | `no_std`, host-tested |
+| `crates/settings-store` | The settings in flash, on `sequential-storage`: one record for each group, safe against a power cut during a save, and the list of groups that were lost | `no_std`, host-tested on a flash that loses power at every step of a save |
 | `crates/bthome` | The battery as BTHome v2 broadcasts for Home Assistant: packets, encryption, the packet counter, settings | `no_std`, host-tested on the published encryption example and packets read by Home Assistant's own parser |
 | `crates/dronecan-battery` | The battery state as a DroneCAN smart battery for autopilots | `no_std`, host-tested against frames from pydronecan, DroneCAN's own encoder |
 | `crates/hid-power` | HID Power Device report descriptor, reports, and the computer-side settings (when to claim battery power) | `no_std`, host-tested |
@@ -61,7 +62,7 @@ The full command list is in [`AGENTS.md`](../AGENTS.md#commands).
 
 The ESP32-S3 and ESP32-C3 have a USB download mode in ROM, so no programmer is needed. Hold **BOOT** while plugging in (or press RESET while holding BOOT). A board already running BabelBMS can be sent there by the setup app ("Update this board") or the console `BOOTLOADER` command.
 
-`cargo xtask flash` writes the firmware with espflash. `cargo xtask image` builds the one merged image the setup app writes at offset 0. Settings live at the end of flash (`firmware/esp32/partitions.csv`), so updates keep them.
+`cargo xtask flash` writes the firmware with espflash. `cargo xtask image` builds the one merged image the setup app writes at offset 0. Settings live at the end of flash (`firmware/esp32/partitions.csv`), so updates keep them. A new group of settings is a `Group` in `crates/settings-store` and its load and save in `storage.rs`. When a record's format changes, change its first bytes too: the board then lists that group as lost (`LOST`) and the setup app asks for it again.
 
 The setup app shows the firmware log on its Log page under "Device log", over USB and over WiFi (the page's "Messages" view lists the raw protocol lines and the installer's output): the board keeps its latest 40 lines and streams new ones to every link that sent `LOG on=1` (`firmware/esp32/src/log.rs`). Log with `crate::log::{info, warn, error}`, which take `core::fmt` arguments and also write to defmt. `defmt::debug!` stays on UART only, so command echoes with PINs never reach a page.
 

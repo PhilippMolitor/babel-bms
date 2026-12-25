@@ -1,7 +1,7 @@
 //! Labels, colours, icons and number formats shared by the panels.
 
 use bms_ble::BmsKind;
-use bms_console::{Level, LinkState, PairError};
+use bms_console::{Group, Groups, Level, LinkState, PairError};
 use bms_core::BatteryState;
 use leptos::prelude::*;
 
@@ -25,7 +25,46 @@ pub(crate) fn pair_error(e: PairError) -> &'static str {
             "The BMS is password protected and the PIN didn't work (the factory PINs were tried too)."
         }
         PairError::Failed => "Bluetooth error or timeout. Try again.",
+        PairError::NotSaved => "The BMS answered, but the board couldn't save it. Try again.",
     }
+}
+
+/// A group of settings as part of a sentence.
+fn group_label(g: Group) -> &'static str {
+    match g {
+        Group::Pairing => "the paired BMS",
+        Group::Can => "the CAN bus",
+        Group::Hotspot => "the hotspot",
+        Group::Link => "the BMS connection",
+        Group::Hid => "the USB battery",
+        Group::Relay => "the phone app connection",
+        Group::Pins => "the pins",
+        Group::Display => "the display",
+        Group::Layout => "the display layout",
+        Group::Mqtt => "MQTT",
+        Group::Nut => "the network UPS",
+        Group::Wifi => "the home WiFi",
+        Group::Bthome => "Home Assistant",
+        Group::Alarms => "the alarms",
+    }
+}
+
+/// What the page says while the board lists settings it lost.
+pub(crate) fn lost_text(lost: Groups) -> Option<String> {
+    let mut names = lost.iter().map(group_label).collect::<Vec<_>>();
+    let last = names.pop()?;
+    let list = match names.is_empty() {
+        true => last.to_string(),
+        false => format!("{} and {last}", names.join(", ")),
+    };
+    let open = if lost.contains(Group::Hotspot) {
+        " The hotspot has no password now."
+    } else {
+        ""
+    };
+    Some(format!(
+        "The board lost its settings for {list} and uses the defaults. Please set this up again.{open}"
+    ))
 }
 
 pub(crate) fn state_label(s: LinkState) -> &'static str {
@@ -292,6 +331,21 @@ pub(crate) fn fmt_milli(v: i64, unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_lost_settings() {
+        assert_eq!(lost_text(Groups::NONE), None);
+        let some = Groups::NONE.with(Group::Can);
+        assert!(
+            lost_text(some)
+                .unwrap()
+                .contains("for the CAN bus and uses")
+        );
+        let some = some.with(Group::Hotspot).with(Group::Alarms);
+        let text = lost_text(some).unwrap();
+        assert!(text.contains("for the CAN bus, the hotspot and the alarms and uses"));
+        assert!(text.contains("no password"));
+    }
 
     fn state(ma: i32, rem: u32, full: u32) -> BatteryState {
         BatteryState {

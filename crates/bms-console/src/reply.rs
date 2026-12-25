@@ -19,8 +19,9 @@ use crate::display::{DisplayStatus, LayoutStatus, parse_block, write_block};
 use crate::log::{Level, LogLine};
 use crate::secrets::Secret;
 use crate::{
-    BthomeKey, CanLimits, CanProtocol, CanSettings, HidSettings, Line, LinkSettings, MqttStatus,
-    Name, NutStatus, OnBattery, PinSource, Pins, PinsUpdate, RelayName, UartProtocol, WifiName,
+    BthomeKey, CanLimits, CanProtocol, CanSettings, Groups, HidSettings, Line, LinkSettings,
+    MqttStatus, Name, NutStatus, OnBattery, PinSource, Pins, PinsUpdate, RelayName, UartProtocol,
+    WifiName,
 };
 
 /// The hotspot's settings and state, as in a `HOTSPOT` line.
@@ -313,15 +314,18 @@ pub enum PairError {
     WrongPin,
     /// A Bluetooth error, or it took too long.
     Failed,
+    /// The BMS answered, but the pairing couldn't be saved.
+    NotSaved,
 }
 
 impl PairError {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Connect,
         Self::NotABms,
         Self::NoData,
         Self::WrongPin,
         Self::Failed,
+        Self::NotSaved,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -331,6 +335,7 @@ impl PairError {
             Self::NoData => "no-data",
             Self::WrongPin => "wrong-pin",
             Self::Failed => "failed",
+            Self::NotSaved => "not-saved",
         }
     }
 
@@ -396,6 +401,8 @@ pub enum Reply {
     },
     /// A firmware log line (after `LOG on=1`).
     Log(LogLine),
+    /// The settings that were lost.
+    Lost(Groups),
     Ok,
     Err(Name),
 }
@@ -587,6 +594,7 @@ impl Reply {
                 write!(w, "LOG t={} lvl={} msg=", l.ms, l.level.as_str())?;
                 encode_into(w, &l.msg)
             }
+            Self::Lost(g) => write!(w, "LOST groups={g}"),
             Self::Ok => w.write_str("OK"),
             Self::Err(m) => {
                 w.write_str("ERR msg=")?;
@@ -742,6 +750,7 @@ impl Reply {
                 level: Level::parse(arg(l, "lvl")?)?,
                 msg: decode(arg(l, "msg").unwrap_or(""))?,
             }),
+            "LOST" => Self::Lost(Groups::parse(arg(l, "groups")?)?),
             "OK" => Self::Ok,
             "ERR" => Self::Err(decode(arg(l, "msg").unwrap_or(""))?),
             _ => return None,

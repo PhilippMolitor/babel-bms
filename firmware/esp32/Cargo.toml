@@ -66,6 +66,7 @@ inverter-can = { path = "../../crates/inverter-can", features = ["defmt"] }
 mqtt-out = { path = "../../crates/mqtt-out", features = ["defmt"] }
 nut-server = { path = "../../crates/nut-server", features = ["defmt"] }
 onboard-web = { path = "../../crates/onboard-web", features = ["defmt"] }
+settings-store = { path = "../../crates/settings-store", features = ["defmt"] }
 status-light = { path = "../../crates/status-light", features = ["defmt"] }
 vesc-can = { path = "../../crates/vesc-can", features = ["defmt"] }
 

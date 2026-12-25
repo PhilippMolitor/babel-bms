@@ -3,9 +3,10 @@
 use bms_ble::BmsKind;
 use bms_console::{
     AlarmsStatus, AlarmsUpdate, BthomeStatus, BthomeUpdate, CanStatus, CanUpdate, Command,
-    DisplayUpdate, HidStatus, HidUpdate, HotspotStatus, HotspotUpdate, LinkSettings, LinkState,
-    LinkUpdate, LogLine, MqttStatus, MqttUpdate, Network, NutStatus, NutUpdate, PinsStatus,
-    PinsUpdate, RelayStatus, RelayUpdate, Reply, Secret, Status, WifiStatus, WifiUpdate,
+    DisplayUpdate, Groups, HidStatus, HidUpdate, HotspotStatus, HotspotUpdate, LinkSettings,
+    LinkState, LinkUpdate, LogLine, MqttStatus, MqttUpdate, Network, NutStatus, NutUpdate,
+    PinsStatus, PinsUpdate, RelayStatus, RelayUpdate, Reply, Secret, Status, WifiStatus,
+    WifiUpdate,
 };
 use bms_core::BatteryState;
 use board_pins::{BuiltIn, Feature};
@@ -113,6 +114,8 @@ pub(crate) struct Ui {
     /// board sent once it is through.
     pub(crate) secrets: RwSignal<Vec<Secret>>,
     pub(crate) secrets_count: RwSignal<Option<u8>>,
+    /// The settings the board lost.
+    pub(crate) lost: RwSignal<Groups>,
     pub(crate) error: RwSignal<String>,
     /// Protocol lines and installer output, for the log page's messages
     /// (without `LOG` lines).
@@ -269,6 +272,7 @@ impl Ui {
             Reply::Layout(l) => self.screen.on_layout(&l),
             Reply::Block(n, b) => self.screen.on_block(n, b),
             Reply::Alarms(a) => self.alarms.set(Some(a)),
+            Reply::Lost(g) => self.lost.set(g),
             Reply::Ok => {}
             Reply::Err(m) => {
                 self.scanning.set(false);
@@ -321,6 +325,7 @@ impl Ui {
         self.relay.set(None);
         self.alarms.set(None);
         self.pins.set(None);
+        self.lost.set(Groups::NONE);
         self.screen.clear();
         self.open.set(None);
         self.scanning.set(false);
@@ -331,6 +336,7 @@ impl Ui {
     fn greet(&self) {
         send(Command::Hello);
         send(Command::Status);
+        send(Command::Lost(false));
         send(Command::Watch(true));
         send(Command::Can(CanUpdate::default()));
         send(Command::Hotspot(HotspotUpdate::default()));

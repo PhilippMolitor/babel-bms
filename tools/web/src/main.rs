@@ -66,16 +66,17 @@ mod view;
 
 use std::time::Duration;
 
+use bms_console::{Command, Groups};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::board::{BOARD, fetch_bytes, is_demo, onboard_info, serial_available};
+use crate::board::{BOARD, fetch_bytes, is_demo, onboard_info, send, serial_available};
 use crate::firmware::{Index, index_url};
 use crate::header::{PackGlance, UpdateLink};
 use crate::screen::Screen;
 use crate::settings::Settings;
 use crate::state::{Conn, PairUi, Ui, now};
-use crate::view::{github_mark, icon, logo};
+use crate::view::{github_mark, icon, logo, lost_text};
 
 /// Where the source lives; `build.rs` names the repository the page was built from.
 const REPO_URL: &str = env!("BABEL_BMS_REPO_URL");
@@ -118,6 +119,7 @@ fn App() -> impl IntoView {
         restarting: RwSignal::new(false),
         secrets: RwSignal::new(Vec::new()),
         secrets_count: RwSignal::new(None),
+        lost: RwSignal::new(Groups::NONE),
         error: RwSignal::new(String::new()),
         log: RwSignal::new(Vec::new()),
         logs: RwSignal::new(Vec::new()),
@@ -238,6 +240,14 @@ fn App() -> impl IntoView {
                     {icon("alert")}
                     <p>{ui.error.get()}</p>
                     <button class="btn quiet" on:click=move |_| ui.error.set(String::new())>"Dismiss"</button>
+                </div>
+            })}
+
+            {move || lost_text(ui.lost.get()).map(|text| view! {
+                <div class="alert bad" role="alert">
+                    {icon("alert")}
+                    <p>{text}</p>
+                    <button class="btn quiet" on:click=move |_| send(Command::Lost(true))>"Dismiss"</button>
                 </div>
             })}
 

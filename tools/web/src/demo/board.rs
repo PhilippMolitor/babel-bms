@@ -9,7 +9,7 @@ use bms_console::log::{Level, LogLine, LogRing, MsgWriter};
 use bms_console::{
     AlarmAction, AlarmsStatus, AlarmsUpdate, BthomeKey, BthomeSettings, BthomeState, BthomeStatus,
     BthomeUpdate, CanBus, CanSettings, CanStatus, Command, DisplayAddr, DisplayState,
-    DisplayStatus, DisplayUpdate, HidSettings, HidStatus, HomeSettings, HotspotSettings,
+    DisplayStatus, DisplayUpdate, Groups, HidSettings, HidStatus, HomeSettings, HotspotSettings,
     HotspotStatus, KeyChange, LayoutAction, LayoutStatus, LayoutUpdate, LinkSettings, LinkState,
     MqttSettings, MqttState, MqttStatus, Name, Network, NutSettings, NutStatus, PairError,
     PinSource, Pins, PinsStatus, PinsUpdate, RelaySettings, RelayStatus, Reply, Secret, SecretOf,
@@ -388,6 +388,8 @@ impl DemoBoard {
                 self.job = Some((self.now + PAIR_MS, Job::Pair { kind, addr, pin }));
                 return;
             }
+            // Nothing here gets lost.
+            Command::Lost(_) => Reply::Lost(Groups::NONE),
             Command::Forget => {
                 self.paired = None;
                 self.show_pairing();
