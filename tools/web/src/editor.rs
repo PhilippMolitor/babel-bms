@@ -411,15 +411,6 @@ impl Picked {
         }
     }
 
-    /// Whether the block can go there, or be that large.
-    fn can_nudge(self, grow: bool, dx: i32, dy: i32) -> bool {
-        let Some((w, h)) = self.screen.size() else {
-            return false;
-        };
-        self.get(|b| dragged(b, grow, dx, dy, grid(w, h)) != *b)
-            .unwrap_or(false)
-    }
-
     fn duplicate(self) {
         let copy = self.now();
         self.add(|_, grid| copy.map(|b| dragged(&b, false, 2, 2, grid)));
@@ -567,41 +558,6 @@ fn icon_button(
             disabled=move || disabled.get() on:click=move |_| run()>{icon(name)}</button>
     }
     .into_any()
-}
-
-/// Moving and sizing the picked block without dragging it.
-#[component]
-fn BlockTools(picked: Picked) -> impl IntoView {
-    let nudge = move |name, label, grow, dx, dy| {
-        let stuck = Signal::derive(move || !picked.can_nudge(grow, dx, dy));
-        icon_button(name, label, stuck, move || picked.nudge(grow, dx, dy))
-    };
-    let size = move |get: fn(&Block) -> u8| {
-        view! { <output class="num">{move || picked.get(get).map_or("–".into(), |v| v.to_string())}</output> }
-    };
-    view! {
-        <div class="osd-place" role="group" aria-label="Place on the grid">
-            <div class="osd-tools">
-                <span class="osd-caption">"Move"</span>
-                {nudge("left", "Move left", false, -1, 0)}
-                {nudge("up", "Move up", false, 0, -1)}
-                {nudge("down", "Move down", false, 0, 1)}
-                {nudge("right", "Move right", false, 1, 0)}
-            </div>
-            <div class="osd-tools">
-                <span class="osd-caption">"Width"</span>
-                {nudge("minus", "Narrower", true, -1, 0)}
-                {size(|b| b.w)}
-                {nudge("plus", "Wider", true, 1, 0)}
-            </div>
-            <div class="osd-tools">
-                <span class="osd-caption">"Height"</span>
-                {nudge("minus", "Shorter", true, 0, -1)}
-                {size(|b| b.h)}
-                {nudge("plus", "Taller", true, 0, 1)}
-            </div>
-        </div>
-    }
 }
 
 #[component]
@@ -834,8 +790,7 @@ fn Preview(ui: Ui, picked: Picked, live: RwSignal<bool>, count: Memo<usize>) -> 
     }
 }
 
-/// A named part of a block's settings: its name at the side, its fields
-/// beside it.
+/// A named group of a block's settings: a tile among the others.
 fn part(name: &'static str, body: impl IntoView + 'static) -> AnyView {
     view! {
         <section class="osd-part" aria-label=name>
@@ -885,12 +840,23 @@ fn Inspector(picked: Picked) -> impl IntoView {
                 }
             >
                 <div class="osd-parts">
-                    {part("Type", kinds(picked))}
-                    {move || kind.get().and_then(|kind| content(picked, kind))}
+                    <section class="osd-part wide" aria-label="Shows">
+                        <h4>"Shows"</h4>
+                        <div class="osd-part-body">
+                            {kinds(picked)}
+                            <div class="osd-row">
+                                {move || kind.get().map(|kind| content(picked, kind))}
+                                {move || if color.get() {
+                                    chip(picked, "Card", "A lighter panel behind the block", |b| b.card, |b, v| b.card = v)
+                                } else {
+                                    chip(picked, "Frame", "A line around the block", |b| b.card, |b, v| b.card = v)
+                                }}
+                            </div>
+                        </div>
+                    </section>
                     {move || shape.get().map(|(kind, metric, stops, ranged)| {
                         fields(picked, kind, metric, stops, ranged, color.get())
                     })}
-                    {part("Place", view! { <BlockTools picked=picked /> })}
                 </div>
             </Show>
         </div>
@@ -949,12 +915,12 @@ const METRIC_GROUPS: [(&str, &[Metric]); 4] = [
 
 /// What a block of this kind shows: its value and its look. Kinds that
 /// show one thing in one way have nothing to choose.
-fn content(picked: Picked, kind: Kind) -> Option<AnyView> {
+fn content(picked: Picked, kind: Kind) -> Vec<AnyView> {
     let mut main = Vec::new();
     if kind.has_metric() {
         main.push(
             view! {
-                <label class="field">
+                <label class="osd-inline">
                     <span>"Value"</span>
                     <select on:change=move |ev| {
                         if let Some(m) = Metric::parse(&event_target_value(&ev)) {
@@ -1007,7 +973,7 @@ fn content(picked: Picked, kind: Kind) -> Option<AnyView> {
             |b, s| b.window = s,
         ));
     }
-    (!main.is_empty()).then(|| part("Shows", main))
+    main
 }
 
 /// A number to type, with its unit after it. `set` gets the text and says
@@ -1043,7 +1009,7 @@ fn number_input(
     }
 }
 
-/// A number field under its name.
+/// A number field after its name; `hint` shows on hover.
 fn number(
     picked: Picked,
     label: &'static str,
@@ -1054,11 +1020,10 @@ fn number(
     set: impl Fn(&mut Block, &str) -> bool + Copy + 'static,
 ) -> AnyView {
     view! {
-        <div class="field">
+        <label class="osd-inline" title=hint>
             <span>{label}</span>
             {number_input(picked, label, step, unit, get, set)}
-            {(!hint.is_empty()).then(|| view! { <small>{hint}</small> })}
-        </div>
+        </label>
     }
     .into_any()
 }
@@ -1073,7 +1038,7 @@ fn choice<T: PartialEq + Copy + Send + Sync + 'static>(
 ) -> AnyView {
     let values: Vec<T> = options.iter().map(|(v, _)| *v).collect();
     view! {
-        <label class="field">
+        <label class="osd-inline">
             <span>{label}</span>
             <select on:change=move |ev| {
                 let at = event_target_value(&ev).parse::<usize>().ok();
@@ -1099,7 +1064,7 @@ fn segments<T: PartialEq + Copy + Send + Sync + 'static>(
     set: impl Fn(&mut Block, T) + Copy + 'static,
 ) -> AnyView {
     view! {
-        <div class="field">
+        <div class="osd-inline">
             <span>{label}</span>
             <div class="segmented" role="group" aria-label=label>
                 {options.into_iter().map(|(v, name)| view! {
@@ -1116,23 +1081,23 @@ fn segments<T: PartialEq + Copy + Send + Sync + 'static>(
     .into_any()
 }
 
-/// Something a block has or hasn't, under its name like the fields beside it.
-fn switch(
+/// Something a block has or hasn't: a button that stays pressed. `hint`
+/// shows on hover.
+fn chip(
     picked: Picked,
     label: &'static str,
+    hint: &'static str,
     get: impl Fn(&Block) -> bool + Copy + Send + Sync + 'static,
     set: impl Fn(&mut Block, bool) + Copy + 'static,
 ) -> AnyView {
     view! {
-        <label class="field osd-toggle">
-            <span>{label}</span>
-            <input
-                type="checkbox"
-                class="switch"
-                prop:checked=move || picked.get(get).unwrap_or_default()
-                on:change=move |ev| { let on = event_target_checked(&ev); picked.set(|b| set(b, on)) }
-            />
-        </label>
+        <button
+            type="button"
+            class="osd-chip"
+            title=hint
+            aria-pressed=move || picked.get(get).unwrap_or_default().to_string()
+            on:click=move |_| picked.set(|b| { let on = !get(b); set(b, on) })
+        >{icon("check")}{label}</button>
     }
     .into_any()
 }
@@ -1172,8 +1137,7 @@ fn swatches(
     };
     let shown = move || get().map(|i| palette().ink(i));
     view! {
-        <div class="osd-inks">
-            <div class="osd-swatches" role="group" aria-label=label
+        <div class="osd-swatches" role="group" aria-label=label
                 style=move || format!("--ground:{};--ring:{}", hex(palette().ground), hex(palette().text))>
                 {Ink::ROLES.map(|r| view! {
                     <button
@@ -1209,8 +1173,6 @@ fn swatches(
                         }
                     />
                 </label>
-            </div>
-            <span class="osd-inks-name">{move || get().map(ink_name)}</span>
         </div>
     }
 }
@@ -1302,7 +1264,7 @@ fn style_label(kind: Kind, style: &str) -> String {
     .into()
 }
 
-/// The parts of a block's settings that depend on what it shows.
+/// The groups of a block's settings that depend on what it shows.
 fn fields(
     picked: Picked,
     kind: Kind,
@@ -1312,11 +1274,6 @@ fn fields(
     color: bool,
 ) -> AnyView {
     let shows_number = !matches!(kind, Kind::Status | Kind::Text);
-    // The number on a cells block is their spread, whatever its bars show.
-    let usual = match kind {
-        Kind::Cells => Metric::CellSpread,
-        _ => metric,
-    };
     // Up and down from the middle: the scale has one end to set.
     let delta = kind == Kind::Cells && metric == Metric::CellSpread;
     let unit = metric.unit(false);
@@ -1324,33 +1281,31 @@ fn fields(
 
     let text = move |label: &'static str| {
         view! {
-            <label class="field">
-                <span>{label}</span>
-                <input
-                    type="text"
-                    maxlength=MAX_TEXT.to_string()
-                    placeholder=move || picked.get(|b| b.title().to_string()).unwrap_or_default()
-                    prop:value=move || picked.get(|b| b.text.to_string()).unwrap_or_default()
-                    on:change=move |ev| {
-                        let text = event_target_value(&ev);
-                        picked.set(|b| {
-                            b.text.clear();
-                            for c in text.trim().chars().filter(|c| !c.is_control()) {
-                                if b.text.push(c).is_err() {
-                                    break;
-                                }
+            <input
+                type="text"
+                aria-label=label
+                maxlength=MAX_TEXT.to_string()
+                placeholder=move || picked.get(|b| b.title().to_string()).unwrap_or_default()
+                prop:value=move || picked.get(|b| b.text.to_string()).unwrap_or_default()
+                on:change=move |ev| {
+                    let text = event_target_value(&ev);
+                    picked.set(|b| {
+                        b.text.clear();
+                        for c in text.trim().chars().filter(|c| !c.is_control()) {
+                            if b.text.push(c).is_err() {
+                                break;
                             }
-                        });
-                    }
-                />
-            </label>
+                        }
+                    });
+                }
+            />
         }
         .into_any()
     };
     let align = move || {
         segments(
             picked,
-            "Alignment",
+            "Align",
             vec![
                 (Align::Left, "Left".into()),
                 (Align::Center, "Center".into()),
@@ -1377,7 +1332,7 @@ fn fields(
             },
         )
     };
-    let bold = move || switch(picked, "Bold", |b| b.bold, |b, v| b.bold = v);
+    let bold = move || chip(picked, "Bold", "", |b| b.bold, |b, v| b.bold = v);
 
     if kind == Kind::Text {
         parts.push(part("Text", vec![text("Text"), align(), height(), bold()]));
@@ -1385,24 +1340,26 @@ fn fields(
         parts.push(part(
             "Label",
             vec![
-                switch(picked, "Show", |b| b.label, |b, v| b.label = v),
-                text("Text"),
+                chip(picked, "Show", "", |b| b.label, |b, v| b.label = v),
+                text("Label"),
             ],
         ));
         let mut main = Vec::new();
         if kind != Kind::Value {
-            main.push(switch(picked, "Show", |b| b.value, |b, v| b.value = v));
+            main.push(chip(picked, "Show", "", |b| b.value, |b, v| b.value = v));
         }
-        main.push(switch(picked, "Unit", |b| b.unit, |b, v| b.unit = v));
+        main.push(chip(picked, "Unit", "", |b| b.unit, |b, v| b.unit = v));
         if metric.signed() && kind.has_metric() {
-            main.push(switch(
+            main.push(chip(
                 picked,
-                "Without sign",
+                "No sign",
+                "Shows the value without its sign",
                 |b| b.absolute,
                 |b, v| b.absolute = v,
             ));
         }
-        let mut decimals = vec![(None, format!("Usual ({})", usual.decimals()))];
+        main.push(bold());
+        let mut decimals = vec![(None, "Auto".into())];
         decimals.extend((0..=3).map(|n| (Some(n), n.to_string())));
         main.push(segments(
             picked,
@@ -1415,7 +1372,6 @@ fn fields(
             main.push(align());
         }
         main.push(height());
-        main.push(bold());
         parts.push(part("Number", main));
     }
 
@@ -1464,9 +1420,10 @@ fn fields(
             ));
         }
         if kind == Kind::Graph {
-            main.push(switch(
+            main.push(chip(
                 picked,
                 "Grid and scale",
+                "",
                 |b| b.scale,
                 |b, v| b.scale = v,
             ));
@@ -1476,21 +1433,8 @@ fn fields(
 
     // An OLED has one color; there a step can only invert its block.
     if kind != Kind::Status && (color || kind.has_metric() || kind == Kind::Battery) {
-        parts.push(part("Color", colors(picked, kind, metric, stops, color)));
+        parts.push(colors(picked, kind, metric, stops, color));
     }
-
-    let (card, hint) = if color {
-        ("Card", "A lighter panel behind the block")
-    } else {
-        ("Frame", "A line around the block")
-    };
-    parts.push(part(
-        card,
-        view! {
-            {switch(picked, "Show", |b| b.card, |b, v| b.card = v)}
-            <p class="hint">{hint}</p>
-        },
-    ));
 
     if kind != Kind::Text {
         let mut main = Vec::new();
@@ -1533,14 +1477,14 @@ fn colors(picked: Picked, kind: Kind, metric: Metric, stops: usize, color: bool)
     let unit = metric.unit(false);
     let base = color.then(|| {
         view! {
-            <div class="field">
-                <span>{if stops > 0 { "Below the first step" } else { "Color" }}</span>
+            <div class="osd-inline">
+                {(stops > 0).then_some(view! { <span>"Below the first step"</span> })}
                 {swatches(screen, "Color", move || picked.get(|b| b.ink), move |i| picked.set(|b| b.ink = i))}
             </div>
         }
     });
     if kind == Kind::Text {
-        return base.into_any();
+        return part("Color", base);
     }
     let palette = move || {
         let theme = screen.layout.with(|l| l.as_ref().map(|l| l.theme));
@@ -1574,21 +1518,23 @@ fn colors(picked: Picked, kind: Kind, metric: Metric, stops: usize, color: bool)
         };
         view! {
             <li class="osd-stop">
-                <span class="osd-caption">"From"</span>
-                {number_input(picked, "From", "any", unit,
-                    move |b| {
-                        let s = b.stops.get(i);
-                        s.map(|s| to_units(metric, s.from)).unwrap_or_default()
-                    },
-                    move |b, s| {
-                        let (Some(v), Some(stop)) = (from_units(metric, s), b.stops.get_mut(i))
-                        else {
-                            return false;
-                        };
-                        stop.from = v;
-                        sort_stops(b);
-                        true
-                    })}
+                <label class="osd-inline">
+                    <span>"From"</span>
+                    {number_input(picked, "From", "any", unit,
+                        move |b| {
+                            let s = b.stops.get(i);
+                            s.map(|s| to_units(metric, s.from)).unwrap_or_default()
+                        },
+                        move |b, s| {
+                            let (Some(v), Some(stop)) = (from_units(metric, s), b.stops.get_mut(i))
+                            else {
+                                return false;
+                            };
+                            stop.from = v;
+                            sort_stops(b);
+                            true
+                        })}
+                </label>
                 {if color {
                     swatches(screen, "Color from this value", ink, set_ink).into_any()
                 } else {
@@ -1603,7 +1549,7 @@ fn colors(picked: Picked, kind: Kind, metric: Metric, stops: usize, color: bool)
                         </div>
                     }.into_any()
                 }}
-                <button class="btn quiet osd-icon" type="button" aria-label="Remove this color step" title="Remove this step"
+                <button class="btn quiet osd-icon" type="button" aria-label="Remove this step" title="Remove this step"
                     on:click=move |_| picked.set(|b| if i < b.stops.len() { b.stops.remove(i); })
                 >{icon("x")}</button>
             </li>
@@ -1611,32 +1557,27 @@ fn colors(picked: Picked, kind: Kind, metric: Metric, stops: usize, color: bool)
     });
     let steps = steps.collect_view();
     let full = stops >= MAX_STOPS;
+    let has_steps = stops > 0;
+    let hint = if color {
+        "A step gives the block another color from a value on, such as red below 20 %."
+    } else {
+        "A step inverts the block from a value on, so it stands out."
+    };
     view! {
-        <div class="osd-colors">
-            {base}
-            {strip}
-            {(stops > 0).then(|| view! { <ul class="osd-stops">{steps}</ul> })}
-            <div class="osd-tools">
-                <button class="btn" type="button" disabled=full
-                    on:click=move |_| picked.set(|b| { let s = next_stop(b); let _ = b.stops.push(s); })
-                >{icon("plus")}{if color { "Add a color step" } else { "Add a step" }}</button>
-                {(color && stops > 1).then(|| view! {
-                    <label class="osd-switch">
-                        <input type="checkbox" class="switch"
-                            prop:checked=move || picked.get(|b| b.blend).unwrap_or_default()
-                            on:change=move |ev| { let on = event_target_checked(&ev); picked.set(|b| b.blend = on) } />
-                        "Blend between steps"
-                    </label>
-                })}
+        <section class="osd-part" class:stepped=has_steps aria-label="Color">
+            <h4>"Color"</h4>
+            <div class="osd-part-body osd-colors">
+                {base}
+                {strip}
+                {(stops > 0).then(|| view! { <ul class="osd-stops">{steps}</ul> })}
+                <div class="osd-row">
+                    <button class="btn" type="button" disabled=full title=hint
+                        on:click=move |_| picked.set(|b| { let s = next_stop(b); let _ = b.stops.push(s); })
+                    >{icon("plus")}{if color { "Color step" } else { "Step" }}</button>
+                    {(color && stops > 1).then(|| chip(picked, "Blend", "Blends from step to step instead of switching", |b| b.blend, |b, v| b.blend = v))}
+                </div>
             </div>
-            {(stops == 0).then(|| view! {
-                <p class="hint">{if color {
-                    "A step gives the block another color from a value on, such as red below 20 %."
-                } else {
-                    "A step inverts the block from a value on, so it stands out."
-                }}</p>
-            })}
-        </div>
+        </section>
     }
     .into_any()
 }
@@ -1656,35 +1597,35 @@ fn ThemeFields(screen: Screen) -> impl IntoView {
     let color = Memo::new(move |_| screen.panel().is_some_and(|p| p.color));
     let pick = |ev: &web_sys::Event| Rgb::parse(event_target_value(ev).trim_start_matches('#'));
     view! {
-        <div class="osd-group">
-            <h3>"Whole display"</h3>
-            <div class="fields">
-                <div class="field">
-                    <span>"Mode"</span>
-                    <div class="segmented" role="group" aria-label="Mode">
-                        <button class="segment" type="button" aria-pressed=move || (!theme.get().light).to_string() on:click=move |_| set(&|t| t.light = false)>"Dark"</button>
-                        <button class="segment" type="button" aria-pressed=move || theme.get().light.to_string() on:click=move |_| set(&|t| t.light = true)>"Light"</button>
+        <div class="osd-parts">
+            <section class="osd-part wide" aria-label="Whole display">
+                <h4>"Whole display"</h4>
+                <div class="osd-part-body">
+                    <div class="osd-inline">
+                        <span>"Mode"</span>
+                        <div class="segmented" role="group" aria-label="Mode">
+                            <button class="segment" type="button" aria-pressed=move || (!theme.get().light).to_string() on:click=move |_| set(&|t| t.light = false)>"Dark"</button>
+                            <button class="segment" type="button" aria-pressed=move || theme.get().light.to_string() on:click=move |_| set(&|t| t.light = true)>"Light"</button>
+                        </div>
                     </div>
-                </div>
-                <div class="field">
-                    <span>"Temperatures"</span>
-                    <div class="segmented" role="group" aria-label="Temperatures">
-                        <button class="segment" type="button" aria-pressed=move || (!theme.get().fahrenheit).to_string() on:click=move |_| set(&|t| t.fahrenheit = false)>"°C"</button>
-                        <button class="segment" type="button" aria-pressed=move || theme.get().fahrenheit.to_string() on:click=move |_| set(&|t| t.fahrenheit = true)>"°F"</button>
+                    <div class="osd-inline">
+                        <span>"Temperatures"</span>
+                        <div class="segmented" role="group" aria-label="Temperatures">
+                            <button class="segment" type="button" aria-pressed=move || (!theme.get().fahrenheit).to_string() on:click=move |_| set(&|t| t.fahrenheit = false)>"°C"</button>
+                            <button class="segment" type="button" aria-pressed=move || theme.get().fahrenheit.to_string() on:click=move |_| set(&|t| t.fahrenheit = true)>"°F"</button>
+                        </div>
                     </div>
-                </div>
-                <Show when=move || color.get()>
-                    <label class="field">
-                        <span>"Accent color"</span>
-                        <input
-                            type="color"
-                            prop:value=move || hex(theme.get().accent)
-                            on:change=move |ev| if let Some(c) = pick(&ev) { set(&|t| t.accent = c) }
-                        />
-                    </label>
-                    <div class="field">
-                        <span>"Background"</span>
-                        <div class="osd-ink">
+                    <Show when=move || color.get()>
+                        <label class="osd-inline">
+                            <span>"Accent"</span>
+                            <input
+                                type="color"
+                                prop:value=move || hex(theme.get().accent)
+                                on:change=move |ev| if let Some(c) = pick(&ev) { set(&|t| t.accent = c) }
+                            />
+                        </label>
+                        <div class="osd-inline">
+                            <span>"Background"</span>
                             <select aria-label="Background" on:change=move |ev| {
                                 let own = event_target_value(&ev) == "own";
                                 set(&|t| t.background = own.then(|| t.palette().ground));
@@ -1700,10 +1641,10 @@ fn ThemeFields(screen: Screen) -> impl IntoView {
                                 on:change=move |ev| if let Some(c) = pick(&ev) { set(&|t| t.background = Some(c)) }
                             />
                         </div>
-                    </div>
-                </Show>
-            </div>
-            <p class="hint">{format!("Up to {MAX_BLOCKS} blocks. Only {MAX_GRAPHS} graphs can have their own time span.")}</p>
+                    </Show>
+                    <p class="hint">{format!("Up to {MAX_BLOCKS} blocks. Only {MAX_GRAPHS} graphs can have their own time span.")}</p>
+                </div>
+            </section>
         </div>
     }
 }
