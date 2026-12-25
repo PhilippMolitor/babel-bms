@@ -19,6 +19,8 @@
 //! | `FORGET` | drop the pairing; the board stays unpaired until the next `PAIR` |
 //! | `WATCH on=1` | send `DATA ..` lines with every reading (`on=0` stops) |
 //! | `LOG on=1` | send the firmware log: the lines kept, then each new one, as `LOG t=<ms since start> lvl=info\|warn\|error msg=..` (`on=0` stops) |
+//! | `LOST` | → `LOST groups=can,alarms`: the settings that were saved once and can't be read any more, by the command that sets them (`pair`, `can`, `disp`, ..). Until they are set again the board uses the defaults, which are off. Also sent when the list changes |
+//! | `LOST clear=1` | stop listing them → `LOST groups=` |
 //! | `BOOTLOADER` | restart into the chip's download mode (for a firmware update) |
 //! | `CAN` | → `CAN ..`: what the CAN bus is for, its settings and its state |
 //! | `CAN on=1 proto=vesc id=10 kbps=500 hz=10` | change and save any of those settings → `CAN ..`. `proto`: what is connected, `vesc`, `inverter` or `dronecan`; changing it sets its usual bitrate, node ID and rate unless they are given |
@@ -29,7 +31,7 @@
 //! | `HID` | → `HID on=0\|1 when=always\|low\|never warn=20 shut=5 active=0\|1`: the battery the computer sees (`active`: shown since start-up; `on` applies at the next one) |
 //! | `HID on=1 when=low warn=20 shut=5` | change and save any of those; `when` and the levels apply at once, `on` restarts the board → `HID ..` |
 //! | `PINS` | → `PINS can=4,5 uart=off display=spi:12,11,9,10,8,- log=43 charge=off discharge=button-up:1 balancer=off buzzer=tone:2 alarm-out=low:3 light=1 restart=0`: the GPIOs each feature uses; `off`: none, and the feature is off. CAN and UART: TX,RX. Display: `spi:` clock,data,DC,CS,reset,backlight or `i2c:` SDA,SCL,reset, with `-` for an optional wire left out. `charge`, `discharge` and `balancer`: the switch or button for each, `switch-` (latching) or `button-` (momentary), then `up` (pull-up, closes to GND) or `down` (pull-down, closes to 3V3). `buzzer`: `high` or `low`, the level that sounds it, or `tone` for one that needs a tone from the board. `alarm-out`: the relay or other output for alarms, with the level that switches it on. `light`: the light on the board. The pins of each board are in `crates/board-pins` |
-//! | `PINS can=4,5 log=off light=0` | change and save any of those → `PINS ..`, or `ERR` for a pin used twice or one the board can't spare. `restart=1`: the board restarts right after to use them. `can=off` also switches CAN off (`CAN on=0`), `uart=off` the link to Bluetooth |
+//! | `PINS can=4,5 log=off light=0` | change and save any of those → `PINS ..`, or `ERR` for a pin used twice or one the board can't spare. `restart=1`: the board restarts right after to use them. CAN also has to be switched on itself (`CAN on=1`); `can=off` switches it off (`CAN on=0`), `uart=off` the link to Bluetooth |
 //! | `RELAY` | → `RELAY on=0\|1 name=.. custom=0\|1 pin=none\|bms\|own adv=0\|1 app=0\|1`: the stand-in that phone apps connect to over Bluetooth: its name, whether the name was set, where a JBD app's PIN comes from, whether it advertises now and whether an app is connected |
 //! | `RELAY on=1 name=Pack pin=123456` | change and save any of those (empty `name` = default, empty `pin` = the BMS's own); applies at once → `RELAY ..` |
 //! | `DISP` | → `DISP panel=none\|st7789-284x76 rot=1 bright=80 inv=auto\|0\|1 bgr=auto\|0\|1 mirror=0 offset=auto\|<x>,<y> mhz=0 addr=3c bl-low=0 state=off\|no-pins\|running\|failed`: the display (`crates/bms-display`, `panel.rs` lists the panels): quarter turns, brightness in percent, what differs from the usual module (`auto`, `mhz=0`: as usual; `offset`: the first visible column and row with the display unturned, it turns with `rot`), the I²C address, whether the backlight is on while its pin is low |
@@ -75,6 +77,7 @@ pub use nut_server::{Login as NutLogin, Settings as NutSettings};
 pub use onboard_web::home::{HomeSettings, HostName, Network};
 pub use onboard_web::login::PagePass;
 pub use onboard_web::wifi::{HotspotSettings, Name as WifiName, Pass as WifiPass};
+pub use settings_store::{Group, Groups};
 
 /// Longest line either side sends (a `DATA` line with 32 cells fits).
 pub const MAX_LINE: usize = 512;
@@ -159,6 +162,8 @@ mod tests {
         roundtrip_cmd(Command::Scan { secs: 5 });
         roundtrip_cmd(Command::Forget);
         roundtrip_cmd(Command::Watch(true));
+        roundtrip_cmd(Command::Lost(false));
+        roundtrip_cmd(Command::Lost(true));
         roundtrip_cmd(Command::Log(true));
         roundtrip_cmd(Command::Log(false));
         assert_eq!(Command::parse("LOG"), Err(Error::BadArgument));
@@ -702,6 +707,11 @@ mod tests {
             pin: false,
         });
         roundtrip_reply(Reply::PairFailed(PairError::WrongPin));
+        roundtrip_reply(Reply::PairFailed(PairError::NotSaved));
+        roundtrip_reply(Reply::Lost(Groups::NONE));
+        // The longest list still fits a line.
+        let all = Group::ALL.into_iter().fold(Groups::NONE, Groups::with);
+        roundtrip_reply(Reply::Lost(all));
         roundtrip_reply(Reply::Ok);
         roundtrip_reply(Reply::error("unknown command"));
         roundtrip_reply(Reply::Can(CanStatus {

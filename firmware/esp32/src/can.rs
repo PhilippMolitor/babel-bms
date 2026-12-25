@@ -298,10 +298,15 @@ pub async fn can_task(
         };
         match update.apply(settings) {
             Some(new) => {
-                settings = new;
-                if let Some(s) = STORAGE.lock().await.as_mut() {
-                    s.save_can(&settings);
+                let saved = match STORAGE.lock().await.as_mut() {
+                    Some(s) => s.save_can(&new),
+                    None => false,
+                };
+                if !saved {
+                    console::reply(Reply::error("saving the CAN settings failed"));
+                    continue;
                 }
+                settings = new;
                 set_status(|s| s.settings = settings);
                 console::reply(Reply::Can(status()));
             }

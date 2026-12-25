@@ -9,7 +9,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-defmt = ["dep:defmt", "bms-alarms/defmt", "bms-ble/defmt", "bms-core/defmt", "bms-display/defmt", "bms-uart/defmt", "board-pins/defmt", "bthome/defmt", "can-bus/defmt", "heapless/defmt", "hid-power/defmt", "mqtt-out/defmt", "nut-server/defmt", "onboard-web/defmt"]
+defmt = ["dep:defmt", "bms-alarms/defmt", "bms-ble/defmt", "bms-core/defmt", "bms-display/defmt", "bms-uart/defmt", "board-pins/defmt", "bthome/defmt", "can-bus/defmt", "heapless/defmt", "hid-power/defmt", "mqtt-out/defmt", "nut-server/defmt", "onboard-web/defmt", "settings-store/defmt"]
 
 [dependencies]
 bms-alarms.workspace = true
@@ -26,6 +26,7 @@ hid-power.workspace = true
 mqtt-out.workspace = true
 nut-server.workspace = true
 onboard-web.workspace = true
+settings-store.workspace = true
 
 [dev-dependencies]
 bms-core = { workspace = true, features = ["garbage"] }

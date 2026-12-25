@@ -193,6 +193,21 @@ fn handle(line: &str, sink: Sink) {
             LOG.of(sink).store(on, Ordering::Relaxed);
             reply_to(sink, Reply::Ok);
         }
+        Command::Lost(clear) => match crate::storage::STORAGE.try_lock() {
+            Ok(mut storage) => {
+                if clear && !storage.as_mut().is_some_and(|s| s.dismiss_lost()) {
+                    return reply_to(sink, Reply::error("saving that failed"));
+                }
+                let lost = storage.as_ref().map(|s| s.lost()).unwrap_or_default();
+                if clear {
+                    // Every page that shows the list.
+                    reply(Reply::Lost(lost));
+                } else {
+                    reply_to(sink, Reply::Lost(lost));
+                }
+            }
+            Err(_) => reply_to(sink, Reply::error("busy")),
+        },
         // Download mode is the ROM's USB port: useless over WiFi.
         Command::Bootloader if sink == Sink::Wifi => {
             reply_to(sink, Reply::error("download mode needs USB"));

@@ -444,6 +444,14 @@ impl Layout {
         b
     }
 
+    /// The size of the screen a saved layout was made for.
+    pub fn screen(b: &[u8]) -> Option<(u16, u16)> {
+        let mut r = Reader(b);
+        let ([m0, m1, m2, m3, version], [_count]) = (r.take()?, r.take()?);
+        let size = (u16::from_le_bytes(r.take()?), u16::from_le_bytes(r.take()?));
+        ([m0, m1, m2, m3] == MAGIC && version == VERSION).then_some(size)
+    }
+
     /// The saved layout, or `None` for erased, foreign or damaged bytes, or
     /// one made for a screen of another size.
     pub fn from_bytes(b: &[u8], (w, h): (u16, u16)) -> Option<Self> {
@@ -590,6 +598,8 @@ mod tests {
         l.blocks.push(full()).unwrap();
         let b = l.to_bytes((284, 76));
         assert_eq!(Layout::from_bytes(&b, (76, 284)), None);
+        assert_eq!(Layout::screen(&b), Some((284, 76)));
+        assert_eq!(Layout::screen(&[0xFF; Layout::LEN]), None);
         assert_eq!(Layout::from_bytes(&[0xFF; Layout::LEN], (284, 76)), None);
         assert_eq!(Layout::from_bytes(&b[..100], (284, 76)), None);
         for i in 0..Layout::LEN {
