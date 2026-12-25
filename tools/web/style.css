@@ -1148,6 +1148,7 @@ input[type="range"] { padding: 0; border: 0; background: none; cursor: pointer; 
 .file-btn input { cursor: inherit; }
 .group > h2 + .hint { margin-top: 0.4rem; }
 .group:has(> .actions) { padding-bottom: 1.5rem; }
+.group > .actions + .alert { margin-top: 1rem; }
 .backup-file { margin-top: 1.5rem; }
 .backup-file b { display: block; overflow-wrap: anywhere; }
 .backup-file small { color: var(--ink-3); font-size: var(--t-sm); }
