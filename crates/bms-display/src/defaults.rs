@@ -26,14 +26,9 @@ fn block(kind: Kind, metric: Metric, (x, y, w, h): (i32, i32, i32, i32)) -> Bloc
         h: cell(h),
         ..Block::default()
     };
-    match metric {
-        // These jump about from reading to reading.
-        Metric::Current | Metric::Power => b.smooth = 10,
-        Metric::TimeLeft => {
-            b.smooth = 100;
-            b.every = 20;
-        }
-        _ => {}
+    if metric == Metric::TimeLeft {
+        // It moves a little with every reading.
+        b.every = 20;
     }
     b
 }

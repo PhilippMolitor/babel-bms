@@ -73,7 +73,7 @@ mod wifi;
 use core::cell::RefCell;
 
 use crate::log::{info, warn};
-use bms_core::BatteryState;
+use bms_core::{BatteryState, PowerTotal, Tracker};
 use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -109,10 +109,31 @@ static BATTERY: Mutex<CriticalSectionRawMutex, RefCell<Option<(BatteryState, Ins
 /// Raised whenever `BATTERY` changes, to push fresh Input reports.
 pub(crate) static UPDATED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
+/// Averages for all outputs, from every reading.
+static TRACKER: Mutex<CriticalSectionRawMutex, RefCell<Tracker>> =
+    Mutex::new(RefCell::new(Tracker::new()));
+
 /// Publishes a fresh reading from the BMS.
 pub fn publish(state: &BatteryState) {
-    BATTERY.lock(|b| *b.borrow_mut() = Some((state.clone(), Instant::now())));
+    let now = Instant::now();
+    let mut state = state.clone();
+    TRACKER.lock(|t| {
+        let mut t = t.borrow_mut();
+        t.push(now.as_millis(), &state);
+        t.apply(&mut state);
+    });
+    BATTERY.lock(|b| *b.borrow_mut() = Some((state, now)));
     UPDATED.signal(());
+}
+
+/// Starts the averages over: the BMS is gone, and the next may be another.
+pub fn restart_averages() {
+    TRACKER.lock(|t| t.borrow_mut().restart());
+}
+
+/// Every power reading so far, for an average over a time of one's own.
+pub fn power_total() -> PowerTotal {
+    TRACKER.lock(|t| t.borrow().total())
 }
 
 /// Current state, or `None` if there is none or it is older than `max_age`.

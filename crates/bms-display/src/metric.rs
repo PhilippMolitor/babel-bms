@@ -195,9 +195,12 @@ impl Metric {
             Self::Current => s.current_ma,
             Self::Power => clamp(s.power_mw()),
             Self::Remaining => milli(s.remaining_mah),
-            // In u64: the product of two `u32` doesn't fit an `i64`.
+            // The last minute's voltage: it sags under load, the energy
+            // doesn't. In u64: the product of two `u32` doesn't fit an `i64`.
             Self::Energy => {
-                let mwh = u64::from(s.remaining_mah) * u64::from(s.voltage_mv) / 1000;
+                let mwh = u64::from(s.remaining_mah)
+                    * u64::from(s.averages.voltage_mv.unwrap_or(s.voltage_mv))
+                    / 1000;
                 i32::try_from(mwh).unwrap_or(i32::MAX)
             }
             Self::Capacity => milli(s.full_charge_mah),
@@ -379,6 +382,11 @@ mod tests {
                 3300, 20_000, 21_500, -4_500, 100_000, 12_000
             ]
         );
+        // 50 Ah at the last minute's voltage, not at the sagging one.
+        let mut sagging = s;
+        sagging.averages.voltage_mv = Some(54_000);
+        assert_eq!(Metric::Energy.read(&sagging), Some(2_700_000));
+        assert_eq!(Metric::Voltage.read(&sagging), Some(52_000));
         let bare = BatteryState::default();
         assert_eq!(Metric::CellAvg.read(&bare), None);
         assert_eq!(Metric::TempMax.read(&bare), None);

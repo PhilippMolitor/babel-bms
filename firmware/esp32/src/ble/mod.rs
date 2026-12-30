@@ -141,6 +141,9 @@ impl EventHandler for ScanHandler {
 
 /// Shows the link state on the LED and in the setup app.
 pub fn set_state(state: LinkState) {
+    if state != LinkState::Connected {
+        crate::restart_averages();
+    }
     led::set(match state {
         LinkState::Scanning | LinkState::Pairing => Status::Discovering,
         LinkState::Connecting => Status::Connecting,

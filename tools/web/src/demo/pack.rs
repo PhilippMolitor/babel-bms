@@ -2,7 +2,7 @@
 //! as its BMS would report it.
 
 use bms_ble::{Addr, BmsKind};
-use bms_core::{BatteryState, DeciCelsius, FetUpdate};
+use bms_core::{BatteryState, DeciCelsius, FetUpdate, Tracker};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Chemistry {
@@ -130,6 +130,8 @@ const CHARGE_AT_S: f64 = 115.0;
 
 /// The longest step worked out at once: a browser wakes a hidden tab rarely.
 const STEP_MS: u64 = 500;
+/// How often a board reads its BMS.
+const READ_MS: u64 = 1_000;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Pack {
@@ -146,6 +148,9 @@ pub(crate) struct Pack {
     charge_fet: bool,
     discharge_fet: bool,
     balancer: bool,
+    /// The averages the board keeps, and when it reads the BMS next.
+    tracker: Tracker,
+    read_at: u64,
 }
 
 impl Pack {
@@ -161,6 +166,8 @@ impl Pack {
             charge_fet: true,
             discharge_fet: true,
             balancer: true,
+            tracker: Tracker::new(),
+            read_at: 0,
         }
     }
 
@@ -185,6 +192,11 @@ impl Pack {
         let settles = if self.balancer { 0.35 } else { 2.0 };
         self.spread += (settles - self.spread) * dt / 90.0;
         self.filling = self.charge < if self.filling { 0.9 } else { 0.12 };
+        if self.ms >= self.read_at {
+            self.read_at = self.ms + READ_MS;
+            let reading = self.reading();
+            self.tracker.push(self.ms, &reading);
+        }
     }
 
     /// The current at the pack's terminals; positive charges.
@@ -213,8 +225,15 @@ impl Pack {
         self.balancer = u.balancer.unwrap_or(self.balancer);
     }
 
-    /// What the BMS reports.
+    /// What the board makes of the BMS's reading.
     pub(crate) fn state(&self) -> BatteryState {
+        let mut s = self.reading();
+        self.tracker.apply(&mut s);
+        s
+    }
+
+    /// What the BMS reports.
+    fn reading(&self) -> BatteryState {
         let load = self.ma / self.spec.peak_ma;
         // The voltage sags under load and rises on a charger.
         let mean = self.spec.chemistry.cell_mv(self.charge) + 55.0 * load;

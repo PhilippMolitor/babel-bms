@@ -1442,7 +1442,7 @@ fn fields(
             main.push(number(
                 picked,
                 "Smoothing",
-                "0 shows every reading as it is",
+                "0 shows every reading as it is, like the other outputs",
                 "0.1",
                 "s",
                 |b| format!("{}", f64::from(b.smooth) / 10.0),

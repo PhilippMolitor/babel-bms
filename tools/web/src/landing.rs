@@ -16,7 +16,7 @@ use crate::board::serial_available;
 use crate::demo::pack::{BIKE, Pack};
 use crate::editor::paint;
 use crate::state::now;
-use crate::view::{fmt_milli, icon};
+use crate::view::{fmt_milli, fmt_power, icon};
 
 /// The display in the picture, as wide as its layout gets.
 const PANEL: &str = "st7789-284x76";
@@ -46,12 +46,12 @@ fn vesc(s: &BatteryState) -> String {
 
 /// What Home Assistant lists for it.
 fn home(s: &BatteryState) -> String {
-    let watts = i64::from(s.voltage_mv) * i64::from(s.current_ma) / 1_000_000;
     format!(
-        "{} %, {}, {}, {watts} W",
+        "{} %, {}, {}, {}",
         s.soc_percent,
         fmt_milli(s.voltage_mv.into(), "V"),
         fmt_milli(s.current_ma.into(), "A"),
+        fmt_power(s),
     )
 }
 

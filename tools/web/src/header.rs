@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
-use bms_core::BatteryState;
+use bms_core::{BatteryState, Flow};
 use leptos::prelude::*;
 
 use crate::firmware::{Index, default_release};
@@ -24,7 +24,7 @@ const MIN_WATTS: f64 = 20.0;
 
 /// The pack's power, negative while it discharges.
 fn watts(s: &BatteryState) -> f64 {
-    f64::from(s.voltage_mv) * f64::from(s.current_ma) / 1e6
+    s.power_mw() as f64 / 1000.0
 }
 
 /// The power readings of the last [`SPAN_MS`], oldest first.
@@ -91,12 +91,11 @@ impl Trend {
 
 /// The figures next to the graph: `769 W out`.
 fn power_label(s: &BatteryState) -> String {
-    let way = if s.is_charging() {
-        " in"
-    } else if s.is_discharging() {
-        " out"
-    } else {
-        ""
+    // The way of this very reading, not the steadier one of the state.
+    let way = match Flow::of(s.current_ma) {
+        Flow::Charging => " in",
+        Flow::Discharging => " out",
+        Flow::Idle => "",
     };
     format!("{:.0} W{way}", watts(s).abs())
 }
@@ -238,6 +237,12 @@ mod tests {
         assert_eq!(power_label(&pack(-10_000)), "500 W out");
         assert_eq!(power_label(&pack(10_000)), "500 W in");
         assert_eq!(power_label(&pack(0)), "0 W");
+        // The moment the direction changes, before that counts.
+        let turned = BatteryState {
+            flow: Some(Flow::Discharging),
+            ..pack(10_000)
+        };
+        assert_eq!(power_label(&turned), "500 W in");
     }
 
     #[test]

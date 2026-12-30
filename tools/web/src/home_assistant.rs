@@ -9,7 +9,7 @@ use crate::copy::Copy;
 use crate::settings::Page;
 use crate::setup::{Actions, Ctx, Info, Power};
 use crate::state::Ui;
-use crate::view::{Tone, icon};
+use crate::view::{Tone, fmt_power, icon};
 
 /// The most current the broadcast can carry, as the page writes it.
 const MAX_CURRENT: &str = "32.7 A";
@@ -100,7 +100,7 @@ fn values(s: &BatteryState) -> [(&'static str, String); 7] {
             format!("{:.1} V", f64::from(s.voltage_mv) / 1000.0),
         ),
         ("Current", current),
-        ("Power", format!("{:.0} W", s.power_mw() as f64 / 1000.0)),
+        ("Power", fmt_power(s)),
         (
             "Temperature",
             s.max_temperature()

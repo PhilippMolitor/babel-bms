@@ -3,7 +3,7 @@
 use core::fmt::{self, Write};
 
 use bms_ble::{Addr, BmsKind};
-use bms_core::{BatteryState, DeciCelsius};
+use bms_core::{BatteryState, DeciCelsius, Flow};
 use bms_display::Block;
 use core::net::Ipv4Addr;
 use heapless::Vec;
@@ -773,6 +773,14 @@ pub(crate) fn write_list<W: Write, T: fmt::Display>(
     Ok(())
 }
 
+const fn flow_name(flow: Flow) -> &'static str {
+    match flow {
+        Flow::Idle => "idle",
+        Flow::Charging => "in",
+        Flow::Discharging => "out",
+    }
+}
+
 pub(crate) fn write_data<W: Write>(w: &mut W, s: &BatteryState) -> fmt::Result {
     write!(
         w,
@@ -793,6 +801,18 @@ pub(crate) fn write_data<W: Write>(w: &mut W, s: &BatteryState) -> fmt::Result {
     // Only from a BMS that reports its balancer switch.
     if let Some(on) = s.balancer_enabled {
         write!(w, " bal={}", on as u8)?;
+    }
+    if let Some(flow) = s.flow {
+        write!(w, " flow={}", flow_name(flow))?;
+    }
+    if let Some(ma) = s.averages.current_ma {
+        write!(w, " avgma={ma}")?;
+    }
+    if let Some(mv) = s.averages.voltage_mv {
+        write!(w, " avgmv={mv}")?;
+    }
+    if let Some(mw) = s.averages.power_10s_mw {
+        write!(w, " avgmw={mw}")?;
     }
     Ok(())
 }
@@ -819,6 +839,13 @@ pub(crate) fn parse_data(l: &str) -> Option<BatteryState> {
             "cycles" => s.cycle_count = v.parse().ok()?,
             "chg" => s.charge_fet_on = parse_bool(v)?,
             "dsg" => s.discharge_fet_on = parse_bool(v)?,
+            "flow" => {
+                let all = [Flow::Idle, Flow::Charging, Flow::Discharging];
+                s.flow = Some(all.into_iter().find(|f| flow_name(*f) == v)?);
+            }
+            "avgma" => s.averages.current_ma = Some(v.parse().ok()?),
+            "avgmv" => s.averages.voltage_mv = Some(n()?),
+            "avgmw" => s.averages.power_10s_mw = Some(v.parse().ok()?),
             "bal" => s.balancer_enabled = Some(parse_bool(v)?),
             // The app only needs to know whether any fault is set.
             "fault" => s.faults.frontend_error = parse_bool(v)?,

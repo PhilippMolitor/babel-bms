@@ -179,7 +179,18 @@ JBD keeps its parameters in EEPROM registers, read with the same frame format bu
   ANT protocol (`AA 55 AA FF` answers) is not covered (not planned). Fixtures are
   aiobmsble captures (22S, 4 NTCs).
 
+### 1.8 Is the reported current smoothed?
+
+Not documented for any of them, and not measured here yet. **[verify]**
+
+- **JK:** very likely a single sample. A seller says the shunt is read periodically and out of step with an inverter (<https://akkudoktor.net/t/jk-bms-200a-zeigt-partiellen-entladestrom-nicht-an/10042>), and an owner saw 9 to 42 A next to a shunt that read a steady 15.4 A (<https://diysolarforum.com/threads/jk-bms-on-inverter-current-issue-from-the-maker.33948/>).
+- **JBD:** unknown. Boards with TI's BQ76940 get at least an average over 250 ms from the chip (<https://ti.com/document-viewer/lit/html/SLUUB41A/GUID-5D1E0229-6593-4D5F-932C-5F475E4BF7FF>).
+- **Daly, ANT:** nothing found.
+
+To find out, switch a steady load on and read the device log: a current that is there within one or two readings isn't smoothed further.
+
 ---
+
 ## 2. Host side: USB HID Power Device
 
 ### 2.1 How each OS picks it up

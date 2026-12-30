@@ -279,8 +279,16 @@ async fn publish(
     }
     let mut available = None;
     let mut pace = Pace::new(settings.every_secs);
+    let mut sent = crate::power_total();
     loop {
-        let reading = current().map(|s| Reading(&s).to_json());
+        let total = crate::power_total();
+        let reading = current().map(|s| {
+            Reading {
+                state: &s,
+                average_mw: total.average_since(&sent),
+            }
+            .to_json()
+        });
         let turned = available != Some(reading.is_some());
         if turned {
             available = Some(reading.is_some());
@@ -293,6 +301,7 @@ async fn publish(
             Some(json) if due => {
                 send_head(to, &topics.state, settings.retain, json.len()).await?;
                 send(to, json.as_bytes()).await?;
+                sent = total;
             }
             // Without readings the broker still has to hear from the board.
             _ => send(to, &packet::PINGREQ).await?,
