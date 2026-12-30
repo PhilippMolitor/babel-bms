@@ -6,10 +6,13 @@
 //! hardware, so it builds and tests on the host.
 #![no_std]
 
+mod average;
 #[cfg(feature = "garbage")]
 pub mod garbage;
 
 use heapless::Vec;
+
+pub use average::{Averages, FLOW_HOLD_MS, Flow, PowerTotal, Tracker};
 
 /// Maximum number of series cells tracked.
 pub const MAX_CELLS: usize = 32;
@@ -102,6 +105,10 @@ impl Faults {
 
 /// Snapshot of everything we know about the pack.
 ///
+/// The numbers are the BMS's latest reading, as it reported them. Only
+/// [`flow`](Self::flow) and [`averages`](Self::averages) come from more than
+/// one; a [`Tracker`] fills them in.
+///
 /// Sign convention: `current_ma > 0` means the pack is charging.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -135,14 +142,25 @@ pub struct BatteryState {
     pub balancer_enabled: Option<bool>,
     /// State of health as reported by the BMS, 0..=100, if it reports one.
     pub soh_percent: Option<u8>,
+    /// Which way the current flows, without the odd reading that disagrees.
+    /// `None` without a [`Tracker`]: the current alone then says it.
+    pub flow: Option<Flow>,
+    pub averages: Averages,
 }
 
 /// Currents smaller than this (in mA) count as idle, to ignore sensor noise.
 pub const IDLE_CURRENT_MA: i32 = 50;
 
 impl BatteryState {
+    const fn flow(&self) -> Flow {
+        match self.flow {
+            Some(flow) => flow,
+            None => Flow::of(self.current_ma),
+        }
+    }
+
     pub const fn is_charging(&self) -> bool {
-        self.current_ma > IDLE_CURRENT_MA
+        matches!(self.flow(), Flow::Charging)
     }
 
     /// The BMS lets current into the pack.
@@ -156,30 +174,32 @@ impl BatteryState {
     }
 
     pub const fn is_discharging(&self) -> bool {
-        self.current_ma < -IDLE_CURRENT_MA
+        matches!(self.flow(), Flow::Discharging)
     }
 
-    /// Pack power in milliwatts, positive while charging.
+    /// Pack power right now in milliwatts, positive while charging.
     pub const fn power_mw(&self) -> i64 {
         self.voltage_mv as i64 * self.current_ma as i64 / 1000
     }
 
-    /// Estimated seconds until empty at the present discharge current.
+    /// The current that says how long the pack lasts: the last minute's, or
+    /// the reading's without an average. `None` unless it flows as `way`.
+    fn steady_ma(&self, way: Flow) -> Option<u64> {
+        let ma = self.averages.current_ma.unwrap_or(self.current_ma);
+        (self.flow() == way && Flow::of(ma) == way).then(|| ma.unsigned_abs().into())
+    }
+
+    /// Estimated seconds until empty at the last minute's current.
     pub fn time_to_empty_s(&self) -> Option<u32> {
-        if !self.is_discharging() {
-            return None;
-        }
-        let ma = self.current_ma.unsigned_abs() as u64;
+        let ma = self.steady_ma(Flow::Discharging)?;
         Some(sat_u32(self.remaining_mah as u64 * 3600 / ma))
     }
 
-    /// Estimated seconds until full at the present charge current.
+    /// Estimated seconds until full at the last minute's current.
     pub fn time_to_full_s(&self) -> Option<u32> {
-        if !self.is_charging() {
-            return None;
-        }
+        let ma = self.steady_ma(Flow::Charging)?;
         let missing = self.full_charge_mah.saturating_sub(self.remaining_mah) as u64;
-        Some(sat_u32(missing * 3600 / self.current_ma as u64))
+        Some(sat_u32(missing * 3600 / ma))
     }
 
     /// Lowest temperature probe reading.

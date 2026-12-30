@@ -137,7 +137,7 @@ mod tests {
     extern crate std;
 
     use bms_ble::{Addr, BmsKind, Pin};
-    use bms_core::{BatteryState, DeciCelsius};
+    use bms_core::{BatteryState, DeciCelsius, Flow};
     use core::fmt::Write as _;
     use std::vec::Vec as StdVec;
 
@@ -794,7 +794,23 @@ mod tests {
         let l = Reply::Data(s.clone()).to_line();
         assert!(l.len() < MAX_LINE, "{}", l.len());
         assert!(l.trim_end().ends_with(" bal=0"));
-        assert_eq!(Reply::parse(&l), Some(Reply::Data(s)));
+        assert_eq!(Reply::parse(&l), Some(Reply::Data(s.clone())));
+
+        for (flow, name) in [
+            (Flow::Idle, "idle"),
+            (Flow::Charging, "in"),
+            (Flow::Discharging, "out"),
+        ] {
+            s.flow = Some(flow);
+            s.averages.current_ma = Some(i32::MIN);
+            s.averages.voltage_mv = Some(u32::MAX);
+            s.averages.power_10s_mw = Some(i64::MIN);
+            let l = Reply::Data(s.clone()).to_line();
+            assert!(l.len() < MAX_LINE, "{}", l.len());
+            assert!(l.contains(&std::format!(" flow={name} ")), "{l}");
+            assert_eq!(Reply::parse(&l), Some(Reply::Data(s.clone())));
+        }
+        assert_eq!(Reply::parse("DATA flow=up"), None);
     }
 
     #[test]

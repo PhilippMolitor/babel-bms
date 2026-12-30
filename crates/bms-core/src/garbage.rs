@@ -3,7 +3,7 @@
 
 use checked_bytes::garbage::Noise;
 
-use crate::{BatteryState, DeciCelsius, Faults, MAX_CELLS, MAX_TEMPS};
+use crate::{Averages, BatteryState, DeciCelsius, Faults, Flow, MAX_CELLS, MAX_TEMPS};
 
 /// A little-endian number: zero, one, the ends of its unsigned and signed
 /// ranges, or noise.
@@ -56,6 +56,12 @@ pub fn states() -> impl Iterator<Item = BatteryState> {
             balancing_cells: u64::from_le_bytes(number(n)),
             balancer_enabled: flag(n).then(|| flag(n)),
             soh_percent: flag(n).then(|| u8::from_le_bytes(number(n))),
+            flow: flag(n).then(|| Flow::of(i32::from_le_bytes(number(n)))),
+            averages: Averages {
+                current_ma: flag(n).then(|| i32::from_le_bytes(number(n))),
+                voltage_mv: flag(n).then(|| u32::from_le_bytes(number(n))),
+                power_10s_mw: flag(n).then(|| i64::from_le_bytes(number(n))),
+            },
         };
         for _ in 0..n.below(MAX_CELLS + 1) {
             let _ = state.cell_mv.push(u16::from_le_bytes(number(n)));

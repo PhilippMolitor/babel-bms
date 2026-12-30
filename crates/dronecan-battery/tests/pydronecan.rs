@@ -150,6 +150,26 @@ fn sends_what_pydronecan_would() {
 }
 
 #[test]
+fn sends_the_average_power_once_known() {
+    let average = |power_10s_mw| {
+        let mut state = pack();
+        state.averages.power_10s_mw = power_10s_mw;
+        let round = node(FIXED).poll(Some(&state), NOW_MS);
+        // The checksum, temperature, voltage and current come first.
+        let info = &round[round.len() - BATTERY_INFO.len()..];
+        let bytes: Vec<u8> = info
+            .iter()
+            .flat_map(|f| f.data().split_last().unwrap().1.to_vec())
+            .collect();
+        [bytes[8], bytes[9]]
+    };
+    // Half floats: 128 W drawn is positive, as the current is.
+    assert_eq!(average(Some(-128_000)), 0x5800u16.to_le_bytes());
+    assert_eq!(average(Some(128_000)), 0xD800u16.to_le_bytes());
+    assert_eq!(average(None), [0xFF, 0x7F]);
+}
+
+#[test]
 fn says_who_it_is() {
     let mut node = node(FIXED);
     node.poll(Some(&pack()), NOW_MS);

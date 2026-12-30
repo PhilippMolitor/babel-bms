@@ -81,6 +81,7 @@ const ENTITIES: &[Entity] = &[
     sensor("voltage", "Voltage", "voltage", "V", 2),
     sensor("current", "Current", "current", "A", 2),
     sensor("power", "Power", "power", "W", 0),
+    sensor("power_average", "Average power", "power", "W", 0),
     sensor("temperature", "Temperature", "temperature", "°C", 1),
     amp_hours("remaining", "Remaining capacity"),
     amp_hours("capacity", "Full capacity"),
@@ -243,7 +244,11 @@ mod tests {
 
     #[test]
     fn every_entry_is_in_the_reading() {
-        let json = Reading(&BatteryState::default()).to_json();
+        let json = Reading {
+            state: &BatteryState::default(),
+            average_mw: None,
+        }
+        .to_json();
         for e in ENTITIES {
             let key = std::format!("\"{}\":", e.key);
             assert!(json.contains(&key), "{key} missing in {json}");

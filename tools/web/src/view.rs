@@ -240,22 +240,17 @@ pub(crate) fn signal(rssi: i8) -> impl IntoView {
     }
 }
 
-/// Time to empty while discharging, or to full while charging, from the
-/// BMS's own capacity and current. `None` while idle or beyond 99 h.
+/// Time to empty while discharging, or to full while charging, as the board
+/// works it out. `None` while idle or beyond 99 h.
 pub(crate) fn time_left(s: &BatteryState) -> Option<(bool, u32)> {
-    let ma = s.current_ma.unsigned_abs();
-    if ma == 0 {
-        return None;
-    }
-    let (to_full, mah) = if s.is_charging() {
-        (true, s.full_charge_mah.saturating_sub(s.remaining_mah))
-    } else if s.is_discharging() {
-        (false, s.remaining_mah)
-    } else {
-        return None;
-    };
-    let minutes = u64::from(mah) * 60 / u64::from(ma);
-    (minutes <= 99 * 60).then_some((to_full, minutes as u32))
+    let empty = s.time_to_empty_s().map(|t| (false, t / 60));
+    let left = empty.or_else(|| Some((true, s.time_to_full_s()? / 60)));
+    left.filter(|(_, minutes)| *minutes <= 99 * 60)
+}
+
+/// The power right now, with a sign like the current: `-769 W`.
+pub(crate) fn fmt_power(s: &BatteryState) -> String {
+    format!("{} W", s.power_mw() / 1000)
 }
 
 pub(crate) fn fmt_minutes(m: u32) -> String {

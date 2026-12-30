@@ -9,12 +9,17 @@ use heapless::String;
 pub const MAX_READING: usize = 768;
 
 /// A reading as one JSON object, through `Display`. Volts, amps, watts, amp
-/// hours, degrees Celsius and seconds; `current` and `power` are positive
-/// while charging. What the BMS doesn't say is `null`, which Home Assistant
+/// hours, degrees Celsius and seconds; `current` and `power` are the BMS's
+/// latest, `power_average` covers the time since the last message, and all
+/// three are positive while charging. What the BMS doesn't say is `null`, which Home Assistant
 /// shows as unknown. Yes and no are `"ON"` and `"OFF"`, as Home Assistant
 /// has them.
 #[derive(Debug, Clone, Copy)]
-pub struct Reading<'a>(pub &'a BatteryState);
+pub struct Reading<'a> {
+    pub state: &'a BatteryState,
+    /// Average power in milliwatts since the last reading that was sent.
+    pub average_mw: Option<i64>,
+}
 
 impl Reading<'_> {
     /// The JSON text. It fits: a test holds [`MAX_READING`] to that.
@@ -27,11 +32,13 @@ impl Reading<'_> {
 
 impl Display for Reading<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = self.0;
+        let s = self.state;
         write!(f, "{{\"soc\":{}", s.soc_percent.min(100))?;
         write!(f, ",\"voltage\":{}", milli(s.voltage_mv.into()))?;
         write!(f, ",\"current\":{}", milli(s.current_ma.into()))?;
         write!(f, ",\"power\":{}", s.power_mw() / 1000)?;
+        let average = self.average_mw.map(|mw| mw / 1000);
+        write!(f, ",\"power_average\":{}", OrNull(average))?;
         write!(f, ",\"remaining\":{}", milli(s.remaining_mah.into()))?;
         write!(f, ",\"capacity\":{}", milli(s.full_charge_mah.into()))?;
         write!(f, ",\"cycles\":{}", s.cycle_count)?;
@@ -136,9 +143,13 @@ mod tests {
             .unwrap();
         s.cell_mv.extend_from_slice(&[3300, 3312, 3295]).unwrap();
         assert_eq!(
-            Reading(&s).to_json(),
+            Reading {
+                state: &s,
+                average_mw: Some(-498_700),
+            }
+            .to_json(),
             concat!(
-                r#"{"soc":50,"voltage":52.345,"current":-10.250,"power":-536,"#,
+                r#"{"soc":50,"voltage":52.345,"current":-10.250,"power":-536,"power_average":-498,"#,
                 r#""remaining":50.000,"capacity":100.000,"cycles":12,"health":null,"#,
                 r#""time_to_empty":17560,"time_to_full":null,"temperature":21.5,"#,
                 r#""cell_min":3.295,"cell_max":3.312,"cell_delta":0.017,"#,
@@ -151,8 +162,18 @@ mod tests {
 
     #[test]
     fn makes_nothing_up() {
-        let json = Reading(&BatteryState::default()).to_json();
-        for name in ["health", "temperature", "cell_min", "time_to_empty"] {
+        let json = Reading {
+            state: &BatteryState::default(),
+            average_mw: None,
+        }
+        .to_json();
+        for name in [
+            "power_average",
+            "health",
+            "temperature",
+            "cell_min",
+            "time_to_empty",
+        ] {
             let mut unknown: String<32> = String::new();
             write!(unknown, "\"{name}\":null").unwrap();
             assert!(json.contains(unknown.as_str()), "{name} in {json}");
@@ -162,7 +183,11 @@ mod tests {
     #[test]
     fn whatever_the_bms_says_fits() {
         for s in bms_core::garbage::states() {
-            let json = Reading(&s).to_json();
+            let json = Reading {
+                state: &s,
+                average_mw: Some(i64::MIN),
+            }
+            .to_json();
             assert!(json.starts_with('{') && json.ends_with("]}"), "{json}");
         }
     }

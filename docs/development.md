@@ -36,6 +36,18 @@ Every BMS is read into one generic battery state (`bms-core`), and every output 
 | `tools/web` | Leptos setup app on GitHub Pages (babel-bms.molitor.dev) and on the board | own workspace, wasm, Trunk |
 | `xtask` | Gates (`fix`, `check`, `ci`), firmware build, flash, images, releases | host |
 
+Every output shows the same current and power: the BMS's latest reading, never smoothed. What needs a steadier value takes a named one that `bms_core::Tracker` works out once for all of them, from every reading:
+
+| Value | From | Used for |
+| --- | --- | --- |
+| `BatteryState::flow` | a change of direction counts once it has lasted 3 s | charging or discharging, everywhere |
+| `averages.current_ma` | the last minute, or since the direction changed | time to empty and to full |
+| `averages.voltage_mv` | the last minute | the energy left on a display |
+| `averages.power_10s_mw` | the last 10 s | DroneCAN's average power |
+| `PowerTotal` | the time since the last message | MQTT's `power_average` |
+
+Alarms and protections use the latest reading. A block on a display can smooth its own value; that is off unless someone sets it.
+
 Bytes from outside never crash the board (hard rule 1), and two things hold the code to it:
 
 - `b[i]` and `b[a..b]` don't pass the gate in the crates, the firmware or the setup app (`clippy::indexing_slicing`). Read with `get`, slice patterns, `first_chunk` or `checked_bytes::ReadBytes`, and pass a missing byte on with `?`. Tests may index.

@@ -440,8 +440,8 @@ fn battery_info(state: &BatteryState, battery: u8) -> Payload {
     p.f16(Some(volts(state)));
     // Positive while discharging.
     p.f16(Some(-(state.current_ma as f32) / 1000.0));
-    // The average power over 10 s isn't known here.
-    p.f16(None);
+    let watts = |mw: i64| -(mw as f32) / 1000.0;
+    p.f16(state.averages.power_10s_mw.map(watts));
     p.f16(wh(state.remaining_mah));
     p.f16(wh(state.full_charge_mah));
     p.f16(hours_to_full);

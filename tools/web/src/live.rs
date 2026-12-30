@@ -10,8 +10,8 @@ use crate::settings::{Page, go};
 use crate::setup::{Row, all_off};
 use crate::state::Ui;
 use crate::view::{
-    cell_axis, fmt_milli, fmt_minutes, icon, kind_label, soc_tone, spread_tone, state_label,
-    state_tone, time_left,
+    cell_axis, fmt_milli, fmt_minutes, fmt_power, icon, kind_label, soc_tone, spread_tone,
+    state_label, state_tone, time_left,
 };
 
 /// Where a pack with this many cells shows its voltages: under the bars
@@ -192,7 +192,6 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
                 }} }.into_any(),
                 Some(s) => {
                     let live = live.get();
-                    let watts = s.voltage_mv as f64 * s.current_ma as f64 / 1e6;
                     let state = if s.is_charging() {
                         "Charging"
                     } else if s.is_discharging() {
@@ -217,8 +216,8 @@ pub(crate) fn LiveData(ui: Ui) -> impl IntoView {
                         </div>
                         <dl class="readings">
                             <div class="main"><dt>"Voltage"</dt><dd class="num">{fmt_milli(s.voltage_mv as i64, "V")}</dd></div>
-                            <div class="main"><dt>"Current"</dt><dd class="num">{fmt_milli(s.current_ma as i64, "A")}</dd></div>
-                            <div class="main"><dt>"Power"</dt><dd class="num">{format!("{:.0} W", watts.abs())}</dd></div>
+                            <div class="main"><dt>"Current now"</dt><dd class="num">{fmt_milli(s.current_ma as i64, "A")}</dd></div>
+                            <div class="main"><dt>"Power now"</dt><dd class="num">{fmt_power(&s)}</dd></div>
                             <div><dt>"Capacity"</dt><dd class="num">{format!("{:.1} of {:.1} Ah", s.remaining_mah as f64 / 1000.0, s.full_charge_mah as f64 / 1000.0)}</dd></div>
                             <div><dt>"Temperature"</dt><dd class="num">{if temps.is_empty() { "–".to_string() } else { format!("{}\u{a0}°C", temps.join(" · ")) }}</dd></div>
                             <div><dt>"Cycles"</dt><dd class="num">{s.cycle_count}</dd></div>
